@@ -1,0 +1,327 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared hardened primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidMode(mode) {
+      return mode is string && mode in ['auto', 'deep_think', 'research', 'expert', 'creative'];
+    }
+
+    function isValidTheme(theme) {
+      return theme is string && theme in ['light', 'dark', 'system'];
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'theme',
+          'defaultMode',
+          'customInstructions',
+          'memoryEnabled',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'theme',
+          'defaultMode',
+          'customInstructions',
+          'memoryEnabled',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && isValidTheme(data.theme)
+        && isValidMode(data.defaultMode)
+        && data.customInstructions is string
+        && data.customInstructions.size() <= 2000
+        && data.memoryEnabled is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidConversation(data) {
+      return data.keys().hasAll([
+          'userId',
+          'title',
+          'mode',
+          'pinned',
+          'messageCount',
+          'lastMessagePreview',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'title',
+          'mode',
+          'pinned',
+          'messageCount',
+          'lastMessagePreview',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.userId == request.auth.uid
+        && isValidId(data.userId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && isValidMode(data.mode)
+        && data.pinned is bool
+        && data.messageCount is int
+        && data.messageCount >= 0
+        && data.messageCount <= 10000
+        && data.lastMessagePreview is string
+        && data.lastMessagePreview.size() <= 240
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCitationEntry(item) {
+      return item is map
+        && item.keys().hasAll(['title', 'url'])
+        && item.keys().hasOnly(['title', 'url'])
+        && item.title is string
+        && item.title.size() <= 200
+        && item.url is string
+        && item.url.size() <= 500
+        && item.url.matches('^https?://.*');
+    }
+
+    function isValidAttachmentEntry(item) {
+      return item is map
+        && item.keys().hasAll(['name', 'mimeType', 'size'])
+        && item.keys().hasOnly(['name', 'mimeType', 'size'])
+        && item.name is string
+        && item.name.size() >= 1
+        && item.name.size() <= 200
+        && item.mimeType is string
+        && item.mimeType.size() >= 1
+        && item.mimeType.size() <= 120
+        && item.size is int
+        && item.size >= 0
+        && item.size <= 25000000;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll([
+          'userId',
+          'role',
+          'content',
+          'mode',
+          'detectedIntent',
+          'reasoningSummary',
+          'citations',
+          'attachments',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'role',
+          'content',
+          'mode',
+          'detectedIntent',
+          'reasoningSummary',
+          'citations',
+          'attachments',
+          'createdAt'
+        ])
+        && data.userId == request.auth.uid
+        && isValidId(data.userId)
+        && data.role is string
+        && data.role in ['user', 'assistant']
+        && data.content is string
+        && data.content.size() <= 65000
+        && isValidMode(data.mode)
+        && data.detectedIntent is string
+        && data.detectedIntent.size() <= 80
+        && data.reasoningSummary is string
+        && data.reasoningSummary.size() <= 2000
+        && data.citations is list
+        && data.citations.size() <= 12
+        && (data.citations.size() == 0 || isValidCitationEntry(data.citations[0]))
+        && data.attachments is list
+        && data.attachments.size() <= 5
+        && (data.attachments.size() == 0 || isValidAttachmentEntry(data.attachments[0]))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMemoryItem(data) {
+      return data.keys().hasAll([
+          'userId',
+          'content',
+          'category',
+          'active',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'content',
+          'category',
+          'active',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.userId == request.auth.uid
+        && isValidId(data.userId)
+        && data.content is string
+        && data.content.size() >= 1
+        && data.content.size() <= 600
+        && data.category is string
+        && data.category in ['preference', 'fact', 'project', 'style']
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 1. Private user preferences & profile
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'theme',
+          'defaultMode',
+          'customInstructions',
+          'memoryEnabled',
+          'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // 2. Conversations
+    match /conversations/{conversationId} {
+      allow get: if isSignedIn() && isValidId(conversationId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(conversationId)
+        && isValidConversation(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(conversationId)
+        && isValidConversation(incoming())
+        && existing().userId == request.auth.uid
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'pinned', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['mode', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['messageCount', 'lastMessagePreview', 'mode', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'messageCount', 'lastMessagePreview', 'mode', 'updatedAt'])
+        );
+      allow delete: if isSignedIn() && isValidId(conversationId) && existing().userId == request.auth.uid;
+
+      // 3. Messages subcollection (Master Gate checks parent conversation ownership)
+      match /messages/{messageId} {
+        allow get: if isSignedIn()
+          && isValidId(conversationId)
+          && isValidId(messageId)
+          && get(/databases/$(database)/documents/conversations/$(conversationId)).data.userId == request.auth.uid;
+        allow list: if isSignedIn()
+          && existing().userId == request.auth.uid
+          && get(/databases/$(database)/documents/conversations/$(conversationId)).data.userId == request.auth.uid;
+        allow create: if isVerified()
+          && isValidId(conversationId)
+          && isValidId(messageId)
+          && isValidChatMessage(incoming())
+          && incoming().createdAt == request.time
+          && get(/databases/$(database)/documents/conversations/$(conversationId)).data.userId == request.auth.uid;
+        allow update: if isVerified()
+          && isValidId(conversationId)
+          && isValidId(messageId)
+          && isValidChatMessage(incoming())
+          && existing().userId == request.auth.uid
+          && incoming().userId == existing().userId
+          && incoming().role == existing().role
+          && incoming().attachments == existing().attachments
+          && incoming().createdAt == existing().createdAt
+          && get(/databases/$(database)/documents/conversations/$(conversationId)).data.userId == request.auth.uid
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'content',
+            'mode',
+            'detectedIntent',
+            'reasoningSummary',
+            'citations'
+          ]);
+        allow delete: if isSignedIn()
+          && isValidId(conversationId)
+          && isValidId(messageId)
+          && existing().userId == request.auth.uid
+          && get(/databases/$(database)/documents/conversations/$(conversationId)).data.userId == request.auth.uid;
+      }
+    }
+
+    // 4. User-approved long-term memories
+    match /memories/{memoryId} {
+      allow get: if isSignedIn() && isValidId(memoryId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(memoryId)
+        && isValidMemoryItem(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(memoryId)
+        && isValidMemoryItem(incoming())
+        && existing().userId == request.auth.uid
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'content',
+          'category',
+          'active',
+          'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isValidId(memoryId) && existing().userId == request.auth.uid;
+    }
+  }
+}

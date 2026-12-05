@@ -1,0 +1,99 @@
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import type { IntelligenceMode } from '../../src/types/clavion.ts';
+
+export const CLAVION_MODELS = {
+  primary: process.env.CLAVION_MODEL || 'gemini-4-hydrogen',
+  transcribe: 'gemini-3.5-transcribe',
+  tts: 'gemini-3.8-flash-lite-tts',
+} as const;
+
+let cachedAi: GoogleGenAI | null = null;
+let cachedTtsAi: GoogleGenAI | null = null;
+
+export function getAiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured in environment secrets.');
+  }
+  if (!cachedAi) {
+    cachedAi = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedAi;
+}
+
+export function getTtsClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured in environment secrets.');
+  }
+  if (!cachedTtsAi) {
+    cachedTtsAi = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedTtsAi;
+}
+
+export interface ModeProfile {
+  label: string;
+  thinkingLevel: ThinkingLevel;
+  enableSearch: boolean;
+  includeBrief: boolean;
+  systemAddendum: string;
+}
+
+export const MODE_PROFILES: Record<IntelligenceMode, ModeProfile> = {
+  auto: {
+    label: 'Auto',
+    thinkingLevel: ThinkingLevel.MEDIUM,
+    enableSearch: false,
+    includeBrief: false,
+    systemAddendum:
+      'Adapt depth to the question: be concise for straightforward questions and thorough, structured, and evidence-driven for complex problems.',
+  },
+  deep_think: {
+    label: 'Deep Think',
+    thinkingLevel: ThinkingLevel.XHIGH,
+    enableSearch: false,
+    includeBrief: true,
+    systemAddendum:
+      'Decompose the problem into independent sub-problems, stress-test edge cases and competing hypotheses, explicitly surface assumptions and uncertainty, and synthesize a clear, well-supported conclusion.',
+  },
+  research: {
+    label: 'Research',
+    thinkingLevel: ThinkingLevel.HIGH,
+    enableSearch: true,
+    includeBrief: true,
+    systemAddendum:
+      'Conduct rigorous web-grounded research. Verify claims against retrieved sources, distinguish established consensus from emerging or conflicting reports, avoid unsupported extrapolation, and structure the output as an executive research brief with clear takeaways.',
+  },
+  expert: {
+    label: 'Expert',
+    thinkingLevel: ThinkingLevel.HIGH,
+    enableSearch: false,
+    includeBrief: true,
+    systemAddendum:
+      'Respond at senior specialist depth (architecture, engineering, science, finance, or strategy). Evaluate trade-offs, failure modes, constraints, and concrete implementation details without hand-waving.',
+  },
+  creative: {
+    label: 'Creative',
+    thinkingLevel: ThinkingLevel.MEDIUM,
+    enableSearch: false,
+    includeBrief: false,
+    systemAddendum:
+      'Prioritize originality, crisp voice, vivid structure, and strong narrative or conceptual craft while staying coherent and directly responsive to constraints.',
+  },
+};

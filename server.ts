@@ -1,0 +1,85 @@
+import 'dotenv/config';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import apiRouter from './server/routes/api.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+export async function createClavionApp(options?: { enableViteDev?: boolean }) {
+  const app = express();
+  const isProd = process.env.NODE_ENV === 'production';
+  const useVite = options?.enableViteDev ?? !isProd;
+
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), geolocation=(), microphone=(self)');
+    next();
+  });
+
+  app.use(express.json({ limit: '25mb' }));
+  app.use('/api', apiRouter);
+
+  // Clean JSON errors for malformed JSON or oversized payloads on API routes
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (!req.path.startsWith('/api')) {
+      next(err);
+      return;
+    }
+    const e = err as { type?: string; status?: number; message?: string };
+    if (e?.type === 'entity.too.large' || e?.status === 413) {
+      res.status(413).json({ error: 'Request payload exceeds the 25 MB server limit.' });
+      return;
+    }
+    if (e?.type === 'entity.parse.failed' || e?.status === 400) {
+      res.status(400).json({ error: 'Malformed JSON request body.' });
+      return;
+    }
+    res.status(500).json({ error: 'Unexpected server error.' });
+  });
+
+  if (useVite) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.use((_req, res) => {
+      const indexPath = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexPath)) {
+        res.sendFile(indexPath);
+      } else {
+        res.status(404).send('Build output not found.');
+      }
+    });
+  }
+
+  return app;
+}
+
+const isDirectExecution =
+  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename);
+
+if (isDirectExecution) {
+  const port = Number(process.env.PORT || 3000);
+  createClavionApp()
+    .then((app) => {
+      app.listen(port, '0.0.0.0', () => {
+        console.log(`Clavion AI server listening on http://0.0.0.0:${port}`);
+      });
+    })
+    .catch((err) => {
+      console.error('Failed to start Clavion AI server:', err);
+      process.exit(1);
+    });
+}

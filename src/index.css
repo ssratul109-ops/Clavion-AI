@@ -1,0 +1,414 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant golden (&:where(.golden, .golden *));
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --font-display: 'Bricolage Grotesque', system-ui, -apple-system, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    /* Classic Light Theme — Warm Ivory & Soft Graphite (Preserved) */
+    --clavion-bg: #FAF8F4;
+    --clavion-rail: #F3F0EA;
+    --clavion-surface: #FFFFFF;
+    --clavion-surface-subtle: #F5F2EC;
+    --clavion-surface-hover: #ECE8DF;
+    --clavion-surface-elevated: #FFFFFF;
+    --clavion-border: #E5E0D6;
+    --clavion-border-strong: #D2CCC0;
+    --clavion-ink: #191B22;
+    --clavion-ink-muted: #5C616F;
+    --clavion-ink-subtle: #7B8190;
+    --clavion-accent: #254EDB;
+    --clavion-accent-hover: #1D40B8;
+    --clavion-accent-soft: #EEF2FF;
+    --clavion-accent-ink: #254EDB;
+    --clavion-accent-contrast: #FFFFFF;
+    --clavion-success: #16A34A;
+    --clavion-error: #EF4444;
+    --clavion-error-bg: #FEF2F2;
+    --clavion-error-border: #FECACA;
+    --clavion-error-ink: #991B1B;
+    --clavion-error-accent: #DC2626;
+    --clavion-warning-bg: #FFFBEB;
+    --clavion-warning-border: #FDE68A;
+    --clavion-warning-ink: #78350F;
+    --clavion-overlay: rgba(0, 0, 0, 0.45);
+    --clavion-scrollbar: rgba(110, 123, 145, 0.25);
+    --clavion-scrollbar-hover: rgba(110, 123, 145, 0.45);
+    --clavion-shadow: 0 1px 2px rgba(25, 27, 34, 0.04), 0 8px 24px rgba(25, 27, 34, 0.04);
+    --clavion-shadow-elevated: 0 16px 40px rgba(25, 27, 34, 0.12);
+  }
+
+  html.dark {
+    color-scheme: dark;
+    /* Pure Black Theme — Solid #000000 Canvas & Charcoal Surfaces */
+    --clavion-bg: #000000;
+    --clavion-rail: #0A0A0A;
+    --clavion-surface: #111111;
+    --clavion-surface-subtle: #161616;
+    --clavion-surface-hover: #1C1C1C;
+    --clavion-surface-elevated: #161616;
+    --clavion-border: #242424;
+    --clavion-border-strong: #323232;
+    --clavion-ink: #FFFFFF;
+    --clavion-ink-muted: #A1A1AA;
+    --clavion-ink-subtle: #71717A;
+    --clavion-accent: #3B82F6;
+    --clavion-accent-hover: #2563EB;
+    --clavion-accent-soft: rgba(59, 130, 246, 0.14);
+    --clavion-accent-ink: #60A5FA;
+    --clavion-accent-contrast: #FFFFFF;
+    --clavion-success: #16A34A;
+    --clavion-error: #EF4444;
+    --clavion-error-bg: #1A0B0B;
+    --clavion-error-border: #4B1919;
+    --clavion-error-ink: #FCA5A5;
+    --clavion-error-accent: #EF4444;
+    --clavion-warning-bg: #1A1408;
+    --clavion-warning-border: #4A3712;
+    --clavion-warning-ink: #FDE68A;
+    --clavion-overlay: rgba(0, 0, 0, 0.72);
+    --clavion-scrollbar: rgba(161, 161, 170, 0.24);
+    --clavion-scrollbar-hover: rgba(161, 161, 170, 0.42);
+    --clavion-shadow: none;
+    --clavion-shadow-elevated: none;
+  }
+
+  html.golden {
+    color-scheme: light;
+    /* Golden Light Theme — Solid Warm Gold Canvas & Cream Surfaces */
+    --clavion-bg: #F4E3B5;
+    --clavion-rail: #EBD49B;
+    --clavion-surface: #FFF8E8;
+    --clavion-surface-subtle: #F0DDAF;
+    --clavion-surface-hover: #E5CA8A;
+    --clavion-surface-elevated: #FFFBF2;
+    --clavion-border: #DCC58E;
+    --clavion-border-strong: #C3A664;
+    --clavion-ink: #493414;
+    --clavion-ink-muted: #765D35;
+    --clavion-ink-subtle: #927C58;
+    --clavion-accent: #A77B27;
+    --clavion-accent-hover: #8C641F;
+    --clavion-accent-soft: rgba(167, 123, 39, 0.14);
+    --clavion-accent-ink: #8C641F;
+    --clavion-accent-contrast: #FFFBF2;
+    --clavion-success: #15803D;
+    --clavion-error: #B91C1C;
+    --clavion-error-bg: #FDECEC;
+    --clavion-error-border: #DF9E96;
+    --clavion-error-ink: #7F1D1D;
+    --clavion-error-accent: #B91C1C;
+    --clavion-warning-bg: #F8ECC6;
+    --clavion-warning-border: #C3A664;
+    --clavion-warning-ink: #493414;
+    --clavion-overlay: rgba(73, 52, 20, 0.44);
+    --clavion-scrollbar: rgba(118, 93, 53, 0.28);
+    --clavion-scrollbar-hover: rgba(118, 93, 53, 0.48);
+    --clavion-shadow: none;
+    --clavion-shadow-elevated: none;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--clavion-bg);
+    color: var(--clavion-ink);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow: hidden;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-code {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Solid flat workspace backdrop across all themes (no ambient gradients) */
+.clavion-ambient-backdrop {
+  background-color: var(--clavion-bg);
+  background-image: none;
+}
+
+/* Responsive 100%-zoom home screen tuning for compact laptop heights (1366x768) */
+.clavion-home-shell {
+  padding-block: clamp(0.625rem, 2.2vh, 2rem);
+}
+
+.clavion-home-stack {
+  gap: clamp(0.75rem, 2vh, 1.625rem);
+}
+
+.clavion-home-hero {
+  gap: clamp(0.4rem, 1.1vh, 0.875rem);
+}
+
+.clavion-home-title {
+  font-size: clamp(1.5rem, 1.15rem + 1.5vw, 2.375rem);
+  line-height: 1.14;
+}
+
+.clavion-home-subtitle {
+  font-size: clamp(0.8125rem, 0.78rem + 0.2vw, 0.9375rem);
+  line-height: 1.48;
+}
+
+.clavion-card-grid {
+  gap: clamp(0.5rem, 1.1vh, 0.75rem);
+}
+
+.clavion-prompt-card {
+  padding: clamp(0.6875rem, 1.25vh, 0.9375rem) clamp(0.875rem, 1.5vw, 1rem);
+  gap: clamp(0.25rem, 0.65vh, 0.45rem);
+}
+
+@media (max-height: 820px) and (min-width: 768px) {
+  .clavion-orb-wrap {
+    transform: scale(0.84);
+    margin-block: -6px;
+  }
+
+  .clavion-prompt-desc {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+}
+
+/* Intelligence orbital animations */
+@keyframes clavion-spin-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes clavion-spin-reverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes clavion-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes clavion-caret {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+.animate-clavion-orbit {
+  animation: clavion-spin-slow 24s linear infinite;
+  transform-origin: center;
+}
+
+.animate-clavion-orbit-reverse {
+  animation: clavion-spin-reverse 34s linear infinite;
+  transform-origin: center;
+}
+
+.animate-clavion-breathe {
+  animation: clavion-breathe 3.6s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.animate-clavion-caret {
+  animation: clavion-caret 1s steps(1, end) infinite;
+}
+
+/* Subtle editorial scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--clavion-scrollbar);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--clavion-scrollbar-hover);
+}
+
+/* Highlight.js three-theme token styling */
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-section,
+.hljs-link {
+  color: #254EDB;
+  font-weight: 500;
+}
+
+.dark .hljs-keyword,
+.dark .hljs-selector-tag,
+.dark .hljs-literal,
+.dark .hljs-section,
+.dark .hljs-link {
+  color: #60A5FA;
+}
+
+.golden .hljs-keyword,
+.golden .hljs-selector-tag,
+.golden .hljs-literal,
+.golden .hljs-section,
+.golden .hljs-link {
+  color: #8C641F;
+}
+
+.hljs-string,
+.hljs-title,
+.hljs-name,
+.hljs-type,
+.hljs-attribute,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-addition {
+  color: #0F766E;
+}
+
+.dark .hljs-string,
+.dark .hljs-title,
+.dark .hljs-name,
+.dark .hljs-type,
+.dark .hljs-attribute,
+.dark .hljs-symbol,
+.dark .hljs-bullet,
+.dark .hljs-addition {
+  color: #4ADE80;
+}
+
+.golden .hljs-string,
+.golden .hljs-title,
+.golden .hljs-name,
+.golden .hljs-type,
+.golden .hljs-attribute,
+.golden .hljs-symbol,
+.golden .hljs-bullet,
+.golden .hljs-addition {
+  color: #166534;
+}
+
+.hljs-number,
+.hljs-meta,
+.hljs-built_in,
+.hljs-builtin-name,
+.hljs-params {
+  color: #B45309;
+}
+
+.dark .hljs-number,
+.dark .hljs-meta,
+.dark .hljs-built_in,
+.dark .hljs-builtin-name,
+.dark .hljs-params {
+  color: #FBBF24;
+}
+
+.golden .hljs-number,
+.golden .hljs-meta,
+.golden .hljs-built_in,
+.golden .hljs-builtin-name,
+.golden .hljs-params {
+  color: #9A3412;
+}
+
+.hljs-comment,
+.hljs-quote,
+.hljs-deletion {
+  color: #7B8190;
+  font-style: italic;
+}
+
+.dark .hljs-comment,
+.dark .hljs-quote,
+.dark .hljs-deletion {
+  color: #71717A;
+}
+
+.golden .hljs-comment,
+.golden .hljs-quote,
+.golden .hljs-deletion {
+  color: #765D35;
+}
+
+.hljs-variable,
+.hljs-template-variable,
+.hljs-attr {
+  color: #3730A3;
+}
+
+.dark .hljs-variable,
+.dark .hljs-template-variable,
+.dark .hljs-attr {
+  color: #93C5FD;
+}
+
+.golden .hljs-variable,
+.golden .hljs-template-variable,
+.golden .hljs-attr {
+  color: #5B21B6;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

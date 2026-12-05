@@ -1,0 +1,263 @@
+import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import type { MemoryCategory, MemoryItemRecord } from '../types/clavion';
+
+const CATEGORIES: Array<{ id: MemoryCategory; label: string }> = [
+  { id: 'preference', label: 'Preference' },
+  { id: 'project', label: 'Project' },
+  { id: 'style', label: 'Style' },
+  { id: 'fact', label: 'Fact' },
+];
+
+interface MemoryModalProps {
+  open: boolean;
+  onClose: () => void;
+  memories: MemoryItemRecord[];
+  memoryEnabled: boolean;
+  isSignedIn: boolean;
+  onAddMemory: (content: string, category: MemoryCategory) => Promise<void>;
+  onUpdateMemory: (
+    id: string,
+    updates: { content?: string; category?: MemoryCategory; active?: boolean },
+  ) => Promise<void>;
+  onDeleteMemory: (id: string) => Promise<void>;
+}
+
+export function MemoryModal({
+  open,
+  onClose,
+  memories,
+  memoryEnabled,
+  isSignedIn,
+  onAddMemory,
+  onUpdateMemory,
+  onDeleteMemory,
+}: MemoryModalProps) {
+  const [newContent, setNewContent] = useState('');
+  const [newCategory, setNewCategory] = useState<MemoryCategory>('preference');
+  const [filterCategory, setFilterCategory] = useState<'all' | MemoryCategory>('all');
+  const [saving, setSaving] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const visibleMemories =
+    filterCategory === 'all'
+      ? memories
+      : memories.filter((m) => m.category === filterCategory);
+
+  const handleAdd = async () => {
+    const trimmed = newContent.trim();
+    if (!trimmed) return;
+    setSaving(true);
+    try {
+      await onAddMemory(trimmed, newCategory);
+      setNewContent('');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveEdit = async (id: string) => {
+    const trimmed = editDraft.trim();
+    if (!trimmed) return;
+    await onUpdateMemory(id, { content: trimmed });
+    setEditingId(null);
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      style={{ backgroundColor: 'var(--clavion-overlay)' }}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="memory-modal-title"
+      onClick={onClose}
+    >
+      <div
+        style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
+        className="w-full max-w-xl rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] overflow-hidden flex flex-col max-h-[86vh]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--clavion-border)]">
+          <div>
+            <h2
+              id="memory-modal-title"
+              className="font-display text-lg font-semibold text-[var(--clavion-ink)]"
+            >
+              Long-Term Memory
+            </h2>
+            <p className="text-xs text-[var(--clavion-ink-muted)] mt-0.5">
+              {memoryEnabled
+                ? 'Active memories guide new responses.'
+                : 'Memory retrieval is paused in Preferences.'}{' '}
+              {!isSignedIn && '· Sign in to persist across devices.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] transition-colors"
+            aria-label="Close memory manager"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-5 sm:p-6 border-b border-[var(--clavion-border)] space-y-3 bg-[var(--clavion-rail)]">
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              value={newContent}
+              onChange={(e) => setNewContent(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void handleAdd();
+              }}
+              maxLength={600}
+              placeholder="e.g., Prefer concise TypeScript examples with strict types"
+              className="flex-1 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3.5 py-2.5 text-sm text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
+            />
+            <select
+              value={newCategory}
+              onChange={(e) => setNewCategory(e.target.value as MemoryCategory)}
+              aria-label="Memory category"
+              className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2.5 text-sm text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
+            >
+              {CATEGORIES.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => void handleAdd()}
+              disabled={saving || !newContent.trim()}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:opacity-50 text-[var(--clavion-accent-contrast)] text-sm font-medium transition-colors whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1 overflow-x-auto pt-1">
+            {([{ id: 'all', label: 'All' }, ...CATEGORIES] as const).map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setFilterCategory(cat.id)}
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                  filterCategory === cat.id
+                    ? 'bg-[var(--clavion-surface)] text-[var(--clavion-ink)] border border-[var(--clavion-border)]'
+                    : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)]'
+                }`}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto divide-y divide-[var(--clavion-border)]">
+          {visibleMemories.length === 0 ? (
+            <div className="px-6 py-12 text-center text-sm text-[var(--clavion-ink-muted)]">
+              {memories.length === 0
+                ? 'No saved memories yet. Add a preference or approve a suggestion during chat.'
+                : 'No memories in this category.'}
+            </div>
+          ) : (
+            visibleMemories.map((mem) => (
+              <div
+                key={mem.id}
+                className="px-6 py-3.5 flex items-start justify-between gap-4 hover:bg-[var(--clavion-surface-subtle)] transition-colors"
+              >
+                <div className="flex-1 min-w-0 space-y-1">
+                  <div className="flex items-center gap-2 text-xs text-[var(--clavion-ink-subtle)]">
+                    <span className="capitalize font-medium text-[var(--clavion-ink-muted)]">
+                      {mem.category}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>{mem.active ? 'Active' : 'Paused'}</span>
+                  </div>
+
+                  {editingId === mem.id ? (
+                    <div className="flex items-center gap-2 pt-1">
+                      <input
+                        type="text"
+                        value={editDraft}
+                        onChange={(e) => setEditDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') void handleSaveEdit(mem.id);
+                          if (e.key === 'Escape') setEditingId(null);
+                        }}
+                        className="flex-1 rounded-lg border border-[var(--clavion-border-strong)] bg-[var(--clavion-bg)] px-2.5 py-1.5 text-sm text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                        autoFocus
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveEdit(mem.id)}
+                        className="p-1.5 text-[var(--clavion-success)]"
+                        aria-label="Save memory"
+                      >
+                        <Check className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ) : (
+                    <p
+                      className={`text-sm leading-relaxed ${
+                        mem.active
+                          ? 'text-[var(--clavion-ink)]'
+                          : 'text-[var(--clavion-ink-subtle)] line-through'
+                      }`}
+                    >
+                      {mem.content}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void onUpdateMemory(mem.id, { active: !mem.active })}
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--clavion-border)] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] whitespace-nowrap transition-colors"
+                  >
+                    {mem.active ? 'Pause' : 'Enable'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingId(mem.id);
+                      setEditDraft(mem.content);
+                    }}
+                    className="p-1.5 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)]"
+                    aria-label="Edit memory"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void onDeleteMemory(mem.id)}
+                    className="p-1.5 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-error-accent)]"
+                    aria-label="Delete memory"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

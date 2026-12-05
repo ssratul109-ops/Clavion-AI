@@ -1,0 +1,1226 @@
+import {
+  Brain,
+  Check,
+  ChevronDown,
+  Menu,
+  Monitor,
+  Plus,
+  RotateCcw,
+  X,
+} from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Composer } from './components/Composer';
+import { EmptyState } from './components/EmptyState';
+import { MessageItem } from './components/MessageItem';
+import { Sidebar } from './components/Sidebar';
+import { ThreadSkeleton } from './components/SkeletonLoader';
+import { useAuth } from './hooks/useAuth';
+import {
+  createChatMessage,
+  createConversation,
+  createMemoryItem,
+  deleteChatMessage,
+  deleteConversation,
+  deleteMemoryItem,
+  generateRecordId,
+  renameOrPinConversation,
+  subscribeConversations,
+  subscribeMemories,
+  subscribeMessages,
+  updateChatMessage,
+  updateConversationActivity,
+  updateMemoryItem,
+} from './lib/clavionStore';
+import type {
+  AttachmentPayload,
+  ChatMessageRecord,
+  CitationItem,
+  ConversationRecord,
+  IntelligenceMode,
+  MemoryCategory,
+  MemoryItemRecord,
+  MemorySuggestion,
+  StreamEvent,
+  ThemePreference,
+} from './types/clavion';
+
+const LazyMemoryModal = lazy(() =>
+  import('./components/MemoryModal').then((mod) => ({ default: mod.MemoryModal })),
+);
+const LazySettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((mod) => ({ default: mod.SettingsModal })),
+);
+
+interface RetryContext {
+  convId: string;
+  userPrompt: string;
+  historyBeforeTurn: ChatMessageRecord[];
+  attachments: AttachmentPayload[];
+  selectedMode: IntelligenceMode;
+  existingAssistantId?: string;
+  isNewConversation: boolean;
+  currentMessageCount: number;
+}
+
+interface LocalPrefs {
+  theme: ThemePreference;
+  defaultMode: IntelligenceMode;
+  customInstructions: string;
+  memoryEnabled: boolean;
+  voiceName: string;
+}
+
+const PREFS_STORAGE_KEY = 'clavion_workspace_prefs_v1';
+
+const MODE_LABELS: Record<IntelligenceMode, string> = {
+  auto: 'Auto',
+  deep_think: 'Deep Think',
+  research: 'Research',
+  expert: 'Expert',
+  creative: 'Creative',
+};
+
+const THEME_MENU_OPTIONS: Array<{
+  id: ThemePreference;
+  label: string;
+  swatch?: string;
+}> = [
+  { id: 'dark', label: 'Pure Black', swatch: '#000000' },
+  { id: 'light', label: 'Classic Light', swatch: '#FAF8F4' },
+  { id: 'golden', label: 'Golden Light', swatch: '#F4E3B5' },
+  { id: 'system', label: 'System' },
+];
+
+function loadInitialPrefs(): LocalPrefs {
+  const defaults: LocalPrefs = {
+    theme: 'system',
+    defaultMode: 'auto',
+    customInstructions: '',
+    memoryEnabled: true,
+    voiceName: 'Kore',
+  };
+  try {
+    const raw = window.localStorage.getItem(PREFS_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<LocalPrefs>;
+    return {
+      theme:
+        parsed.theme === 'light' ||
+        parsed.theme === 'dark' ||
+        parsed.theme === 'golden' ||
+        parsed.theme === 'system'
+          ? parsed.theme
+          : 'system',
+      defaultMode:
+        parsed.defaultMode && parsed.defaultMode in MODE_LABELS ? parsed.defaultMode : 'auto',
+      customInstructions:
+        typeof parsed.customInstructions === 'string'
+          ? parsed.customInstructions.slice(0, 2000)
+          : '',
+      memoryEnabled: typeof parsed.memoryEnabled === 'boolean' ? parsed.memoryEnabled : true,
+      voiceName: typeof parsed.voiceName === 'string' && parsed.voiceName ? parsed.voiceName : 'Kore',
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function saveLocalPrefs(prefs: LocalPrefs) {
+  try {
+    window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage quota / private mode restrictions
+  }
+}
+
+export default function App() {
+  const { user, authReady, profile, signingIn, authError, signInWithGoogle, signOutUser, saveProfile } =
+    useAuth();
+
+  const initialPrefs = useMemo(() => loadInitialPrefs(), []);
+
+  // Theme & preferences (hydrated from localStorage for guests, synced with Firestore when signed in)
+  const [themePref, setThemePref] = useState<ThemePreference>(initialPrefs.theme);
+  const [mode, setMode] = useState<IntelligenceMode>(initialPrefs.defaultMode);
+  const [customInstructions, setCustomInstructions] = useState(initialPrefs.customInstructions);
+  const [memoryEnabled, setMemoryEnabled] = useState(initialPrefs.memoryEnabled);
+  const [voiceName, setVoiceName] = useState(initialPrefs.voiceName);
+
+  // Layout state
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [memoryModalOpen, setMemoryModalOpen] = useState(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const themeMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Conversations & messages (cloud when signed in, session-local when guest)
+  const [cloudConversations, setCloudConversations] = useState<ConversationRecord[]>([]);
+  const [loadingConversations, setLoadingConversations] = useState(false);
+  const [localConversations, setLocalConversations] = useState<ConversationRecord[]>([]);
+  const [cloudMessages, setCloudMessages] = useState<ChatMessageRecord[]>([]);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [localMessagesByConv, setLocalMessagesByConv] = useState<
+    Record<string, ChatMessageRecord[]>
+  >({});
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+
+  // Memories (cloud when signed in, session-local when guest)
+  const [cloudMemories, setCloudMemories] = useState<MemoryItemRecord[]>([]);
+  const [localMemories, setLocalMemories] = useState<MemoryItemRecord[]>([]);
+  const [memorySuggestion, setMemorySuggestion] = useState<MemorySuggestion | null>(null);
+
+  // Streaming & activity timeline state
+  const [streamingMessage, setStreamingMessage] = useState<ChatMessageRecord | null>(null);
+  const [streamingStage, setStreamingStage] = useState<string>('');
+  const [streamingStages, setStreamingStages] = useState<string[]>([]);
+  const [streamingStartedAtMs, setStreamingStartedAtMs] = useState<number>(0);
+  const [streamError, setStreamError] = useState<string | null>(null);
+  const [lastRetryContext, setLastRetryContext] = useState<RetryContext | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  // Sync profile preferences when signed in (preserve local golden theme when Firestore stores light)
+  useEffect(() => {
+    if (profile) {
+      setThemePref((prev) =>
+        prev === 'golden' && profile.theme === 'light' ? 'golden' : profile.theme,
+      );
+      setMode(profile.defaultMode);
+      setCustomInstructions(profile.customInstructions);
+      setMemoryEnabled(profile.memoryEnabled);
+    }
+  }, [profile]);
+
+  // Persist local preferences mirror
+  useEffect(() => {
+    saveLocalPrefs({
+      theme: themePref,
+      defaultMode: mode,
+      customInstructions,
+      memoryEnabled,
+      voiceName,
+    });
+  }, [themePref, mode, customInstructions, memoryEnabled, voiceName]);
+
+  // Apply Tailwind .dark and .golden theme classes on <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+
+    const applyTheme = () => {
+      const shouldBeDark =
+        themePref === 'dark' || (themePref === 'system' && media.matches);
+      const shouldBeGolden = themePref === 'golden';
+      root.classList.toggle('dark', shouldBeDark);
+      root.classList.toggle('golden', shouldBeGolden);
+    };
+
+    applyTheme();
+    media.addEventListener('change', applyTheme);
+    return () => media.removeEventListener('change', applyTheme);
+  }, [themePref]);
+
+  // Close header theme popover on outside click or Escape
+  useEffect(() => {
+    if (!themeMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (themeMenuRef.current && !themeMenuRef.current.contains(e.target as Node)) {
+        setThemeMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setThemeMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [themeMenuOpen]);
+
+  // Collapse sidebar automatically on narrow screens initially
+  useEffect(() => {
+    if (window.innerWidth < 1024) {
+      setSidebarOpen(false);
+    }
+  }, []);
+
+  // Keyboard shortcut Cmd/Ctrl + K for New Chat
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setActiveConversationId(null);
+        setStreamError(null);
+        setLastRetryContext(null);
+        setMemorySuggestion(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Subscribe to Firestore conversations & memories when signed in
+  useEffect(() => {
+    if (!authReady || !user) {
+      setCloudConversations([]);
+      setCloudMemories([]);
+      setLoadingConversations(false);
+      return;
+    }
+
+    setLoadingConversations(true);
+    const unsubConvs = subscribeConversations(
+      user.uid,
+      (items) => {
+        setCloudConversations(items);
+        setLoadingConversations(false);
+      },
+      (err) => {
+        setStreamError(err.message);
+        setLoadingConversations(false);
+      },
+    );
+    const unsubMems = subscribeMemories(
+      user.uid,
+      (items) => setCloudMemories(items),
+      (err) => setStreamError(err.message),
+    );
+
+    return () => {
+      unsubConvs();
+      unsubMems();
+    };
+  }, [authReady, user]);
+
+  // Subscribe to Firestore messages for active conversation
+  useEffect(() => {
+    if (!authReady || !user || !activeConversationId) {
+      setCloudMessages([]);
+      setLoadingMessages(false);
+      return;
+    }
+    setLoadingMessages(true);
+    const unsub = subscribeMessages(
+      user.uid,
+      activeConversationId,
+      (items) => {
+        setCloudMessages(items);
+        setLoadingMessages(false);
+      },
+      (err) => {
+        setStreamError(err.message);
+        setLoadingMessages(false);
+      },
+    );
+    return unsub;
+  }, [authReady, user, activeConversationId]);
+
+  const conversations = user ? cloudConversations : localConversations;
+  const memories = user ? cloudMemories : localMemories;
+  const activeConversation = useMemo(
+    () => conversations.find((c) => c.id === activeConversationId) || null,
+    [conversations, activeConversationId],
+  );
+
+  const displayedMessages = useMemo(() => {
+    const base = user
+      ? cloudMessages
+      : activeConversationId
+        ? localMessagesByConv[activeConversationId] || []
+        : [];
+    if (streamingMessage && !base.some((m) => m.id === streamingMessage.id)) {
+      return [...base, streamingMessage];
+    }
+    return base.map((m) => (streamingMessage && m.id === streamingMessage.id ? streamingMessage : m));
+  }, [user, cloudMessages, localMessagesByConv, activeConversationId, streamingMessage]);
+
+  useEffect(() => {
+    if (displayedMessages.length > 0) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }, [displayedMessages.length, streamingMessage?.content]);
+
+  const selectTheme = (next: ThemePreference) => {
+    setThemePref(next);
+    setThemeMenuOpen(false);
+    if (user) {
+      void saveProfile({ theme: next });
+    }
+  };
+
+  const handleNewChat = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    setStreamingMessage(null);
+    setStreamingStage('');
+    setStreamingStages([]);
+    setStreamError(null);
+    setLastRetryContext(null);
+    setMemorySuggestion(null);
+    setActiveConversationId(null);
+  };
+
+  const appendStage = (stageLabel: string) => {
+    const clean = stageLabel.trim();
+    if (!clean) return;
+    setStreamingStage(clean);
+    setStreamingStages((prev) => (prev[prev.length - 1] === clean ? prev : [...prev, clean]));
+  };
+
+  const persistCompletedTurn = useCallback(
+    async (
+      params: RetryContext,
+      assistantRecord: ChatMessageRecord,
+      generatedTitle?: string,
+    ) => {
+      if (user) {
+        if (params.existingAssistantId) {
+          await updateChatMessage(params.convId, assistantRecord.id, {
+            content: assistantRecord.content,
+            mode: assistantRecord.mode,
+            detectedIntent: assistantRecord.detectedIntent,
+            reasoningSummary: assistantRecord.reasoningSummary,
+            citations: assistantRecord.citations,
+          });
+        } else {
+          await createChatMessage(user.uid, params.convId, {
+            id: assistantRecord.id,
+            role: 'assistant',
+            content: assistantRecord.content,
+            mode: assistantRecord.mode,
+            detectedIntent: assistantRecord.detectedIntent,
+            reasoningSummary: assistantRecord.reasoningSummary,
+            citations: assistantRecord.citations,
+            attachments: [],
+          });
+        }
+
+        await updateConversationActivity(params.convId, {
+          title: generatedTitle,
+          messageCount: params.currentMessageCount,
+          lastMessagePreview: assistantRecord.content.slice(0, 200),
+          mode: params.selectedMode,
+        });
+      } else {
+        setLocalMessagesByConv((prev) => {
+          const list = prev[params.convId] || [];
+          const exists = list.some((m) => m.id === assistantRecord.id);
+          return {
+            ...prev,
+            [params.convId]: exists
+              ? list.map((m) => (m.id === assistantRecord.id ? assistantRecord : m))
+              : [...list, assistantRecord],
+          };
+        });
+        setLocalConversations((prev) =>
+          prev.map((c) =>
+            c.id === params.convId
+              ? {
+                  ...c,
+                  title: generatedTitle || c.title,
+                  messageCount: params.currentMessageCount,
+                  lastMessagePreview: assistantRecord.content.slice(0, 200),
+                  mode: params.selectedMode,
+                  updatedAtMs: Date.now(),
+                }
+              : c,
+          ),
+        );
+      }
+    },
+    [user],
+  );
+
+  const streamAssistantTurn = useCallback(
+    async (params: RetryContext) => {
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      setStreamError(null);
+      setLastRetryContext(params);
+      setMemorySuggestion(null);
+
+      const startedAt = Date.now();
+      setStreamingStartedAtMs(startedAt);
+      const initialStages: string[] =
+        params.attachments.length > 0
+          ? ['Reading attached documents', 'Understanding request']
+          : ['Understanding request'];
+      setStreamingStages(initialStages);
+      setStreamingStage(initialStages[initialStages.length - 1]);
+
+      const assistantId = params.existingAssistantId || generateRecordId('msg');
+      let accumulatedText = '';
+      let briefText = '';
+      let resolvedIntent = '';
+      let resolvedMode: IntelligenceMode = params.selectedMode;
+      let citations: CitationItem[] = [];
+
+      const initialStreamingMsg: ChatMessageRecord = {
+        id: assistantId,
+        userId: user?.uid || 'guest',
+        role: 'assistant',
+        content: '',
+        mode: params.selectedMode,
+        detectedIntent: '',
+        reasoningSummary: '',
+        citations: [],
+        attachments: [],
+        createdAtMs: startedAt,
+      };
+      setStreamingMessage(initialStreamingMsg);
+
+      const processSseBlock = (block: string) => {
+        const dataLine = block
+          .split(/\r?\n/)
+          .find((line) => line.startsWith('data: '));
+        if (!dataLine) return;
+
+        let event: StreamEvent;
+        try {
+          event = JSON.parse(dataLine.slice(6)) as StreamEvent;
+        } catch {
+          return;
+        }
+
+        if (event.type === 'stage') {
+          if (event.stage) appendStage(event.stage);
+          if (event.intent) resolvedIntent = event.intent;
+          if (event.resolvedMode) resolvedMode = event.resolvedMode;
+          setStreamingMessage((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  mode: resolvedMode,
+                  detectedIntent: resolvedIntent,
+                }
+              : prev,
+          );
+        } else if (event.type === 'brief' && event.text) {
+          briefText = event.text;
+          setStreamingMessage((prev) =>
+            prev ? { ...prev, reasoningSummary: briefText } : prev,
+          );
+        } else if (event.type === 'token' && event.text) {
+          accumulatedText += event.text;
+          setStreamingMessage((prev) =>
+            prev ? { ...prev, content: accumulatedText } : prev,
+          );
+        } else if (event.type === 'citations' && event.citations) {
+          citations = event.citations;
+          setStreamingMessage((prev) =>
+            prev ? { ...prev, citations } : prev,
+          );
+        } else if (event.type === 'memory_suggestion' && event.memorySuggestion) {
+          setMemorySuggestion(event.memorySuggestion);
+        } else if (event.type === 'done') {
+          if (event.intent) resolvedIntent = event.intent;
+          if (event.resolvedMode) resolvedMode = event.resolvedMode;
+          if (event.citations) citations = event.citations;
+        } else if (event.type === 'error') {
+          throw new Error(event.error || 'Streaming error occurred.');
+        }
+      };
+
+      try {
+        const activeMemories = memoryEnabled
+          ? memories
+              .filter((m) => m.active)
+              .map((m) => ({ content: m.content, category: m.category }))
+          : [];
+
+        const response = await fetch('/api/chat/stream', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            prompt: params.userPrompt,
+            mode: params.selectedMode,
+            history: params.historyBeforeTurn.map((m) => ({
+              role: m.role,
+              content: m.content,
+            })),
+            attachments: params.attachments.map((a) => ({
+              name: a.name,
+              mimeType: a.mimeType,
+              size: a.size,
+              dataBase64: a.dataBase64,
+              textContent: a.textContent,
+            })),
+            memories: activeMemories,
+            customInstructions,
+            memoryEnabled,
+          }),
+        });
+
+        if (!response.ok || !response.body) {
+          const errBody = (await response.json().catch(() => ({}))) as { error?: string };
+          throw new Error(errBody.error || `Request failed (${response.status})`);
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let sseBuffer = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          sseBuffer += decoder.decode(value, { stream: true });
+
+          const blocks = sseBuffer.split(/\r?\n\r?\n/);
+          sseBuffer = blocks.pop() || '';
+          for (const block of blocks) {
+            processSseBlock(block);
+          }
+        }
+
+        const trailing = decoder.decode();
+        if (trailing) sseBuffer += trailing;
+        if (sseBuffer.trim()) {
+          for (const block of sseBuffer.split(/\r?\n\r?\n/)) {
+            if (block.trim()) processSseBlock(block);
+          }
+        }
+
+        setLastRetryContext(null);
+
+        const finalAssistantRecord: ChatMessageRecord = {
+          id: assistantId,
+          userId: user?.uid || 'guest',
+          role: 'assistant',
+          content: accumulatedText || 'No response was generated.',
+          mode: resolvedMode,
+          detectedIntent: resolvedIntent,
+          reasoningSummary: briefText,
+          citations,
+          attachments: [],
+          createdAtMs: Date.now(),
+        };
+
+        let generatedTitle: string | undefined;
+        if (params.isNewConversation && accumulatedText) {
+          try {
+            const titleRes = await fetch('/api/chat/title', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                prompt: params.userPrompt,
+                reply: accumulatedText,
+              }),
+            });
+            const titleData = (await titleRes.json()) as { title?: string };
+            if (titleData.title) generatedTitle = titleData.title;
+          } catch {
+            // Keep default title
+          }
+        }
+
+        await persistCompletedTurn(params, finalAssistantRecord, generatedTitle);
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') {
+          setLastRetryContext(null);
+          if (accumulatedText.trim().length > 0) {
+            const partialRecord: ChatMessageRecord = {
+              id: assistantId,
+              userId: user?.uid || 'guest',
+              role: 'assistant',
+              content: accumulatedText,
+              mode: resolvedMode,
+              detectedIntent: resolvedIntent,
+              reasoningSummary: briefText,
+              citations,
+              attachments: [],
+              createdAtMs: Date.now(),
+            };
+            await persistCompletedTurn(params, partialRecord).catch(() => {
+              // Ignore persistence failure on user abort
+            });
+          }
+        } else {
+          setStreamError(err instanceof Error ? err.message : 'Unable to complete response.');
+        }
+      } finally {
+        abortControllerRef.current = null;
+        setStreamingMessage(null);
+        setStreamingStage('');
+        setStreamingStages([]);
+      }
+    },
+    [user, memoryEnabled, memories, customInstructions, persistCompletedTurn],
+  );
+
+  const handleSend = async (
+    prompt: string,
+    attachments: AttachmentPayload[],
+    overrideMode?: IntelligenceMode,
+  ) => {
+    const activeMode = overrideMode || mode;
+    let convId = activeConversationId;
+    const isNew = !convId;
+
+    const attachmentMeta = attachments.map((a) => ({
+      name: a.name,
+      mimeType: a.mimeType,
+      size: a.size,
+    }));
+
+    const userMsgId = generateRecordId('msg');
+    const userMsg: ChatMessageRecord = {
+      id: userMsgId,
+      userId: user?.uid || 'guest',
+      role: 'user',
+      content: prompt,
+      mode: activeMode,
+      detectedIntent: '',
+      reasoningSummary: '',
+      citations: [],
+      attachments: attachmentMeta,
+      createdAtMs: Date.now(),
+    };
+
+    const existingHistory = isNew ? [] : displayedMessages;
+
+    try {
+      if (!convId) {
+        convId = generateRecordId('conv');
+        const initialTitle = prompt.slice(0, 60);
+        setActiveConversationId(convId);
+
+        if (user) {
+          await createConversation(user.uid, convId, initialTitle, activeMode);
+        } else {
+          const now = Date.now();
+          setLocalConversations((prev) => [
+            {
+              id: convId!,
+              userId: 'guest',
+              title: initialTitle,
+              mode: activeMode,
+              pinned: false,
+              messageCount: 1,
+              lastMessagePreview: prompt.slice(0, 200),
+              createdAtMs: now,
+              updatedAtMs: now,
+            },
+            ...prev,
+          ]);
+        }
+      }
+
+      if (user) {
+        await createChatMessage(user.uid, convId, {
+          id: userMsgId,
+          role: 'user',
+          content: prompt,
+          mode: activeMode,
+          attachments: attachmentMeta,
+        });
+      } else {
+        setLocalMessagesByConv((prev) => ({
+          ...prev,
+          [convId!]: [...(prev[convId!] || []), userMsg],
+        }));
+      }
+
+      await streamAssistantTurn({
+        convId,
+        userPrompt: prompt,
+        historyBeforeTurn: existingHistory,
+        attachments,
+        selectedMode: activeMode,
+        isNewConversation: isNew,
+        currentMessageCount: existingHistory.length + 2,
+      });
+    } catch (err) {
+      setStreamError(err instanceof Error ? err.message : 'Unable to send message.');
+    }
+  };
+
+  const handleEditUserMessage = async (messageId: string, updatedContent: string) => {
+    if (!activeConversationId || streamingMessage) return;
+    const idx = displayedMessages.findIndex((m) => m.id === messageId);
+    if (idx === -1) return;
+
+    const historyBefore = displayedMessages.slice(0, idx);
+    const trailingMessages = displayedMessages.slice(idx + 1);
+
+    try {
+      if (user) {
+        await updateChatMessage(activeConversationId, messageId, {
+          content: updatedContent,
+          mode,
+        });
+        for (const msg of trailingMessages) {
+          await deleteChatMessage(activeConversationId, msg.id);
+        }
+      } else {
+        setLocalMessagesByConv((prev) => ({
+          ...prev,
+          [activeConversationId]: [
+            ...historyBefore,
+            { ...displayedMessages[idx], content: updatedContent },
+          ],
+        }));
+      }
+
+      await streamAssistantTurn({
+        convId: activeConversationId,
+        userPrompt: updatedContent,
+        historyBeforeTurn: historyBefore,
+        attachments: [],
+        selectedMode: mode,
+        isNewConversation: false,
+        currentMessageCount: historyBefore.length + 2,
+      });
+    } catch (err) {
+      setStreamError(err instanceof Error ? err.message : 'Unable to re-run edited message.');
+    }
+  };
+
+  const handleRegenerateAssistant = async (assistantMessageId: string) => {
+    if (!activeConversationId || streamingMessage) return;
+    const idx = displayedMessages.findIndex((m) => m.id === assistantMessageId);
+    if (idx <= 0) return;
+
+    let userIdx = idx - 1;
+    while (userIdx >= 0 && displayedMessages[userIdx].role !== 'user') {
+      userIdx -= 1;
+    }
+    if (userIdx < 0) return;
+
+    const userTurn = displayedMessages[userIdx];
+    const historyBefore = displayedMessages.slice(0, userIdx);
+
+    await streamAssistantTurn({
+      convId: activeConversationId,
+      userPrompt: userTurn.content,
+      historyBeforeTurn: historyBefore,
+      attachments: [],
+      selectedMode: mode,
+      existingAssistantId: assistantMessageId,
+      isNewConversation: false,
+      currentMessageCount: displayedMessages.length,
+    });
+  };
+
+  const handleRenameConversation = async (id: string, title: string) => {
+    try {
+      if (user) {
+        await renameOrPinConversation(id, { title });
+      } else {
+        setLocalConversations((prev) =>
+          prev.map((c) => (c.id === id ? { ...c, title, updatedAtMs: Date.now() } : c)),
+        );
+      }
+    } catch (err) {
+      setStreamError(err instanceof Error ? err.message : 'Unable to rename conversation.');
+    }
+  };
+
+  const handleTogglePin = async (id: string, pinned: boolean) => {
+    try {
+      if (user) {
+        await renameOrPinConversation(id, { pinned });
+      } else {
+        setLocalConversations((prev) =>
+          prev.map((c) => (c.id === id ? { ...c, pinned } : c)),
+        );
+      }
+    } catch (err) {
+      setStreamError(err instanceof Error ? err.message : 'Unable to update pin status.');
+    }
+  };
+
+  const handleDeleteConversation = async (id: string) => {
+    try {
+      if (activeConversationId === id) {
+        setActiveConversationId(null);
+      }
+      if (user) {
+        await deleteConversation(user.uid, id);
+      } else {
+        setLocalConversations((prev) => prev.filter((c) => c.id !== id));
+        setLocalMessagesByConv((prev) => {
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+      }
+    } catch (err) {
+      setStreamError(err instanceof Error ? err.message : 'Unable to delete conversation.');
+    }
+  };
+
+  const handleAddMemory = async (content: string, category: MemoryCategory) => {
+    try {
+      if (user) {
+        await createMemoryItem(user.uid, content, category);
+      } else {
+        const now = Date.now();
+        setLocalMemories((prev) => [
+          {
+            id: generateRecordId('mem'),
+            userId: 'guest',
+            content,
+            category,
+            active: true,
+            createdAtMs: now,
+            updatedAtMs: now,
+          },
+          ...prev,
+        ]);
+      }
+    } catch (err) {
+      setStreamError(err instanceof Error ? err.message : 'Unable to save memory.');
+    }
+  };
+
+  const handleUpdateMemory = async (
+    id: string,
+    updates: { content?: string; category?: MemoryCategory; active?: boolean },
+  ) => {
+    try {
+      if (user) {
+        await updateMemoryItem(id, updates);
+      } else {
+        setLocalMemories((prev) =>
+          prev.map((m) => (m.id === id ? { ...m, ...updates, updatedAtMs: Date.now() } : m)),
+        );
+      }
+    } catch (err) {
+      setStreamError(err instanceof Error ? err.message : 'Unable to update memory.');
+    }
+  };
+
+  const handleDeleteMemory = async (id: string) => {
+    try {
+      if (user) {
+        await deleteMemoryItem(id);
+      } else {
+        setLocalMemories((prev) => prev.filter((m) => m.id !== id));
+      }
+    } catch (err) {
+      setStreamError(err instanceof Error ? err.message : 'Unable to delete memory.');
+    }
+  };
+
+  const handleSaveSettings = async (settings: {
+    theme: ThemePreference;
+    defaultMode: IntelligenceMode;
+    customInstructions: string;
+    memoryEnabled: boolean;
+    voiceName: string;
+  }) => {
+    setThemePref(settings.theme);
+    setMode(settings.defaultMode);
+    setCustomInstructions(settings.customInstructions);
+    setMemoryEnabled(settings.memoryEnabled);
+    setVoiceName(settings.voiceName);
+    if (user) {
+      await saveProfile({
+        theme: settings.theme,
+        defaultMode: settings.defaultMode,
+        customInstructions: settings.customInstructions,
+        memoryEnabled: settings.memoryEnabled,
+      });
+    }
+  };
+
+  const activeMemoryCount = memories.filter((m) => m.active).length;
+
+  return (
+    <div className="h-dvh w-full flex overflow-hidden bg-[var(--clavion-bg)] text-[var(--clavion-ink)]">
+      <Sidebar
+        open={sidebarOpen}
+        loadingConversations={loadingConversations}
+        onCloseMobile={() => setSidebarOpen(false)}
+        onCollapseDesktop={() => setSidebarOpen(false)}
+        conversations={conversations}
+        activeConversationId={activeConversationId}
+        onSelectConversation={(id) => {
+          setActiveConversationId(id);
+          setStreamError(null);
+          setLastRetryContext(null);
+          setMemorySuggestion(null);
+        }}
+        onNewChat={handleNewChat}
+        onRenameConversation={(id, title) => void handleRenameConversation(id, title)}
+        onTogglePinConversation={(id, pinned) => void handleTogglePin(id, pinned)}
+        onDeleteConversation={(id) => void handleDeleteConversation(id)}
+        memoryCount={activeMemoryCount}
+        onOpenMemory={() => setMemoryModalOpen(true)}
+        onOpenSettings={() => setSettingsModalOpen(true)}
+        user={user}
+        signingIn={signingIn}
+        onSignIn={() => void signInWithGoogle()}
+        onSignOut={() => void signOutUser()}
+      />
+
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 clavion-ambient-backdrop">
+        {/* Clean Solid Top Workspace Header */}
+        <header className="h-[52px] shrink-0 flex items-center justify-between gap-4 px-4 sm:px-6 border-b border-[var(--clavion-border)] bg-[var(--clavion-bg)]">
+          <div className="flex items-center gap-3 min-w-0">
+            {!sidebarOpen && (
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(true)}
+                className="p-2 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
+                aria-label="Open sidebar"
+              >
+                <Menu className="w-4 h-4" />
+              </button>
+            )}
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="font-display text-sm sm:text-[15px] font-semibold tracking-tight text-[var(--clavion-ink)] truncate">
+                {activeConversation ? activeConversation.title : 'Clavion AI'}
+              </span>
+              <span className="hidden sm:inline text-xs text-[var(--clavion-ink-subtle)] whitespace-nowrap">
+                · {MODE_LABELS[mode]}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="relative" ref={themeMenuRef}>
+              <button
+                type="button"
+                onClick={() => setThemeMenuOpen((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[38px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-border-strong)] text-xs font-medium text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                aria-label="Select color theme"
+                aria-haspopup="menu"
+                aria-expanded={themeMenuOpen}
+                title="Change workspace theme"
+              >
+                {themePref === 'system' ? (
+                  <Monitor className="w-3.5 h-3.5 text-[var(--clavion-ink-muted)] shrink-0" />
+                ) : (
+                  <span
+                    className="w-3 h-3 rounded-sm border border-[var(--clavion-border-strong)] shrink-0"
+                    style={{
+                      backgroundColor:
+                        THEME_MENU_OPTIONS.find((o) => o.id === themePref)?.swatch || '#FAF8F4',
+                    }}
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="hidden sm:inline">
+                  {THEME_MENU_OPTIONS.find((o) => o.id === themePref)?.label || 'Theme'}
+                </span>
+                <ChevronDown className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] shrink-0" />
+              </button>
+
+              {themeMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Workspace color themes"
+                  style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
+                  className="absolute right-0 mt-1.5 w-48 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] p-1.5 z-50 space-y-0.5"
+                >
+                  {THEME_MENU_OPTIONS.map((option) => {
+                    const selected = themePref === option.id;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={selected}
+                        data-header-theme-option={option.id}
+                        onClick={() => selectTheme(option.id)}
+                        className={`w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                          selected
+                            ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                            : 'text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)]'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2.5 min-w-0">
+                          {option.swatch ? (
+                            <span
+                              className="w-3.5 h-3.5 rounded-sm border border-[var(--clavion-border-strong)] shrink-0"
+                              style={{ backgroundColor: option.swatch }}
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <Monitor className="w-3.5 h-3.5 text-[var(--clavion-ink-muted)] shrink-0" />
+                          )}
+                          <span className="truncate">{option.label}</span>
+                        </span>
+                        {selected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleNewChat}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
+              <span>New chat</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Main Conversation / Home Viewport */}
+        <main className="flex-1 min-h-0 overflow-y-auto">
+          {authError && (
+            <div className="max-w-[760px] mx-auto px-4 pt-4">
+              <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border border-[var(--clavion-warning-border)] bg-[var(--clavion-warning-bg)] text-xs text-[var(--clavion-warning-ink)]">
+                <span>Sign-in notice: {authError}</span>
+              </div>
+            </div>
+          )}
+
+          {loadingMessages && displayedMessages.length === 0 ? (
+            <ThreadSkeleton />
+          ) : displayedMessages.length === 0 ? (
+            <EmptyState
+              userName={user?.displayName || undefined}
+              activeMode={mode}
+              activeMemoryCount={memoryEnabled ? activeMemoryCount : 0}
+              onSelectStarter={(starterPrompt, starterMode) => {
+                setMode(starterMode);
+                void handleSend(starterPrompt, [], starterMode);
+              }}
+            />
+          ) : (
+            <div className="max-w-[760px] mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-8">
+              {displayedMessages.map((msg) => (
+                <MessageItem
+                  key={msg.id}
+                  message={msg}
+                  isStreaming={streamingMessage?.id === msg.id}
+                  streamingStage={streamingMessage?.id === msg.id ? streamingStage : ''}
+                  streamingStages={streamingMessage?.id === msg.id ? streamingStages : []}
+                  streamingStartedAtMs={
+                    streamingMessage?.id === msg.id ? streamingStartedAtMs : undefined
+                  }
+                  voiceName={voiceName}
+                  onEditUserMessage={
+                    msg.role === 'user' ? (id, text) => void handleEditUserMessage(id, text) : undefined
+                  }
+                  onRegenerateAssistant={
+                    msg.role === 'assistant'
+                      ? (id) => void handleRegenerateAssistant(id)
+                      : undefined
+                  }
+                />
+              ))}
+
+              {streamError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-[var(--clavion-error-border)] bg-[var(--clavion-error-bg)] px-4 py-3 text-sm text-[var(--clavion-error-ink)] flex flex-wrap items-center justify-between gap-3"
+                >
+                  <span className="flex-1 min-w-[200px]">{streamError}</span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {lastRetryContext && (
+                      <button
+                        type="button"
+                        onClick={() => void streamAssistantTurn(lastRetryContext)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--clavion-error)] hover:opacity-90 text-[var(--clavion-accent-contrast)] transition-opacity whitespace-nowrap cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Retry</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setStreamError(null)}
+                      className="p-1.5 rounded-lg hover:bg-[var(--clavion-surface-hover)] cursor-pointer"
+                      aria-label="Dismiss error"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {memorySuggestion && (
+                <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5 text-xs text-[var(--clavion-ink-muted)]">
+                    <Brain className="w-4 h-4 text-[var(--clavion-accent-ink)] shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-medium text-[var(--clavion-ink)]">
+                        Save to memory?
+                      </span>{' '}
+                      <span>{memorySuggestion.content}</span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setMemorySuggestion(null)}
+                      className="px-3 py-1.5 rounded-lg text-xs font-medium text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] whitespace-nowrap cursor-pointer"
+                    >
+                      Dismiss
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const pending = memorySuggestion;
+                        setMemorySuggestion(null);
+                        await handleAddMemory(pending.content, pending.category);
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] whitespace-nowrap cursor-pointer"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Save</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div ref={messagesEndRef} />
+            </div>
+          )}
+        </main>
+
+        <Composer
+          mode={mode}
+          onModeChange={setMode}
+          isStreaming={Boolean(streamingMessage)}
+          onStopStreaming={() => {
+            abortControllerRef.current?.abort();
+          }}
+          onSend={(prompt, attachments) => void handleSend(prompt, attachments)}
+        />
+      </div>
+
+      {memoryModalOpen && (
+        <Suspense fallback={null}>
+          <LazyMemoryModal
+            open={memoryModalOpen}
+            onClose={() => setMemoryModalOpen(false)}
+            memories={memories}
+            memoryEnabled={memoryEnabled}
+            isSignedIn={Boolean(user)}
+            onAddMemory={handleAddMemory}
+            onUpdateMemory={handleUpdateMemory}
+            onDeleteMemory={handleDeleteMemory}
+          />
+        </Suspense>
+      )}
+
+      {settingsModalOpen && (
+        <Suspense fallback={null}>
+          <LazySettingsModal
+            open={settingsModalOpen}
+            onClose={() => setSettingsModalOpen(false)}
+            theme={themePref}
+            defaultMode={mode}
+            customInstructions={customInstructions}
+            memoryEnabled={memoryEnabled}
+            voiceName={voiceName}
+            onSave={handleSaveSettings}
+          />
+        </Suspense>
+      )}
+    </div>
+  );
+}
