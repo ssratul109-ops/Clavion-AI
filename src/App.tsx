@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ClavionLogo } from './components/ClavionLogo';
 import { Composer } from './components/Composer';
 import { EmptyState } from './components/EmptyState';
 import { MessageItem } from './components/MessageItem';
@@ -973,7 +974,8 @@ export default function App() {
                 <Menu className="w-4 h-4" />
               </button>
             )}
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              {!sidebarOpen && <ClavionLogo size={24} />}
               <span className="font-display text-sm sm:text-[15px] font-semibold tracking-tight text-[var(--clavion-ink)] truncate">
                 {activeConversation ? activeConversation.title : 'Clavion AI'}
               </span>

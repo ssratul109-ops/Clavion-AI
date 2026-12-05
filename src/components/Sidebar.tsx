@@ -240,7 +240,7 @@ export function Sidebar({
             }}
             className="flex items-center gap-2.5 text-left rounded-lg focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
           >
-            <ClavionLogo size={24} />
+            <ClavionLogo size={26} />
             <span className="font-display text-[17px] font-semibold tracking-tight text-[var(--clavion-ink)] whitespace-nowrap">
               Clavion
             </span>
