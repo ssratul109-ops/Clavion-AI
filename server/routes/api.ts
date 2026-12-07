@@ -9,7 +9,9 @@ import type {
   VoiceCatalogItem,
 } from '../../src/types/clavion.ts';
 import {
+  CLAVION_FALLBACK_MODELS,
   CLAVION_MODELS,
+  generateContentWithModelFallback,
   getAiClient,
   getDecisionsClient,
   getLiveClient,
@@ -712,15 +714,19 @@ router.post('/structured', async (req: Request, res: Response) => {
 
   try {
     const ai = getAiClient();
-    const response = await ai.models.generateContent({
-      model: CLAVION_MODELS.primary,
-      contents: `Analyze the following content and extract structured output strictly matching the requested schema:\n\n${cleanInput}`,
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: schemaByPreset[selectedPreset],
-        ...(urls.length > 0 ? { tools: [{ urlContext: {} }] } : {}),
-      },
-    });
+    const response = await generateContentWithModelFallback(
+      CLAVION_FALLBACK_MODELS.primaryChain,
+      (model) =>
+        ai.models.generateContent({
+          model,
+          contents: `Analyze the following content and extract structured output strictly matching the requested schema:\n\n${cleanInput}`,
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: schemaByPreset[selectedPreset],
+            ...(urls.length > 0 ? { tools: [{ urlContext: {} }] } : {}),
+          },
+        }),
+    );
     const parsed = JSON.parse((response.text ?? '{}').trim()) as Record<string, unknown>;
     res.json({ preset: selectedPreset, data: parsed });
   } catch (error) {
@@ -968,32 +974,36 @@ router.post('/audio/podcast', async (req: Request, res: Response) => {
 
   try {
     const ai = getAiClient();
-    const scriptResp = await ai.models.generateContent({
-      model: CLAVION_MODELS.lite,
-      contents: `Convert the following material into a crisp, engaging 4 to 6 turn two-host audio overview dialogue between "Alex" and "Sam". Keep each turn 1-2 sentences, conversational, insightful, and natural. Output strict JSON.`,
-      config: {
-        abortSignal: controller.signal,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            turns: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  speaker: { type: Type.STRING, enum: ['Alex', 'Sam'] },
-                  line: { type: Type.STRING },
+    const scriptResp = await generateContentWithModelFallback(
+      CLAVION_FALLBACK_MODELS.liteChain,
+      (model) =>
+        ai.models.generateContent({
+          model,
+          contents: `Convert the following material into a crisp, engaging 4 to 6 turn two-host audio overview dialogue between "Alex" and "Sam". Keep each turn 1-2 sentences, conversational, insightful, and natural. Output strict JSON.`,
+          config: {
+            abortSignal: controller.signal,
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                turns: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      speaker: { type: Type.STRING, enum: ['Alex', 'Sam'] },
+                      line: { type: Type.STRING },
+                    },
+                    required: ['speaker', 'line'],
+                  },
                 },
-                required: ['speaker', 'line'],
               },
+              required: ['turns'],
             },
+            systemInstruction: `Source material:\n${cleanSource}`,
           },
-          required: ['turns'],
-        },
-        systemInstruction: `Source material:\n${cleanSource}`,
-      },
-    });
+        }),
+    );
 
     const parsedScript = JSON.parse((scriptResp.text ?? '{}').trim()) as {
       turns?: Array<{ speaker?: string; line?: string }>;

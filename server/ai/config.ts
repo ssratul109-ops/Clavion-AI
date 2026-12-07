@@ -15,6 +15,36 @@ export const CLAVION_MODELS = {
   liveTranscribe: 'gemini-3.5-transcribe-live',
 } as const;
 
+export const CLAVION_FALLBACK_MODELS = {
+  primaryChain: Array.from(
+    new Set([
+      CLAVION_MODELS.primary,
+      'gemini-3.6-flash',
+      'gemini-3.5-flash',
+      'gemini-3.5-flash-lite',
+    ]),
+  ),
+  liteChain: Array.from(
+    new Set([
+      CLAVION_MODELS.lite,
+      'gemini-3.5-flash-lite',
+      'gemini-3.6-flash',
+      'gemini-3.5-flash',
+    ]),
+  ),
+} as const;
+
+export function clampThinkingLevelForModel(model: string, level: ThinkingLevel): ThinkingLevel {
+  const isGemini4 = model.startsWith('gemini-4-');
+  if (!isGemini4 && level === ThinkingLevel.XHIGH) {
+    return ThinkingLevel.HIGH;
+  }
+  if (isGemini4 && level === ThinkingLevel.MINIMAL) {
+    return ThinkingLevel.LOW;
+  }
+  return level;
+}
+
 export function isTransientGeminiError(error: unknown): boolean {
   const raw = (error instanceof Error ? error.message : String(error)).toUpperCase();
   return (
@@ -28,6 +58,24 @@ export function isTransientGeminiError(error: unknown): boolean {
     raw.includes('ECONNRESET') ||
     raw.includes('ETIMEDOUT')
   );
+}
+
+export async function generateContentWithModelFallback<T>(
+  models: readonly string[],
+  invoke: (model: string) => Promise<T>,
+): Promise<T> {
+  let lastError: unknown;
+  for (let i = 0; i < models.length; i++) {
+    try {
+      return await invoke(models[i]);
+    } catch (error) {
+      lastError = error;
+      if (i === models.length - 1 || !isTransientGeminiError(error)) {
+        throw error;
+      }
+    }
+  }
+  throw lastError;
 }
 
 let cachedAi: GoogleGenAI | null = null;

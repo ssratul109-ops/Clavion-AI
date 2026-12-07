@@ -10,7 +10,15 @@ import type {
   StreamEvent,
   ToolPreset,
 } from '../../src/types/clavion.ts';
-import { CLAVION_MODELS, MODE_PROFILES, getAiClient, isTransientGeminiError } from './config.ts';
+import {
+  CLAVION_FALLBACK_MODELS,
+  CLAVION_MODELS,
+  MODE_PROFILES,
+  clampThinkingLevelForModel,
+  generateContentWithModelFallback,
+  getAiClient,
+  isTransientGeminiError,
+} from './config.ts';
 import { buildClavionFunctionDeclarations, executeClavionToolCall } from './tools.ts';
 
 export interface HistoryTurn {
@@ -301,39 +309,45 @@ async function classifyIntent(
   const ai = getAiClient();
   const { signal, cleanup } = combineAbortSignals(parentSignal, 2500);
   try {
-    const response = await ai.models.generateContent({
-      model: CLAVION_MODELS.lite,
-      contents: `Classify this user request for an AI assistant.\n\nHas attachments: ${hasAttachments}\nUser prompt: ${prompt.slice(0, 1500)}`,
-      config: {
-        abortSignal: signal,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        systemInstruction:
-          'You are an intent router. Classify the user request accurately. Set needsWebSearch=true only if the user asks for recent news, live facts, current prices/versions, real-world events, or verification of external facts.',
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            intent: {
-              type: Type.STRING,
-              description:
-                'Short 1-3 word intent label such as coding, research, deep analysis, writing, learning, planning, document review, or general.',
-            },
-            complexity: {
-              type: Type.STRING,
-              enum: ['low', 'medium', 'high'],
-            },
-            needsWebSearch: {
-              type: Type.BOOLEAN,
-            },
-            recommendedMode: {
-              type: Type.STRING,
-              enum: ['auto', 'deep_think', 'research', 'expert', 'creative'],
+    const response = await generateContentWithModelFallback(
+      CLAVION_FALLBACK_MODELS.liteChain,
+      (model) =>
+        ai.models.generateContent({
+          model,
+          contents: `Classify this user request for an AI assistant.\n\nHas attachments: ${hasAttachments}\nUser prompt: ${prompt.slice(0, 1500)}`,
+          config: {
+            abortSignal: signal,
+            ...(model === 'gemini-3.5-flash-lite'
+              ? {}
+              : { thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.LOW) } }),
+            systemInstruction:
+              'You are an intent router. Classify the user request accurately. Set needsWebSearch=true only if the user asks for recent news, live facts, current prices/versions, real-world events, or verification of external facts.',
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                intent: {
+                  type: Type.STRING,
+                  description:
+                    'Short 1-3 word intent label such as coding, research, deep analysis, writing, learning, planning, document review, or general.',
+                },
+                complexity: {
+                  type: Type.STRING,
+                  enum: ['low', 'medium', 'high'],
+                },
+                needsWebSearch: {
+                  type: Type.BOOLEAN,
+                },
+                recommendedMode: {
+                  type: Type.STRING,
+                  enum: ['auto', 'deep_think', 'research', 'expert', 'creative'],
+                },
+              },
+              required: ['intent', 'complexity', 'needsWebSearch', 'recommendedMode'],
             },
           },
-          required: ['intent', 'complexity', 'needsWebSearch', 'recommendedMode'],
-        },
-      },
-    });
+        }),
+    );
 
     const parsed = JSON.parse((response.text ?? '{}').trim()) as Partial<IntentClassification>;
     return {
@@ -608,35 +622,39 @@ async function detectMemoryCandidate(
   const { signal, cleanup } = combineAbortSignals(parentSignal, 5000);
   try {
     const existingText = existingMemories.map((m) => m.content).join('\n');
-    const response = await ai.models.generateContent({
-      model: CLAVION_MODELS.lite,
-      contents: [
-        'Analyze whether the user explicitly stated a durable personal preference, ongoing project context, formatting style, or important biographical fact worth remembering long-term.',
-        'Do NOT suggest transient questions, one-off tasks, or anything already covered by existing memories.',
-        `Existing memories:\n${existingText || '(none)'}`,
-        `User message:\n${prompt.slice(0, 1200)}`,
-        `Assistant reply snippet:\n${assistantReply.slice(0, 600)}`,
-      ].join('\n\n'),
-      config: {
-        abortSignal: signal,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            shouldSuggest: { type: Type.BOOLEAN },
-            content: {
-              type: Type.STRING,
-              description: 'Concise third-person or imperative memory statement under 180 chars.',
-            },
-            category: {
-              type: Type.STRING,
-              enum: ['preference', 'fact', 'project', 'style'],
+    const response = await generateContentWithModelFallback(
+      CLAVION_FALLBACK_MODELS.liteChain,
+      (model) =>
+        ai.models.generateContent({
+          model,
+          contents: [
+            'Analyze whether the user explicitly stated a durable personal preference, ongoing project context, formatting style, or important biographical fact worth remembering long-term.',
+            'Do NOT suggest transient questions, one-off tasks, or anything already covered by existing memories.',
+            `Existing memories:\n${existingText || '(none)'}`,
+            `User message:\n${prompt.slice(0, 1200)}`,
+            `Assistant reply snippet:\n${assistantReply.slice(0, 600)}`,
+          ].join('\n\n'),
+          config: {
+            abortSignal: signal,
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                shouldSuggest: { type: Type.BOOLEAN },
+                content: {
+                  type: Type.STRING,
+                  description: 'Concise third-person or imperative memory statement under 180 chars.',
+                },
+                category: {
+                  type: Type.STRING,
+                  enum: ['preference', 'fact', 'project', 'style'],
+                },
+              },
+              required: ['shouldSuggest', 'content', 'category'],
             },
           },
-          required: ['shouldSuggest', 'content', 'category'],
-        },
-      },
-    });
+        }),
+    );
 
     const parsed = JSON.parse((response.text ?? '{}').trim()) as {
       shouldSuggest?: boolean;
@@ -853,18 +871,16 @@ export async function runClavionStream(
   const OPEN_TAG = '<clavion_brief>';
   const CLOSE_TAG = '</clavion_brief>';
 
-  const attempts: Array<{ model: string; useThinking: boolean; includeFunctions: boolean; backoffMs: number }> = [
-    { model: CLAVION_MODELS.primary, useThinking: true, includeFunctions: hasFunctions, backoffMs: 0 },
-    { model: CLAVION_MODELS.primary, useThinking: true, includeFunctions: hasFunctions, backoffMs: 650 },
-  ];
-  if (CLAVION_MODELS.lite !== CLAVION_MODELS.primary) {
-    attempts.push({
-      model: CLAVION_MODELS.lite,
-      useThinking: false,
-      includeFunctions: false,
-      backoffMs: 300,
+  const attempts: Array<{ model: string; useThinking: boolean; includeFunctions: boolean; backoffMs: number }> =
+    CLAVION_FALLBACK_MODELS.primaryChain.map((model, index) => {
+      const isFlashLite = model.endsWith('-flash-lite');
+      return {
+        model,
+        useThinking: !isFlashLite,
+        includeFunctions: hasFunctions && !isFlashLite,
+        backoffMs: index === 0 ? 0 : index === 1 ? 150 : 250,
+      };
     });
-  }
 
   let lastError: unknown;
   let completedStream = false;
@@ -883,6 +899,7 @@ export async function runClavionStream(
     const attemptTools = attempt.includeFunctions
       ? tools
       : tools.filter((t) => !('functionDeclarations' in t));
+    const effectiveThinkingLevel = clampThinkingLevelForModel(attempt.model, thinkingLevel);
 
     try {
       // Up to 4 sequential function-calling turns per user message
@@ -895,7 +912,7 @@ export async function runClavionStream(
           config: {
             ...(request.signal ? { abortSignal: request.signal } : {}),
             systemInstruction,
-            ...(attempt.useThinking ? { thinkingConfig: { thinkingLevel } } : {}),
+            ...(attempt.useThinking ? { thinkingConfig: { thinkingLevel: effectiveThinkingLevel } } : {}),
             ...(attemptTools.length > 0 ? { tools: attemptTools } : {}),
             ...(toolConfig && attemptTools.length > 0 ? { toolConfig } : {}),
           },
@@ -1102,13 +1119,17 @@ export async function generateConversationTitle(prompt: string, reply: string): 
   const ai = getAiClient();
   const { signal, cleanup } = combineAbortSignals(undefined, 8000);
   try {
-    const response = await ai.models.generateContent({
-      model: CLAVION_MODELS.lite,
-      contents: `Generate a concise 3 to 6 word title for this conversation. Return only the plain title text without quotes or punctuation.\n\nUser: ${cleanPrompt.slice(0, 400)}\nAssistant: ${reply.slice(0, 400)}`,
-      config: {
-        abortSignal: signal,
-      },
-    });
+    const response = await generateContentWithModelFallback(
+      CLAVION_FALLBACK_MODELS.liteChain,
+      (model) =>
+        ai.models.generateContent({
+          model,
+          contents: `Generate a concise 3 to 6 word title for this conversation. Return only the plain title text without quotes or punctuation.\n\nUser: ${cleanPrompt.slice(0, 400)}\nAssistant: ${reply.slice(0, 400)}`,
+          config: {
+            abortSignal: signal,
+          },
+        }),
+    );
     const title = (response.text ?? '').replace(/^["']|["']$/g, '').trim();
     if (title.length >= 2) {
       return title.slice(0, 100);

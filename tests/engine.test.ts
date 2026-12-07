@@ -1,6 +1,12 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { isTransientGeminiError } from '../server/ai/config.ts';
+import { ThinkingLevel } from '@google/genai';
+import {
+  CLAVION_FALLBACK_MODELS,
+  clampThinkingLevelForModel,
+  generateContentWithModelFallback,
+  isTransientGeminiError,
+} from '../server/ai/config.ts';
 import {
   buildContents,
   compactConversationHistory,
@@ -195,5 +201,26 @@ describe('Clavion AI Intelligence Engine Helpers', () => {
       ],
     );
     assert.equal(res.payload.count, 1);
+  });
+
+  it('clampThinkingLevelForModel and generateContentWithModelFallback recover from 503 spikes', async () => {
+    assert.equal(clampThinkingLevelForModel('gemini-3.6-flash', ThinkingLevel.XHIGH), ThinkingLevel.HIGH);
+    assert.equal(clampThinkingLevelForModel('gemini-4-hydrogen', ThinkingLevel.XHIGH), ThinkingLevel.XHIGH);
+    assert.equal(clampThinkingLevelForModel('gemini-4-hydrogen', ThinkingLevel.MINIMAL), ThinkingLevel.LOW);
+    assert.ok(CLAVION_FALLBACK_MODELS.primaryChain.includes('gemini-3.6-flash'));
+
+    const tried: string[] = [];
+    const result = await generateContentWithModelFallback(
+      ['gemini-4-hydrogen', 'gemini-3.6-flash'],
+      async (model) => {
+        tried.push(model);
+        if (model === 'gemini-4-hydrogen') {
+          throw new Error('503 UNAVAILABLE high demand');
+        }
+        return 'ok';
+      },
+    );
+    assert.equal(result, 'ok');
+    assert.deepEqual(tried, ['gemini-4-hydrogen', 'gemini-3.6-flash']);
   });
 });
