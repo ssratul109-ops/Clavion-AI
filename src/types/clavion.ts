@@ -1,5 +1,7 @@
 export type IntelligenceMode = 'auto' | 'deep_think' | 'research' | 'expert' | 'creative';
 
+export type ToolPreset = 'auto' | 'search' | 'python' | 'maps';
+
 export type ThemePreference = 'light' | 'dark' | 'golden' | 'system';
 
 export type MemoryCategory = 'preference' | 'fact' | 'project' | 'style';
@@ -7,6 +9,52 @@ export type MemoryCategory = 'preference' | 'fact' | 'project' | 'style';
 export interface CitationItem {
   title: string;
   url: string;
+}
+
+export interface PlaceCitationItem {
+  title: string;
+  url: string;
+  snippets: string[];
+}
+
+export interface CodeExecutionBlock {
+  language: string;
+  code: string;
+  outcome?: string;
+  output?: string;
+}
+
+export interface ToolExecutionStep {
+  name: string;
+  summary: string;
+}
+
+export interface VoiceCatalogItem {
+  id: string;
+  display_name: string;
+  description?: string;
+  gender?: string;
+  language_code?: string;
+  accent?: string;
+}
+
+export interface DecisionAuditResult {
+  factuality: {
+    score: number;
+    normalized: number;
+    confidence: number;
+    label: string;
+  };
+  completeness: {
+    score: number;
+    normalized: number;
+    confidence: number;
+    label: string;
+  };
+  groundedness: {
+    probability: number;
+    confidence: number;
+  };
 }
 
 export interface AttachmentMeta {
@@ -32,6 +80,10 @@ export interface ChatMessageRecord {
   citations: CitationItem[];
   attachments: AttachmentMeta[];
   createdAtMs: number;
+  // Client/session-enriched runtime artifacts (not written to strict Firestore schema)
+  codeExecutions?: CodeExecutionBlock[];
+  places?: PlaceCitationItem[];
+  toolSteps?: ToolExecutionStep[];
 }
 
 export interface ConversationRecord {
@@ -71,12 +123,25 @@ export interface MemorySuggestion {
 }
 
 export interface StreamEvent {
-  type: 'stage' | 'brief' | 'token' | 'citations' | 'memory_suggestion' | 'done' | 'error';
+  type:
+    | 'stage'
+    | 'brief'
+    | 'token'
+    | 'citations'
+    | 'places'
+    | 'code_exec'
+    | 'tool_call'
+    | 'memory_suggestion'
+    | 'done'
+    | 'error';
   stage?: string;
   intent?: string;
   resolvedMode?: IntelligenceMode;
   text?: string;
   citations?: CitationItem[];
+  places?: PlaceCitationItem[];
+  codeExec?: CodeExecutionBlock;
+  toolCall?: ToolExecutionStep;
   memorySuggestion?: MemorySuggestion;
   error?: string;
 }

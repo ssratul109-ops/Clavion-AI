@@ -5,15 +5,24 @@ import {
   Copy,
   ExternalLink,
   FileText,
+  Headphones,
   Image as ImageIcon,
+  MapPin,
   Pencil,
   RotateCcw,
+  ShieldCheck,
   Square,
+  Terminal,
   Volume2,
+  Wrench,
   X,
 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import type { ChatMessageRecord, IntelligenceMode } from '../types/clavion';
+import type {
+  ChatMessageRecord,
+  DecisionAuditResult,
+  IntelligenceMode,
+} from '../types/clavion';
 import { ActivityTimeline } from './ActivityTimeline';
 import { ClavionLogo } from './ClavionLogo';
 
@@ -68,7 +77,11 @@ export function MessageItem({
   const [draft, setDraft] = useState(message.content);
   const [audioLoading, setAudioLoading] = useState(false);
   const [audioPlaying, setAudioPlaying] = useState(false);
+  const [podcastLoading, setPodcastLoading] = useState(false);
+  const [podcastPlaying, setPodcastPlaying] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditResult, setAuditResult] = useState<DecisionAuditResult | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
@@ -81,6 +94,7 @@ export function MessageItem({
         audioRef.current.pause();
         audioRef.current.currentTime = 0;
         setAudioPlaying(false);
+        setPodcastPlaying(false);
       }
     };
     window.addEventListener('clavion-stop-audio', stopOwnAudio);
@@ -148,6 +162,76 @@ export function MessageItem({
       setAudioError(err instanceof Error ? err.message : 'Speech playback failed.');
     } finally {
       setAudioLoading(false);
+    }
+  };
+
+  const handleTogglePodcast = async () => {
+    if (podcastPlaying && audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+      setPodcastPlaying(false);
+      return;
+    }
+
+    window.dispatchEvent(new CustomEvent('clavion-stop-audio'));
+    setAudioError(null);
+    setPodcastLoading(true);
+    try {
+      const response = await fetch('/api/audio/podcast', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: message.content,
+          hostVoice: 'Puck',
+          coHostVoice: voiceName || 'Kore',
+        }),
+      });
+      const data = (await response.json()) as {
+        audioBase64?: string;
+        mimeType?: string;
+        error?: string;
+      };
+      if (!response.ok || !data.audioBase64) {
+        throw new Error(data.error || 'Unable to generate audio overview.');
+      }
+      const audio = new Audio(`data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`);
+      audioRef.current = audio;
+      audio.onended = () => setPodcastPlaying(false);
+      audio.onerror = () => {
+        setPodcastPlaying(false);
+        setAudioError('Audio overview playback failed.');
+      };
+      await audio.play();
+      setPodcastPlaying(true);
+    } catch (err) {
+      setAudioError(err instanceof Error ? err.message : 'Podcast generation failed.');
+    } finally {
+      setPodcastLoading(false);
+    }
+  };
+
+  const handleRunAudit = async () => {
+    if (auditResult) {
+      setAuditResult(null);
+      return;
+    }
+    setAudioError(null);
+    setAuditLoading(true);
+    try {
+      const res = await fetch('/api/decisions/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'response_audit', input: message.content }),
+      });
+      const data = (await res.json()) as { audit?: DecisionAuditResult; error?: string };
+      if (!res.ok || !data.audit) {
+        throw new Error(data.error || 'Quality audit failed.');
+      }
+      setAuditResult(data.audit);
+    } catch (err) {
+      setAudioError(err instanceof Error ? err.message : 'Unable to audit response.');
+    } finally {
+      setAuditLoading(false);
     }
   };
 
@@ -254,6 +338,9 @@ export function MessageItem({
     </div>
   );
 
+  const placeUrls = new Set((message.places ?? []).map((p) => p.url));
+  const webCitations = message.citations.filter((c) => !placeUrls.has(c.url));
+
   return (
     <article className="group flex gap-3.5 sm:gap-4 items-start">
       <div className="mt-0.5 shrink-0">
@@ -282,6 +369,66 @@ export function MessageItem({
             hasStreamingText={Boolean(message.content)}
             startedAtMs={streamingStartedAtMs || message.createdAtMs}
           />
+        )}
+
+        {message.toolSteps && message.toolSteps.length > 0 && (
+          <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3.5 py-2.5 space-y-1.5">
+            {message.toolSteps.map((step, idx) => (
+              <div
+                key={`${step.name}_${idx}`}
+                className="flex items-center gap-2 text-xs text-[var(--clavion-ink-muted)]"
+              >
+                <Wrench className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
+                <span className="font-mono-code text-[var(--clavion-ink)]">{step.name}</span>
+                <span aria-hidden="true">·</span>
+                <span className="truncate">{step.summary}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {message.codeExecutions && message.codeExecutions.length > 0 && (
+          <div className="space-y-2.5">
+            {message.codeExecutions.map((exec, idx) => (
+              <div
+                key={idx}
+                className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] overflow-hidden"
+              >
+                <div className="flex items-center justify-between px-3.5 py-2 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)] text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-[var(--clavion-ink)]">
+                    <Terminal className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
+                    <span>Python Sandbox</span>
+                  </span>
+                  {exec.outcome && (
+                    <span
+                      className={`text-[11px] font-mono-code ${
+                        exec.outcome.includes('OK')
+                          ? 'text-[var(--clavion-success)]'
+                          : 'text-[var(--clavion-error-accent)]'
+                      }`}
+                    >
+                      {exec.outcome.replace('OUTCOME_', '')}
+                    </span>
+                  )}
+                </div>
+                {exec.code && (
+                  <pre className="p-3.5 text-xs font-mono-code text-[var(--clavion-ink)] overflow-x-auto leading-relaxed">
+                    {exec.code}
+                  </pre>
+                )}
+                {exec.output && (
+                  <div className="px-3.5 py-2.5 border-t border-[var(--clavion-border)] bg-[var(--clavion-bg)]">
+                    <div className="text-[10.5px] uppercase tracking-wider text-[var(--clavion-ink-subtle)] mb-1">
+                      Execution Output
+                    </div>
+                    <pre className="text-xs font-mono-code text-[var(--clavion-ink-muted)] whitespace-pre-wrap break-words">
+                      {exec.output}
+                    </pre>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
         )}
 
         {message.reasoningSummary && (
@@ -322,13 +469,45 @@ export function MessageItem({
           </div>
         ) : null}
 
-        {message.citations.length > 0 && (
+        {message.places && message.places.length > 0 && (
           <div className="pt-3 border-t border-[var(--clavion-border)]">
-            <div className="text-xs font-medium text-[var(--clavion-ink-muted)] mb-2.5 tabular-nums">
-              Sources ({message.citations.length})
+            <div className="text-xs font-medium text-[var(--clavion-ink-muted)] mb-2.5 tabular-nums flex items-center gap-1.5">
+              <MapPin className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
+              <span>Google Maps Places ({message.places.length})</span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {message.citations.map((cit, idx) => {
+              {message.places.map((place, idx) => (
+                <a
+                  key={`${place.url}_${idx}`}
+                  href={place.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex flex-col justify-between gap-1.5 px-3.5 py-2.5 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] hover:bg-[var(--clavion-surface-elevated)] transition-colors text-xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="font-medium text-[var(--clavion-ink)] truncate">
+                      {place.title}
+                    </span>
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0 text-[var(--clavion-ink-subtle)] mt-0.5" />
+                  </div>
+                  {place.snippets[0] && (
+                    <p className="text-[11.5px] text-[var(--clavion-ink-muted)] line-clamp-2 leading-relaxed">
+                      “{place.snippets[0]}”
+                    </p>
+                  )}
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {webCitations.length > 0 && (
+          <div className="pt-3 border-t border-[var(--clavion-border)]">
+            <div className="text-xs font-medium text-[var(--clavion-ink-muted)] mb-2.5 tabular-nums">
+              Sources ({webCitations.length})
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {webCitations.map((cit, idx) => {
                 const host = formatCitationDomain(cit.url, cit.title);
                 return (
                   <a
@@ -350,6 +529,36 @@ export function MessageItem({
                   </a>
                 );
               })}
+            </div>
+          </div>
+        )}
+
+        {auditResult && (
+          <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-3.5 text-xs space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-[var(--clavion-ink)] flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
+                <span>Calibrated Quality Rubric</span>
+              </span>
+              <span className="text-[11px] text-[var(--clavion-ink-subtle)] tabular-nums">
+                Groundedness {(auditResult.groundedness.probability * 100).toFixed(0)}%
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11.5px] text-[var(--clavion-ink-muted)]">
+              <div className="rounded-lg bg-[var(--clavion-rail)] px-3 py-2">
+                <div className="font-medium text-[var(--clavion-ink)]">
+                  Factuality: {(auditResult.factuality.normalized * 100).toFixed(0)}% (conf{' '}
+                  {(auditResult.factuality.confidence * 100).toFixed(0)}%)
+                </div>
+                <div className="mt-0.5 truncate">{auditResult.factuality.label}</div>
+              </div>
+              <div className="rounded-lg bg-[var(--clavion-rail)] px-3 py-2">
+                <div className="font-medium text-[var(--clavion-ink)]">
+                  Completeness: {(auditResult.completeness.normalized * 100).toFixed(0)}% (conf{' '}
+                  {(auditResult.completeness.confidence * 100).toFixed(0)}%)
+                </div>
+                <div className="mt-0.5 truncate">{auditResult.completeness.label}</div>
+              </div>
             </div>
           </div>
         )}
@@ -377,7 +586,7 @@ export function MessageItem({
             <button
               type="button"
               onClick={handleToggleSpeak}
-              disabled={audioLoading}
+              disabled={audioLoading || podcastLoading}
               className="inline-flex items-center gap-1.5 py-1 hover:text-[var(--clavion-ink)] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
             >
               {audioPlaying ? (
@@ -391,6 +600,37 @@ export function MessageItem({
                   <span>{audioLoading ? 'Generating voice…' : 'Listen'}</span>
                 </>
               )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleTogglePodcast}
+              disabled={podcastLoading || audioLoading}
+              className="inline-flex items-center gap-1.5 py-1 hover:text-[var(--clavion-ink)] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
+              title="Generate a 2-speaker conversational audio overview"
+            >
+              {podcastPlaying ? (
+                <>
+                  <Square className="w-3.5 h-3.5" />
+                  <span>Stop overview</span>
+                </>
+              ) : (
+                <>
+                  <Headphones className="w-3.5 h-3.5" />
+                  <span>{podcastLoading ? 'Creating overview…' : 'Audio overview'}</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleRunAudit()}
+              disabled={auditLoading}
+              className="inline-flex items-center gap-1.5 py-1 hover:text-[var(--clavion-ink)] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
+              title="Run calibrated factuality & completeness check"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>{auditLoading ? 'Auditing…' : auditResult ? 'Hide verify' : 'Verify'}</span>
             </button>
 
             {onRegenerateAssistant && (

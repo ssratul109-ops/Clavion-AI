@@ -1,9 +1,14 @@
 import {
   ArrowUp,
   FileText,
+  FlaskConical,
+  Globe,
+  MapPin,
   Mic,
   Paperclip,
+  Radio,
   Square,
+  Terminal,
   Upload,
   X,
 } from 'lucide-react';
@@ -15,7 +20,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
 } from 'react';
-import type { AttachmentPayload, IntelligenceMode } from '../types/clavion';
+import type { AttachmentPayload, IntelligenceMode, ToolPreset } from '../types/clavion';
 
 interface ModeOption {
   id: IntelligenceMode;
@@ -29,6 +34,17 @@ const MODE_OPTIONS: ModeOption[] = [
   { id: 'research', label: 'Research', hint: 'Live web search & verified sources' },
   { id: 'expert', label: 'Expert', hint: 'Senior technical & systems rigor' },
   { id: 'creative', label: 'Creative', hint: 'Editorial craft & ideation' },
+];
+
+const TOOL_TOGGLES: Array<{
+  id: Exclude<ToolPreset, 'auto'>;
+  label: string;
+  hint: string;
+  icon: typeof Globe;
+}> = [
+  { id: 'search', label: 'Web', hint: 'Force Google Search & URL grounding', icon: Globe },
+  { id: 'python', label: 'Python', hint: 'Run live Python sandbox execution', icon: Terminal },
+  { id: 'maps', label: 'Maps', hint: 'Google Maps places & reviews grounding', icon: MapPin },
 ];
 
 const TEXT_EXTENSIONS = new Set([
@@ -70,6 +86,12 @@ function formatBytes(bytes: number): string {
 interface ComposerProps {
   mode: IntelligenceMode;
   onModeChange: (mode: IntelligenceMode) => void;
+  toolPreset: ToolPreset;
+  onToolPresetChange: (preset: ToolPreset) => void;
+  onLocationResolved?: (loc: { latitude: number; longitude: number } | undefined) => void;
+  onOpenLiveStudio: () => void;
+  onOpenWorkbench: () => void;
+  externalAppendText?: { id: number; text: string } | null;
   isStreaming: boolean;
   onStopStreaming: () => void;
   onSend: (prompt: string, attachments: AttachmentPayload[]) => void;
@@ -118,6 +140,12 @@ async function readFileAsAttachment(file: File): Promise<AttachmentPayload> {
 export function Composer({
   mode,
   onModeChange,
+  toolPreset,
+  onToolPresetChange,
+  onLocationResolved,
+  onOpenLiveStudio,
+  onOpenWorkbench,
+  externalAppendText,
   isStreaming,
   onStopStreaming,
   onSend,
@@ -135,6 +163,17 @@ export function Composer({
   const timerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const lastAppendIdRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (externalAppendText && externalAppendText.id !== lastAppendIdRef.current) {
+      lastAppendIdRef.current = externalAppendText.id;
+      setText((prev) =>
+        prev ? `${prev.trimEnd()} ${externalAppendText.text}` : externalAppendText.text,
+      );
+      textareaRef.current?.focus();
+    }
+  }, [externalAppendText]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -151,6 +190,25 @@ export function Composer({
       }
     };
   }, []);
+
+  const handleToggleTool = (id: Exclude<ToolPreset, 'auto'>) => {
+    const next: ToolPreset = toolPreset === id ? 'auto' : id;
+    onToolPresetChange(next);
+    if (next === 'maps' && 'geolocation' in navigator && onLocationResolved) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          onLocationResolved({
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude,
+          });
+        },
+        () => {
+          onLocationResolved(undefined);
+        },
+        { enableHighAccuracy: false, timeout: 4000, maximumAge: 300_000 },
+      );
+    }
+  };
 
   const processFiles = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
@@ -298,7 +356,10 @@ export function Composer({
     }
   };
 
-  const activeHint = MODE_OPTIONS.find((m) => m.id === mode)?.hint || '';
+  const activeHint =
+    toolPreset !== 'auto'
+      ? TOOL_TOGGLES.find((t) => t.id === toolPreset)?.hint || ''
+      : MODE_OPTIONS.find((m) => m.id === mode)?.hint || '';
 
   return (
     <div className="shrink-0 px-3 sm:px-6 pb-2.5 sm:pb-3.5 pt-1.5 bg-[var(--clavion-bg)]">
@@ -371,7 +432,13 @@ export function Composer({
               onChange={(e) => setText(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder={
-                transcribing ? 'Transcribing voice input…' : 'Ask Clavion anything, or drop files…'
+                transcribing
+                  ? 'Transcribing voice input…'
+                  : toolPreset === 'python'
+                    ? 'Ask Clavion to compute, simulate, or verify with Python…'
+                    : toolPreset === 'maps'
+                      ? 'Ask about places, restaurants, routes, or local spots…'
+                      : 'Ask Clavion anything, or drop files…'
               }
               rows={1}
               disabled={transcribing}
@@ -380,96 +447,186 @@ export function Composer({
             />
           </div>
 
-          <div className="flex items-center justify-between gap-2 px-2.5 sm:px-3 pb-2 sm:pb-2.5 pt-0.5">
-            <div
-              className="flex items-center gap-0.5 sm:gap-1 overflow-x-auto no-scrollbar min-w-0 py-0.5"
-              role="radiogroup"
-              aria-label="Intelligence mode"
-            >
-              {MODE_OPTIONS.map((option) => {
-                const active = mode === option.id;
-                return (
-                  <button
-                    key={option.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    onClick={() => onModeChange(option.id)}
-                    title={option.hint}
-                    className={`px-2 sm:px-2.5 py-1.5 min-h-[34px] rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
-                      active
-                        ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
-                        : 'text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)]'
-                    }`}
-                  >
-                    {option.label}
-                  </button>
-                );
-              })}
+          <div
+            data-testid="composer-toolbar"
+            className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-1.5 px-2.5 sm:px-3 pb-2 sm:pb-2.5 pt-0.5"
+          >
+            <div className="flex items-center justify-between sm:justify-start gap-1 min-w-0">
+              <div
+                className="flex items-center justify-between sm:justify-start gap-0.5 w-full sm:w-auto shrink-0"
+                role="radiogroup"
+                aria-label="Intelligence mode"
+              >
+                {MODE_OPTIONS.map((option) => {
+                  const active = mode === option.id;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => onModeChange(option.id)}
+                      title={option.hint}
+                      className={`px-2 py-1.5 min-h-[32px] sm:min-h-[34px] rounded-lg text-[11.5px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
+                        active
+                          ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                          : 'text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)]'
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <span
+                className="hidden sm:inline-block h-4 w-px bg-[var(--clavion-border)] mx-0.5 shrink-0"
+                aria-hidden="true"
+              />
+
+              <div
+                className="hidden sm:flex items-center gap-0.5 shrink-0"
+                aria-label="Grounding and compute tools"
+              >
+                {TOOL_TOGGLES.map((tool) => {
+                  const Icon = tool.icon;
+                  const active = toolPreset === tool.id;
+                  return (
+                    <button
+                      key={tool.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => handleToggleTool(tool.id)}
+                      title={tool.hint}
+                      aria-label={tool.hint}
+                      className={`inline-flex items-center gap-1 px-1.5 py-1.5 min-h-[34px] rounded-lg text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
+                        active
+                          ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)] border border-[var(--clavion-accent)]'
+                          : 'text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] border border-transparent'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
+                      <span>{tool.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            <div className="flex items-center gap-1 shrink-0">
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.txt,.md,.csv,.json,.ts,.tsx,.js,.jsx,.py,.go,.rs,.sql,.html,.css,.yaml,.yml"
-                onChange={handleFileChange}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="p-2 min-w-[38px] min-h-[38px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center rounded-xl text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
-                aria-label="Attach image, PDF, or document"
-                title="Attach files"
+            <div className="flex items-center justify-between sm:justify-end gap-1 shrink-0">
+              <div
+                className="flex sm:hidden items-center gap-0.5 shrink-0"
+                aria-label="Mobile grounding and compute tools"
               >
-                <Paperclip className="w-4 h-4" />
-              </button>
+                {TOOL_TOGGLES.map((tool) => {
+                  const Icon = tool.icon;
+                  const active = toolPreset === tool.id;
+                  const mobileLabel = tool.id === 'python' ? 'Py' : tool.label;
+                  return (
+                    <button
+                      key={`m_${tool.id}`}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => handleToggleTool(tool.id)}
+                      title={tool.hint}
+                      aria-label={tool.hint}
+                      className={`inline-flex items-center gap-1 px-1.5 py-1 min-h-[32px] rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
+                        active
+                          ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)] border border-[var(--clavion-accent)]'
+                          : 'text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] border border-transparent'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
+                      <span>{mobileLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
 
-              <button
-                type="button"
-                onClick={recording ? stopRecording : startRecording}
-                disabled={transcribing}
-                className={`inline-flex items-center justify-center gap-1.5 px-2 min-w-[38px] min-h-[38px] sm:min-w-[40px] sm:min-h-[40px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
-                  recording
-                    ? 'bg-[var(--clavion-error-bg)] text-[var(--clavion-error-accent)]'
-                    : 'text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)]'
-                }`}
-                aria-label={recording ? 'Stop voice recording' : 'Start voice input'}
-                title={recording ? 'Stop recording' : 'Voice input'}
-              >
-                {recording ? (
-                  <>
-                    <Square className="w-3.5 h-3.5 fill-current" />
-                    <span className="tabular-nums">{recordSeconds}s</span>
-                  </>
+              <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.txt,.md,.csv,.json,.ts,.tsx,.js,.jsx,.py,.go,.rs,.sql,.html,.css,.yaml,.yml"
+                  onChange={handleFileChange}
+                  className="hidden"
+                />
+
+                <button
+                  type="button"
+                  onClick={onOpenWorkbench}
+                  className="p-1.5 min-w-[32px] min-h-[32px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded-xl text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                  aria-label="Open Clavion Intelligence Lab"
+                  title="Intelligence Lab (JSON Extractor, Decision Scorer, Audio Overview)"
+                >
+                  <FlaskConical className="w-4 h-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onOpenLiveStudio}
+                  className="p-1.5 min-w-[32px] min-h-[32px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded-xl text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-accent-ink)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                  aria-label="Open Clavion Live Studio"
+                  title="Live Voice, Camera Vision & Translation"
+                >
+                  <Radio className="w-4 h-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="p-1.5 min-w-[32px] min-h-[32px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded-xl text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                  aria-label="Attach image, PDF, or document"
+                  title="Attach files"
+                >
+                  <Paperclip className="w-4 h-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={recording ? stopRecording : startRecording}
+                  disabled={transcribing}
+                  className={`inline-flex items-center justify-center gap-1.5 px-1.5 min-w-[32px] min-h-[32px] sm:min-w-[36px] sm:min-h-[36px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
+                    recording
+                      ? 'bg-[var(--clavion-error-bg)] text-[var(--clavion-error-accent)]'
+                      : 'text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)]'
+                  }`}
+                  aria-label={recording ? 'Stop voice recording' : 'Start voice input'}
+                  title={recording ? 'Stop recording' : 'Voice dictation'}
+                >
+                  {recording ? (
+                    <>
+                      <Square className="w-3.5 h-3.5 fill-current" />
+                      <span className="tabular-nums">{recordSeconds}s</span>
+                    </>
+                  ) : (
+                    <Mic className="w-4 h-4" />
+                  )}
+                </button>
+
+                {isStreaming ? (
+                  <button
+                    type="button"
+                    onClick={onStopStreaming}
+                    className="p-1.5 min-w-[32px] min-h-[32px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded-xl bg-[var(--clavion-ink)] text-[var(--clavion-bg)] hover:opacity-90 transition-opacity cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                    aria-label="Stop generating"
+                    title="Stop generating"
+                  >
+                    <Square className="w-4 h-4 fill-current" />
+                  </button>
                 ) : (
-                  <Mic className="w-4 h-4" />
+                  <button
+                    type="button"
+                    onClick={handleSubmit}
+                    disabled={(!text.trim() && attachments.length === 0) || transcribing}
+                    className="p-1.5 min-w-[32px] min-h-[32px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:bg-[var(--clavion-surface-subtle)] text-[var(--clavion-accent-contrast)] disabled:text-[var(--clavion-ink-subtle)] transition-colors cursor-pointer disabled:cursor-default focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                    aria-label="Send message"
+                  >
+                    <ArrowUp className="w-4 h-4" />
+                  </button>
                 )}
-              </button>
-
-              {isStreaming ? (
-                <button
-                  type="button"
-                  onClick={onStopStreaming}
-                  className="p-2 min-w-[38px] min-h-[38px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center rounded-xl bg-[var(--clavion-ink)] text-[var(--clavion-bg)] hover:opacity-90 transition-opacity cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
-                  aria-label="Stop generating"
-                  title="Stop generating"
-                >
-                  <Square className="w-4 h-4 fill-current" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleSubmit}
-                  disabled={(!text.trim() && attachments.length === 0) || transcribing}
-                  className="p-2 min-w-[38px] min-h-[38px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:bg-[var(--clavion-surface-subtle)] text-[var(--clavion-accent-contrast)] disabled:text-[var(--clavion-ink-subtle)] transition-colors cursor-pointer disabled:cursor-default focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
-                  aria-label="Send message"
-                >
-                  <ArrowUp className="w-4 h-4" />
-                </button>
-              )}
+              </div>
             </div>
           </div>
         </div>

@@ -1,6 +1,6 @@
 import { Check, Monitor, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { IntelligenceMode, ThemePreference } from '../types/clavion';
+import type { IntelligenceMode, ThemePreference, VoiceCatalogItem } from '../types/clavion';
 
 interface SettingsModalProps {
   open: boolean;
@@ -19,7 +19,13 @@ interface SettingsModalProps {
   }) => Promise<void>;
 }
 
-const VOICES = ['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr'];
+const FALLBACK_VOICES: VoiceCatalogItem[] = [
+  { id: 'Kore', display_name: 'Kore' },
+  { id: 'Puck', display_name: 'Puck' },
+  { id: 'Charon', display_name: 'Charon' },
+  { id: 'Fenrir', display_name: 'Fenrir' },
+  { id: 'Zephyr', display_name: 'Zephyr' },
+];
 
 interface ThemeCardOption {
   id: Exclude<ThemePreference, 'system'>;
@@ -88,6 +94,7 @@ export function SettingsModal({
   const [draftInstructions, setDraftInstructions] = useState(customInstructions);
   const [draftMemoryEnabled, setDraftMemoryEnabled] = useState(memoryEnabled);
   const [draftVoice, setDraftVoice] = useState(voiceName);
+  const [voices, setVoices] = useState<VoiceCatalogItem[]>(FALLBACK_VOICES);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -97,6 +104,21 @@ export function SettingsModal({
       setDraftInstructions(customInstructions);
       setDraftMemoryEnabled(memoryEnabled);
       setDraftVoice(voiceName);
+
+      let active = true;
+      fetch('/api/audio/voices')
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { voices?: VoiceCatalogItem[] } | null) => {
+          if (active && data?.voices && data.voices.length > 0) {
+            setVoices(data.voices);
+          }
+        })
+        .catch(() => {
+          // Keep core preset voices
+        });
+      return () => {
+        active = false;
+      };
     }
   }, [open, theme, defaultMode, customInstructions, memoryEnabled, voiceName]);
 
@@ -200,7 +222,6 @@ export function SettingsModal({
                         : 'border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-border-strong)]'
                     }`}
                   >
-                    {/* Authentic solid miniature workspace preview */}
                     <div
                       className="h-14 w-full rounded-lg border overflow-hidden flex mb-2.5"
                       style={{ backgroundColor: opt.bg, borderColor: opt.border }}
@@ -272,7 +293,7 @@ export function SettingsModal({
                 htmlFor="voice-select"
                 className="block text-xs font-medium text-[var(--clavion-ink-muted)]"
               >
-                Read-Aloud Voice
+                Read-Aloud &amp; Live Voice ({voices.length})
               </label>
               <select
                 id="voice-select"
@@ -280,9 +301,11 @@ export function SettingsModal({
                 onChange={(e) => setDraftVoice(e.target.value)}
                 className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2.5 text-sm text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
               >
-                {VOICES.map((v) => (
-                  <option key={v} value={v}>
-                    {v}
+                {voices.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.display_name}
+                    {v.gender ? ` · ${v.gender}` : ''}
+                    {v.accent ? ` (${v.accent})` : ''}
                   </option>
                 ))}
               </select>

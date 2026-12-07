@@ -2,12 +2,16 @@ import { ThinkingLevel, Type, type Content, type Part } from '@google/genai';
 import type {
   AttachmentPayload,
   CitationItem,
+  CodeExecutionBlock,
   IntelligenceMode,
   MemoryCategory,
   MemorySuggestion,
+  PlaceCitationItem,
   StreamEvent,
+  ToolPreset,
 } from '../../src/types/clavion.ts';
 import { CLAVION_MODELS, MODE_PROFILES, getAiClient, isTransientGeminiError } from './config.ts';
+import { buildClavionFunctionDeclarations, executeClavionToolCall } from './tools.ts';
 
 export interface HistoryTurn {
   role: 'user' | 'assistant';
@@ -27,6 +31,9 @@ export interface OrchestrationRequest {
   memories: MemoryContextItem[];
   customInstructions: string;
   memoryEnabled: boolean;
+  toolPreset?: ToolPreset;
+  userLocation?: { latitude: number; longitude: number };
+  thinkingOverride?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
   signal?: AbortSignal;
 }
 
@@ -116,8 +123,6 @@ export function selectRelevantMemories(
       if (queryTokens.has(tok)) overlap += 1;
     }
 
-    // Style and general preferences retain baseline relevance across tasks;
-    // factual/project memories require keyword overlap when there are many items.
     const baseWeight =
       mem.category === 'style' || mem.category === 'preference' ? 1.5 : 0.25;
     const recencyBonus = Math.max(0, 0.2 - idx * 0.01);
@@ -159,7 +164,10 @@ export function compactConversationHistory(history: HistoryTurn[]): HistoryTurn[
 
   const middleDigest = middle
     .slice(-10)
-    .map((turn) => `- ${turn.role === 'user' ? 'User' : 'Clavion'}: ${turn.content.replace(/\s+/g, ' ').slice(0, 180)}`)
+    .map(
+      (turn) =>
+        `- ${turn.role === 'user' ? 'User' : 'Clavion'}: ${turn.content.replace(/\s+/g, ' ').slice(0, 180)}`,
+    )
     .join('\n');
 
   const summaryTurn: HistoryTurn = {
@@ -270,7 +278,6 @@ function fastClassifyIntent(prompt: string, hasAttachments: boolean): IntentClas
     };
   }
 
-  // Classify standard conversational prompts locally to preserve API rate/quota headroom
   if (trimmed.length <= 280) {
     return {
       intent: 'general',
@@ -360,6 +367,8 @@ function buildSystemInstruction(params: {
   customInstructions: string;
   hasSearch: boolean;
   hasUrls: boolean;
+  hasMaps: boolean;
+  hasPython: boolean;
 }): string {
   const profile = MODE_PROFILES[params.resolvedMode];
   const currentDate = new Date().toISOString().slice(0, 10);
@@ -384,6 +393,18 @@ function buildSystemInstruction(params: {
   if (params.hasSearch) {
     sections.push(
       'Web Grounding Rule: You have live Google Search results available. Ground factual claims in retrieved information, cite what sources actually establish, and explicitly note conflicting reports or gaps.',
+    );
+  }
+
+  if (params.hasMaps) {
+    sections.push(
+      'Google Maps Grounding Rule: You have live Google Maps place data available. Recommend real places grounded in the retrieved map results, include relevant practical context (area, ratings/review highlights if present), and respond in clean Markdown.',
+    );
+  }
+
+  if (params.hasPython) {
+    sections.push(
+      'Python Compute Sandbox Rule: You have a live Python code execution sandbox. Whenever exact math, statistics, algorithmic verification, or data processing helps answer accurately, write and run Python code to verify results rather than guessing numbers.',
     );
   }
 
@@ -463,6 +484,7 @@ export function extractCitationsFromChunk(chunk: unknown, seenUrls: Set<string>)
       groundingMetadata?: {
         groundingChunks?: Array<{
           web?: { uri?: string; title?: string };
+          maps?: { uri?: string; title?: string };
         }>;
       };
       urlContextMetadata?: {
@@ -497,6 +519,7 @@ export function extractCitationsFromChunk(chunk: unknown, seenUrls: Set<string>)
   if (Array.isArray(groundingChunks)) {
     for (const item of groundingChunks) {
       pushUrl(item?.web?.uri, item?.web?.title);
+      pushUrl(item?.maps?.uri, item?.maps?.title);
     }
   }
 
@@ -506,6 +529,59 @@ export function extractCitationsFromChunk(chunk: unknown, seenUrls: Set<string>)
       if (entry?.retrievedUrl) {
         pushUrl(entry.retrievedUrl, undefined);
       }
+    }
+  }
+
+  return results;
+}
+
+export function extractPlacesFromChunk(chunk: unknown, seenPlaceUrls: Set<string>): PlaceCitationItem[] {
+  const c = chunk as {
+    candidates?: Array<{
+      groundingMetadata?: {
+        groundingChunks?: Array<{
+          maps?: {
+            uri?: string;
+            title?: string;
+            placeAnswerSources?: {
+              reviewSnippets?: Array<{
+                content?: string;
+                text?: string;
+              }>;
+            };
+          };
+        }>;
+      };
+    }>;
+  };
+
+  const results: PlaceCitationItem[] = [];
+  const groundingChunks = c?.candidates?.[0]?.groundingMetadata?.groundingChunks;
+  if (!Array.isArray(groundingChunks)) return results;
+
+  for (const item of groundingChunks) {
+    const maps = item?.maps;
+    if (!maps?.uri || typeof maps.uri !== 'string') continue;
+    try {
+      const parsed = new URL(maps.uri);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue;
+      const cleanUrl = parsed.toString().slice(0, 500);
+      if (seenPlaceUrls.has(cleanUrl)) continue;
+      seenPlaceUrls.add(cleanUrl);
+
+      const snippets = (maps.placeAnswerSources?.reviewSnippets ?? [])
+        .map((r) => (typeof r?.content === 'string' ? r.content : typeof r?.text === 'string' ? r.text : ''))
+        .map((s) => s.trim().slice(0, 280))
+        .filter(Boolean)
+        .slice(0, 3);
+
+      results.push({
+        title: (typeof maps.title === 'string' && maps.title.trim() ? maps.title.trim() : 'Google Maps Place').slice(0, 200),
+        url: cleanUrl,
+        snippets,
+      });
+    } catch {
+      // Ignore malformed URI
     }
   }
 
@@ -594,12 +670,33 @@ async function detectMemoryCandidate(
   return undefined;
 }
 
+function mapThinkingLevel(
+  override: OrchestrationRequest['thinkingOverride'],
+  fallback: ThinkingLevel,
+): ThinkingLevel {
+  switch (override) {
+    case 'minimal':
+      return ThinkingLevel.MINIMAL;
+    case 'low':
+      return ThinkingLevel.LOW;
+    case 'medium':
+      return ThinkingLevel.MEDIUM;
+    case 'high':
+      return ThinkingLevel.HIGH;
+    case 'xhigh':
+      return ThinkingLevel.XHIGH;
+    default:
+      return fallback;
+  }
+}
+
 export async function runClavionStream(
   request: OrchestrationRequest,
   emit: (event: StreamEvent) => void,
 ): Promise<void> {
   const ai = getAiClient();
   const urls = extractUrls(request.prompt);
+  const toolPreset: ToolPreset = request.toolPreset ?? 'auto';
 
   let detectedIntent = MODE_PROFILES[request.mode].label;
   let resolvedMode: IntelligenceMode = request.mode;
@@ -610,7 +707,20 @@ export async function runClavionStream(
 
   if (request.signal?.aborted) return;
 
-  if (request.mode === 'auto') {
+  if (toolPreset === 'maps') {
+    detectedIntent = 'maps & places';
+    enableSearch = false;
+  } else if (toolPreset === 'python') {
+    detectedIntent = 'python compute';
+    enableSearch = false;
+    thinkingLevel = ThinkingLevel.HIGH;
+  } else if (toolPreset === 'search') {
+    detectedIntent = 'live research';
+    enableSearch = true;
+    resolvedMode = request.mode === 'auto' ? 'research' : request.mode;
+    includeBrief = true;
+    thinkingLevel = ThinkingLevel.HIGH;
+  } else if (request.mode === 'auto') {
     emit({ type: 'stage', stage: 'Analyzing intent and complexity' });
     const classification = await classifyIntent(
       request.prompt,
@@ -648,23 +758,67 @@ export async function runClavionStream(
             : 'creative composition';
   }
 
+  thinkingLevel = mapThinkingLevel(request.thinkingOverride, thinkingLevel);
+
+  const hasMaps = toolPreset === 'maps';
+  const hasPython = toolPreset === 'python';
+  const hasUrls = !hasMaps && !hasPython && urls.length > 0;
+  const hasFunctions = !hasMaps && !hasPython;
+
   emit({
     type: 'stage',
-    stage: enableSearch
-      ? 'Searching live web sources and verifying evidence'
-      : includeBrief
-        ? 'Structuring analysis and reasoning'
-        : 'Synthesizing response',
+    stage: hasMaps
+      ? 'Searching Google Maps places & reviews'
+      : hasPython
+        ? 'Initializing Python compute sandbox'
+        : enableSearch
+          ? 'Searching live web sources and verifying evidence'
+          : includeBrief
+            ? 'Structuring analysis and reasoning'
+            : 'Synthesizing response',
     intent: detectedIntent,
     resolvedMode,
   });
 
+  // Construct Gemini API tools strictly adhering to compatibility rules:
+  // - googleMaps CANNOT be combined with googleSearch, urlContext, or functionDeclarations.
+  // - codeExecution runs cleanly in dedicated Python Compute preset.
+  // - Hybrid functionDeclarations + googleSearch + urlContext require includeServerSideToolInvocations: true.
   const tools: Array<Record<string, unknown>> = [];
-  if (enableSearch) {
-    tools.push({ googleSearch: {} });
-  }
-  if (urls.length > 0) {
-    tools.push({ urlContext: {} });
+  let toolConfig: Record<string, unknown> | undefined;
+
+  if (hasMaps) {
+    tools.push({ googleMaps: {} });
+    if (
+      request.userLocation &&
+      Number.isFinite(request.userLocation.latitude) &&
+      Number.isFinite(request.userLocation.longitude)
+    ) {
+      toolConfig = {
+        retrievalConfig: {
+          latLng: {
+            latitude: request.userLocation.latitude,
+            longitude: request.userLocation.longitude,
+          },
+        },
+      };
+    }
+  } else if (hasPython) {
+    tools.push({ codeExecution: {} });
+  } else {
+    if (enableSearch) {
+      tools.push({ googleSearch: {} });
+    }
+    if (hasUrls) {
+      tools.push({ urlContext: {} });
+    }
+    const fnDeclarations = buildClavionFunctionDeclarations({ nonBlocking: false });
+    if (fnDeclarations.length > 0) {
+      tools.push({ functionDeclarations: fnDeclarations });
+      if (enableSearch || hasUrls) {
+        toolConfig = { includeServerSideToolInvocations: true };
+      }
+    }
   }
 
   const relevantMemories = request.memoryEnabled
@@ -679,28 +833,37 @@ export async function runClavionStream(
     memories: relevantMemories,
     customInstructions: request.customInstructions,
     hasSearch: enableSearch,
-    hasUrls: urls.length > 0,
+    hasUrls,
+    hasMaps,
+    hasPython,
   });
 
-  const contents = buildContents(request.history, request.prompt, request.attachments);
+  const baseContents = buildContents(request.history, request.prompt, request.attachments);
 
   const seenUrls = new Set<string>();
+  const seenPlaceUrls = new Set<string>();
   const allCitations: CitationItem[] = [];
+  const allPlaces: PlaceCitationItem[] = [];
 
-  // Stateful tag parser to cleanly extract <clavion_brief>...</clavion_brief>
   let rawBuffer = '';
   let briefResolved = !includeBrief;
   let fullAnswer = '';
+  let activeCodeBlock: CodeExecutionBlock | null = null;
 
   const OPEN_TAG = '<clavion_brief>';
   const CLOSE_TAG = '</clavion_brief>';
 
-  const attempts: Array<{ model: string; useThinking: boolean; backoffMs: number }> = [
-    { model: CLAVION_MODELS.primary, useThinking: true, backoffMs: 0 },
-    { model: CLAVION_MODELS.primary, useThinking: true, backoffMs: 650 },
+  const attempts: Array<{ model: string; useThinking: boolean; includeFunctions: boolean; backoffMs: number }> = [
+    { model: CLAVION_MODELS.primary, useThinking: true, includeFunctions: hasFunctions, backoffMs: 0 },
+    { model: CLAVION_MODELS.primary, useThinking: true, includeFunctions: hasFunctions, backoffMs: 650 },
   ];
   if (CLAVION_MODELS.lite !== CLAVION_MODELS.primary) {
-    attempts.push({ model: CLAVION_MODELS.lite, useThinking: false, backoffMs: 300 });
+    attempts.push({
+      model: CLAVION_MODELS.lite,
+      useThinking: false,
+      includeFunctions: false,
+      backoffMs: 300,
+    });
   }
 
   let lastError: unknown;
@@ -716,71 +879,164 @@ export async function runClavionStream(
     }
 
     let emittedAnyOutput = false;
+    const conversationContents: Content[] = [...baseContents];
+    const attemptTools = attempt.includeFunctions
+      ? tools
+      : tools.filter((t) => !('functionDeclarations' in t));
+
     try {
-      const stream = await ai.models.generateContentStream({
-        model: attempt.model,
-        contents,
-        config: {
-          ...(request.signal ? { abortSignal: request.signal } : {}),
-          systemInstruction,
-          ...(attempt.useThinking ? { thinkingConfig: { thinkingLevel } } : {}),
-          ...(tools.length > 0 ? { tools } : {}),
-        },
-      });
+      // Up to 4 sequential function-calling turns per user message
+      for (let toolRound = 0; toolRound < 4; toolRound++) {
+        if (request.signal?.aborted) return;
 
-      for await (const chunk of stream) {
-        if (request.signal?.aborted) break;
+        const stream = await ai.models.generateContentStream({
+          model: attempt.model,
+          contents: conversationContents,
+          config: {
+            ...(request.signal ? { abortSignal: request.signal } : {}),
+            systemInstruction,
+            ...(attempt.useThinking ? { thinkingConfig: { thinkingLevel } } : {}),
+            ...(attemptTools.length > 0 ? { tools: attemptTools } : {}),
+            ...(toolConfig && attemptTools.length > 0 ? { toolConfig } : {}),
+          },
+        });
 
-        const newCitations = extractCitationsFromChunk(chunk, seenUrls);
-        if (newCitations.length > 0) {
-          allCitations.push(...newCitations);
-          emit({ type: 'citations', citations: allCitations.slice(0, 12) });
-        }
+        const roundModelParts: Part[] = [];
+        const roundFunctionCalls: Array<{ id?: string; name: string; args?: Record<string, unknown> }> = [];
 
-        const piece = chunk.text ?? '';
-        if (!piece) continue;
+        for await (const chunk of stream) {
+          if (request.signal?.aborted) break;
 
-        if (briefResolved) {
-          emittedAnyOutput = true;
-          fullAnswer += piece;
-          emit({ type: 'token', text: piece });
-          continue;
-        }
+          const newCitations = extractCitationsFromChunk(chunk, seenUrls);
+          if (newCitations.length > 0) {
+            allCitations.push(...newCitations);
+            emit({ type: 'citations', citations: allCitations.slice(0, 12) });
+          }
 
-        rawBuffer += piece;
+          const newPlaces = extractPlacesFromChunk(chunk, seenPlaceUrls);
+          if (newPlaces.length > 0) {
+            allPlaces.push(...newPlaces);
+            emit({ type: 'places', places: allPlaces.slice(0, 10) });
+          }
 
-        if (!rawBuffer.includes(OPEN_TAG)) {
-          const trimmedLead = rawBuffer.trimStart();
-          if (
-            trimmedLead.length >= OPEN_TAG.length &&
-            !OPEN_TAG.startsWith(trimmedLead.slice(0, OPEN_TAG.length))
-          ) {
+          const candidateParts = chunk.candidates?.[0]?.content?.parts ?? [];
+          for (const part of candidateParts) {
+            roundModelParts.push(part);
+
+            const pAny = part as {
+              executableCode?: { language?: string; code?: string };
+              codeExecutionResult?: { outcome?: string; output?: string };
+              functionCall?: { id?: string; name?: string; args?: Record<string, unknown> };
+            };
+
+            if (pAny.executableCode?.code) {
+              emittedAnyOutput = true;
+              activeCodeBlock = {
+                language: pAny.executableCode.language || 'PYTHON',
+                code: pAny.executableCode.code,
+              };
+              emit({ type: 'stage', stage: 'Executing verified Python code' });
+              emit({ type: 'code_exec', codeExec: activeCodeBlock });
+            }
+
+            if (pAny.codeExecutionResult) {
+              emittedAnyOutput = true;
+              const updated: CodeExecutionBlock = {
+                language: activeCodeBlock?.language || 'PYTHON',
+                code: activeCodeBlock?.code || '',
+                outcome: pAny.codeExecutionResult.outcome || 'OUTCOME_OK',
+                output: pAny.codeExecutionResult.output || '',
+              };
+              activeCodeBlock = updated;
+              emit({ type: 'code_exec', codeExec: updated });
+            }
+
+            if (pAny.functionCall?.name) {
+              roundFunctionCalls.push({
+                id: pAny.functionCall.id,
+                name: pAny.functionCall.name,
+                args: pAny.functionCall.args,
+              });
+            }
+          }
+
+          const piece = chunk.text ?? '';
+          if (!piece) continue;
+
+          if (briefResolved) {
+            emittedAnyOutput = true;
+            fullAnswer += piece;
+            emit({ type: 'token', text: piece });
+            continue;
+          }
+
+          rawBuffer += piece;
+
+          if (!rawBuffer.includes(OPEN_TAG)) {
+            const trimmedLead = rawBuffer.trimStart();
+            if (
+              trimmedLead.length >= OPEN_TAG.length &&
+              !OPEN_TAG.startsWith(trimmedLead.slice(0, OPEN_TAG.length))
+            ) {
+              briefResolved = true;
+              emittedAnyOutput = true;
+              fullAnswer += rawBuffer;
+              emit({ type: 'token', text: rawBuffer });
+              rawBuffer = '';
+            }
+            continue;
+          }
+
+          const closeIndex = rawBuffer.indexOf(CLOSE_TAG);
+          if (closeIndex !== -1) {
+            const openIndex = rawBuffer.indexOf(OPEN_TAG);
+            const briefText = rawBuffer.slice(openIndex + OPEN_TAG.length, closeIndex).trim();
+            const remainder = rawBuffer.slice(closeIndex + CLOSE_TAG.length).replace(/^\s+/, '');
             briefResolved = true;
-            emittedAnyOutput = true;
-            fullAnswer += rawBuffer;
-            emit({ type: 'token', text: rawBuffer });
             rawBuffer = '';
+            if (briefText) {
+              emittedAnyOutput = true;
+              emit({ type: 'brief', text: briefText.slice(0, 2000) });
+            }
+            if (remainder) {
+              emittedAnyOutput = true;
+              fullAnswer += remainder;
+              emit({ type: 'token', text: remainder });
+            }
           }
-          continue;
         }
 
-        const closeIndex = rawBuffer.indexOf(CLOSE_TAG);
-        if (closeIndex !== -1) {
-          const openIndex = rawBuffer.indexOf(OPEN_TAG);
-          const briefText = rawBuffer.slice(openIndex + OPEN_TAG.length, closeIndex).trim();
-          const remainder = rawBuffer.slice(closeIndex + CLOSE_TAG.length).replace(/^\s+/, '');
-          briefResolved = true;
-          rawBuffer = '';
-          if (briefText) {
-            emittedAnyOutput = true;
-            emit({ type: 'brief', text: briefText.slice(0, 2000) });
-          }
-          if (remainder) {
-            emittedAnyOutput = true;
-            fullAnswer += remainder;
-            emit({ type: 'token', text: remainder });
-          }
+        if (roundFunctionCalls.length === 0 || toolRound === 3) {
+          break;
         }
+
+        // Preserve full model turn parts (including thoughtSignature / server-side tool invocations)
+        conversationContents.push({
+          role: 'model',
+          parts: roundModelParts,
+        });
+
+        const responseParts: Part[] = [];
+        for (const call of roundFunctionCalls) {
+          emit({ type: 'stage', stage: `Running tool: ${call.name}` });
+          const outcome = executeClavionToolCall(call.name, call.args, request.memories);
+          emit({
+            type: 'tool_call',
+            toolCall: { name: call.name, summary: outcome.summary },
+          });
+          responseParts.push({
+            functionResponse: {
+              id: call.id,
+              name: call.name,
+              response: outcome.payload,
+            },
+          });
+        }
+
+        conversationContents.push({
+          role: 'user',
+          parts: responseParts,
+        });
       }
 
       completedStream = true;
@@ -806,7 +1062,6 @@ export async function runClavionStream(
 
   if (request.signal?.aborted) return;
 
-  // Flush any remaining buffer if stream ended without closing tag
   if (!briefResolved && rawBuffer) {
     const cleaned = rawBuffer.replace(OPEN_TAG, '').replace(CLOSE_TAG, '').trimStart();
     if (cleaned) {
@@ -833,6 +1088,7 @@ export async function runClavionStream(
       intent: detectedIntent,
       resolvedMode,
       citations: allCitations.slice(0, 12),
+      places: allPlaces.slice(0, 10),
     });
   }
 }

@@ -33,7 +33,9 @@ describe('Clavion API Security & Input Validation Integration Tests', () => {
     assert.equal(res.headers.get('x-powered-by'), null);
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(res.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
-    assert.match(res.headers.get('permissions-policy') ?? '', /camera=\(\)/);
+    assert.match(res.headers.get('permissions-policy') ?? '', /camera=\(self\)/);
+    assert.match(res.headers.get('permissions-policy') ?? '', /geolocation=\(self\)/);
+    assert.match(res.headers.get('permissions-policy') ?? '', /microphone=\(self\)/);
     const body = (await res.json()) as { ok: boolean; service: string };
     assert.deepEqual(body, { ok: true, service: 'clavion-ai' });
   });
@@ -192,5 +194,48 @@ describe('Clavion API Security & Input Validation Integration Tests', () => {
       body: JSON.stringify({ prompt: '' }),
     });
     assert.equal(title.status, 400);
+  });
+
+  it('validates /api/embeddings, /api/decisions/analyze, /api/structured, and /api/audio/podcast inputs', async () => {
+    const emptyEmbed = await fetch(`${baseUrl}/api/embeddings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ texts: [] }),
+    });
+    assert.equal(emptyEmbed.status, 400);
+
+    const emptyDec = await fetch(`${baseUrl}/api/decisions/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ input: '   ' }),
+    });
+    assert.equal(emptyDec.status, 400);
+
+    const badChoice = await fetch(`${baseUrl}/api/decisions/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'custom',
+        input: 'Sample context',
+        question: 'Pick one',
+        questionType: 'choice',
+        options: ['OnlyOne'],
+      }),
+    });
+    assert.equal(badChoice.status, 400);
+
+    const emptyStruct = await fetch(`${baseUrl}/api/structured`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ input: '' }),
+    });
+    assert.equal(emptyStruct.status, 400);
+
+    const emptyPod = await fetch(`${baseUrl}/api/audio/podcast`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: '  ' }),
+    });
+    assert.equal(emptyPod.status, 400);
   });
 });

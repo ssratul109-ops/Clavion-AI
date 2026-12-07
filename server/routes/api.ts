@@ -1,11 +1,22 @@
 import express, { type Request, type Response } from 'express';
+import { Type } from '@google/genai';
 import type {
   AttachmentPayload,
+  DecisionAuditResult,
   IntelligenceMode,
   StreamEvent,
+  ToolPreset,
+  VoiceCatalogItem,
 } from '../../src/types/clavion.ts';
-import { CLAVION_MODELS, getAiClient, getTtsClient } from '../ai/config.ts';
 import {
+  CLAVION_MODELS,
+  getAiClient,
+  getDecisionsClient,
+  getLiveClient,
+  getTtsClient,
+} from '../ai/config.ts';
+import {
+  extractUrls,
   generateConversationTitle,
   runClavionStream,
   type HistoryTurn,
@@ -21,6 +32,8 @@ const ALLOWED_MODES = new Set<IntelligenceMode>([
   'expert',
   'creative',
 ]);
+
+const ALLOWED_TOOL_PRESETS = new Set<ToolPreset>(['auto', 'search', 'python', 'maps']);
 
 const ALLOWED_ATTACHMENT_MIMES = new Set<string>([
   'image/png',
@@ -40,9 +53,10 @@ const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 
 function checkRateLimit(req: Request, maxRequests: number, windowMs: number): boolean {
   const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  const bucketKey = `${ip}:${req.path}`;
   const now = Date.now();
 
-  if (rateBuckets.size > 250) {
+  if (rateBuckets.size > 400) {
     for (const [key, entry] of rateBuckets.entries()) {
       if (now > entry.resetAt) {
         rateBuckets.delete(key);
@@ -50,9 +64,9 @@ function checkRateLimit(req: Request, maxRequests: number, windowMs: number): bo
     }
   }
 
-  const bucket = rateBuckets.get(ip);
+  const bucket = rateBuckets.get(bucketKey);
   if (!bucket || now > bucket.resetAt) {
-    rateBuckets.set(ip, { count: 1, resetAt: now + windowMs });
+    rateBuckets.set(bucketKey, { count: 1, resetAt: now + windowMs });
     return true;
   }
   if (bucket.count >= maxRequests) {
@@ -67,13 +81,15 @@ function formatGeminiError(error: unknown): { status: number; message: string } 
   if (raw.includes('GEMINI_API_KEY')) {
     return {
       status: 500,
-      message: 'Gemini API key is not configured. Please add GEMINI_API_KEY in Settings > Secrets.',
+      message:
+        'Server GEMINI_API_KEY is not configured. Add GEMINI_API_KEY in AI Studio Settings > Secrets (or in your host Environment Variables on Render), then redeploy/reload.',
     };
   }
   if (raw.includes('PERMISSION_DENIED') || raw.includes('API_KEY_INVALID') || raw.includes('403')) {
     return {
       status: 403,
-      message: 'API key was rejected by Gemini. Please verify GEMINI_API_KEY in Settings > Secrets.',
+      message:
+        'API key was rejected by Gemini. Verify GEMINI_API_KEY in AI Studio Settings > Secrets or your host Environment Variables.',
     };
   }
   if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429')) {
@@ -139,7 +155,10 @@ function validateAttachments(raw: unknown): {
       validated.push({
         name: att.name.trim().slice(0, 200),
         mimeType: cleanMime.slice(0, 120),
-        size: typeof att.size === 'number' && att.size >= 0 ? Math.min(att.size, MAX_SINGLE_FILE_BYTES) : byteEstimate,
+        size:
+          typeof att.size === 'number' && att.size >= 0
+            ? Math.min(att.size, MAX_SINGLE_FILE_BYTES)
+            : byteEstimate,
         textContent: att.textContent.slice(0, 50000),
       });
       continue;
@@ -154,12 +173,18 @@ function validateAttachments(raw: unknown): {
         return { attachments: [], error: `${att.name} has invalid binary encoding.` };
       }
       const approxBytes = Math.floor((compactBase64.length * 3) / 4);
-      if (approxBytes > MAX_SINGLE_FILE_BYTES || (typeof att.size === 'number' && att.size > MAX_SINGLE_FILE_BYTES)) {
+      if (
+        approxBytes > MAX_SINGLE_FILE_BYTES ||
+        (typeof att.size === 'number' && att.size > MAX_SINGLE_FILE_BYTES)
+      ) {
         return { attachments: [], error: `${att.name} exceeds the 12 MB file size limit.` };
       }
       totalBinaryBytes += approxBytes;
       if (totalBinaryBytes > MAX_TOTAL_BINARY_BYTES) {
-        return { attachments: [], error: 'Combined binary attachments exceed the 16 MB request limit.' };
+        return {
+          attachments: [],
+          error: 'Combined binary attachments exceed the 16 MB request limit.',
+        };
       }
       validated.push({
         name: att.name.trim().slice(0, 200),
@@ -194,6 +219,9 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
     memories?: unknown;
     customInstructions?: unknown;
     memoryEnabled?: unknown;
+    toolPreset?: unknown;
+    userLocation?: unknown;
+    thinkingOverride?: unknown;
   };
 
   if (typeof body.prompt !== 'string' || !body.prompt.trim()) {
@@ -212,6 +240,37 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
     typeof body.mode === 'string' && ALLOWED_MODES.has(body.mode as IntelligenceMode)
       ? (body.mode as IntelligenceMode)
       : 'auto';
+
+  const toolPreset: ToolPreset =
+    typeof body.toolPreset === 'string' && ALLOWED_TOOL_PRESETS.has(body.toolPreset as ToolPreset)
+      ? (body.toolPreset as ToolPreset)
+      : 'auto';
+
+  let userLocation: { latitude: number; longitude: number } | undefined;
+  if (body.userLocation && typeof body.userLocation === 'object') {
+    const loc = body.userLocation as { latitude?: unknown; longitude?: unknown };
+    if (
+      typeof loc.latitude === 'number' &&
+      typeof loc.longitude === 'number' &&
+      Number.isFinite(loc.latitude) &&
+      Number.isFinite(loc.longitude) &&
+      loc.latitude >= -90 &&
+      loc.latitude <= 90 &&
+      loc.longitude >= -180 &&
+      loc.longitude <= 180
+    ) {
+      userLocation = { latitude: loc.latitude, longitude: loc.longitude };
+    }
+  }
+
+  const thinkingOverride =
+    body.thinkingOverride === 'minimal' ||
+    body.thinkingOverride === 'low' ||
+    body.thinkingOverride === 'medium' ||
+    body.thinkingOverride === 'high' ||
+    body.thinkingOverride === 'xhigh'
+      ? body.thinkingOverride
+      : undefined;
 
   const history: HistoryTurn[] = Array.isArray(body.history)
     ? body.history
@@ -278,6 +337,9 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
         memories,
         customInstructions,
         memoryEnabled,
+        toolPreset,
+        userLocation,
+        thinkingOverride,
         signal: abortController.signal,
       },
       emit,
@@ -318,6 +380,404 @@ router.post('/chat/title', async (req: Request, res: Response) => {
   }
 });
 
+// 1. Multimodal Semantic Embeddings (gemini-embedding-2)
+router.post('/embeddings', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 30, 60_000)) {
+    res.status(429).json({ error: 'Too many embedding requests.' });
+    return;
+  }
+
+  const { texts } = (req.body || {}) as { texts?: unknown };
+  if (!Array.isArray(texts) || texts.length === 0 || texts.length > 64) {
+    res.status(400).json({ error: 'Provide between 1 and 64 text strings to embed.' });
+    return;
+  }
+
+  const cleanedTexts: string[] = [];
+  for (const item of texts) {
+    if (typeof item !== 'string' || !item.trim()) {
+      res.status(400).json({ error: 'Every item in texts must be a non-empty string.' });
+      return;
+    }
+    cleanedTexts.push(item.trim().slice(0, 8000));
+  }
+
+  try {
+    const ai = getAiClient();
+    const embeddings: number[][] = [];
+    for (const text of cleanedTexts) {
+      const result = await ai.models.embedContent({
+        model: CLAVION_MODELS.embedding,
+        contents: text,
+      });
+      const values = result.embeddings?.[0]?.values ?? [];
+      embeddings.push(values);
+    }
+    res.json({ model: CLAVION_MODELS.embedding, embeddings });
+  } catch (error) {
+    const formatted = formatGeminiError(error);
+    res.status(formatted.status).json({ error: formatted.message });
+  }
+});
+
+// 2. Calibrated Zero-Output-Token Decisions API (gemini-decision-1, v1beta)
+router.post('/decisions/analyze', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 25, 60_000)) {
+    res.status(429).json({ error: 'Too many decision audit requests.' });
+    return;
+  }
+
+  const body = (req.body || {}) as {
+    mode?: unknown;
+    input?: unknown;
+    question?: unknown;
+    questionType?: unknown;
+    options?: unknown;
+    rubric?: unknown;
+  };
+
+  if (typeof body.input !== 'string' || !body.input.trim()) {
+    res.status(400).json({ error: 'Non-empty input text is required for decision analysis.' });
+    return;
+  }
+
+  const cleanInput = body.input.trim().slice(0, 24000);
+  const analysisMode = body.mode === 'custom' ? 'custom' : 'response_audit';
+
+  try {
+    const decisionsAi = getDecisionsClient();
+
+    if (analysisMode === 'response_audit') {
+      const factualityCriteria = [
+        'Unsupported or speculative claims with gaps',
+        'Mostly reasonable but lacks concrete grounding',
+        'Clear, accurate, well-structured reasoning',
+        'Highly rigorous, verified, and directly actionable',
+      ];
+      const completenessCriteria = [
+        'Incomplete or misses the main question',
+        'Addresses core question briefly',
+        'Thorough coverage with edge cases or context',
+      ];
+
+      const result = await decisionsAi.decisions.create({
+        model: CLAVION_MODELS.decision,
+        input: cleanInput,
+        questions: {
+          factuality: {
+            type: 'score',
+            instructions: 'Rate the factual rigor, clarity, and internal consistency of this AI response.',
+            criteria: factualityCriteria,
+          },
+          completeness: {
+            type: 'score',
+            instructions: 'Rate how completely and helpfully this response resolves complex user needs.',
+            criteria: completenessCriteria,
+          },
+          groundedness: {
+            type: 'noul',
+            instructions: 'Does this response communicate verified reasoning clearly without unsupported fabrication?',
+            criteria: {
+              true_description: 'Clear, grounded, and transparent about assumptions or facts.',
+              false_description: 'Makes unverified leaps or fabricates unsupported details.',
+            },
+          },
+        },
+      });
+
+      const fact = result.answers?.factuality;
+      const comp = result.answers?.completeness;
+      const ground = result.answers?.groundedness;
+
+      const audit: DecisionAuditResult = {
+        factuality:
+          fact?.type === 'score'
+            ? {
+                score: Number(fact.score.toFixed(2)),
+                normalized: Number((fact.score / (factualityCriteria.length - 1)).toFixed(2)),
+                confidence: Number(fact.confidence.toFixed(2)),
+                label:
+                  factualityCriteria[
+                    Math.min(factualityCriteria.length - 1, Math.max(0, Math.round(fact.score)))
+                  ],
+              }
+            : { score: 0, normalized: 0, confidence: 0, label: 'Unavailable' },
+        completeness:
+          comp?.type === 'score'
+            ? {
+                score: Number(comp.score.toFixed(2)),
+                normalized: Number((comp.score / (completenessCriteria.length - 1)).toFixed(2)),
+                confidence: Number(comp.confidence.toFixed(2)),
+                label:
+                  completenessCriteria[
+                    Math.min(completenessCriteria.length - 1, Math.max(0, Math.round(comp.score)))
+                  ],
+              }
+            : { score: 0, normalized: 0, confidence: 0, label: 'Unavailable' },
+        groundedness:
+          ground?.type === 'noul'
+            ? {
+                probability: Number(ground.noul.toFixed(2)),
+                confidence: Number(ground.confidence.toFixed(2)),
+              }
+            : { probability: 0.5, confidence: 0.5 },
+      };
+
+      res.json({ model: CLAVION_MODELS.decision, audit });
+      return;
+    }
+
+    // Custom Workbench decision mode
+    if (typeof body.question !== 'string' || !body.question.trim()) {
+      res.status(400).json({ error: 'A question prompt is required for custom decision analysis.' });
+      return;
+    }
+    const qText = body.question.trim().slice(0, 1000);
+    const qType =
+      body.questionType === 'choice' || body.questionType === 'score' ? body.questionType : 'noul';
+
+    if (qType === 'choice') {
+      const rawOpts = Array.isArray(body.options) ? body.options : [];
+      const entries: Record<string, string> = {};
+      for (const opt of rawOpts.slice(0, 12)) {
+        if (typeof opt === 'string' && opt.trim()) {
+          const key = opt
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9_]+/g, '_')
+            .replace(/^_+|_+$/g, '')
+            .slice(0, 48);
+          if (key) entries[key] = opt.trim().slice(0, 200);
+        }
+      }
+      if (Object.keys(entries).length < 2) {
+        res.status(400).json({ error: 'Choice analysis requires at least 2 distinct options.' });
+        return;
+      }
+      const result = await decisionsAi.decisions.create({
+        model: CLAVION_MODELS.decision,
+        input: cleanInput,
+        questions: {
+          decision: {
+            type: 'choice',
+            instructions: qText,
+            criteria: entries,
+          },
+        },
+      });
+      res.json({ model: CLAVION_MODELS.decision, answer: result.answers?.decision ?? null });
+      return;
+    }
+
+    if (qType === 'score') {
+      const rubric = Array.isArray(body.rubric)
+        ? body.rubric.filter((r): r is string => typeof r === 'string' && r.trim().length > 0).slice(0, 10)
+        : [];
+      if (rubric.length < 2) {
+        res.status(400).json({ error: 'Rubric scoring requires 2 to 10 ordered level descriptions.' });
+        return;
+      }
+      const result = await decisionsAi.decisions.create({
+        model: CLAVION_MODELS.decision,
+        input: cleanInput,
+        questions: {
+          decision: {
+            type: 'score',
+            instructions: qText,
+            criteria: rubric,
+          },
+        },
+      });
+      res.json({ model: CLAVION_MODELS.decision, answer: result.answers?.decision ?? null });
+      return;
+    }
+
+    const result = await decisionsAi.decisions.create({
+      model: CLAVION_MODELS.decision,
+      input: cleanInput,
+      questions: {
+        decision: {
+          type: 'noul',
+          instructions: qText,
+        },
+      },
+    });
+    res.json({ model: CLAVION_MODELS.decision, answer: result.answers?.decision ?? null });
+  } catch (error) {
+    const formatted = formatGeminiError(error);
+    res.status(formatted.status).json({ error: formatted.message });
+  }
+});
+
+// 3. Structured JSON Schema Extraction + URL Context (gemini-4-hydrogen)
+router.post('/structured', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 20, 60_000)) {
+    res.status(429).json({ error: 'Too many structured extraction requests.' });
+    return;
+  }
+
+  const { input, preset } = (req.body || {}) as { input?: unknown; preset?: unknown };
+  if (typeof input !== 'string' || !input.trim()) {
+    res.status(400).json({ error: 'Input text or URL is required.' });
+    return;
+  }
+
+  const cleanInput = input.trim().slice(0, 28000);
+  const urls = extractUrls(cleanInput);
+  const selectedPreset =
+    preset === 'decision_matrix' || preset === 'data_table' || preset === 'code_audit'
+      ? preset
+      : 'action_plan';
+
+  const schemaByPreset = {
+    action_plan: {
+      type: Type.OBJECT,
+      properties: {
+        summary: { type: Type.STRING },
+        keyInsights: { type: Type.ARRAY, items: { type: Type.STRING } },
+        actionItems: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              step: { type: Type.STRING },
+              priority: { type: Type.STRING, enum: ['high', 'medium', 'low'] },
+              ownerOrRole: { type: Type.STRING },
+            },
+            required: ['step', 'priority', 'ownerOrRole'],
+          },
+        },
+        risks: { type: Type.ARRAY, items: { type: Type.STRING } },
+      },
+      required: ['summary', 'keyInsights', 'actionItems', 'risks'],
+    },
+    decision_matrix: {
+      type: Type.OBJECT,
+      properties: {
+        topic: { type: Type.STRING },
+        recommendation: { type: Type.STRING },
+        options: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              name: { type: Type.STRING },
+              pros: { type: Type.ARRAY, items: { type: Type.STRING } },
+              cons: { type: Type.ARRAY, items: { type: Type.STRING } },
+              bestFor: { type: Type.STRING },
+            },
+            required: ['name', 'pros', 'cons', 'bestFor'],
+          },
+        },
+      },
+      required: ['topic', 'recommendation', 'options'],
+    },
+    data_table: {
+      type: Type.OBJECT,
+      properties: {
+        title: { type: Type.STRING },
+        columns: { type: Type.ARRAY, items: { type: Type.STRING } },
+        rows: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+          },
+        },
+      },
+      required: ['title', 'columns', 'rows'],
+    },
+    code_audit: {
+      type: Type.OBJECT,
+      properties: {
+        overallRating: { type: Type.STRING, enum: ['strong', 'needs_attention', 'critical'] },
+        summary: { type: Type.STRING },
+        findings: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              severity: { type: Type.STRING, enum: ['high', 'medium', 'low'] },
+              category: { type: Type.STRING },
+              issue: { type: Type.STRING },
+              fix: { type: Type.STRING },
+            },
+            required: ['severity', 'category', 'issue', 'fix'],
+          },
+        },
+      },
+      required: ['overallRating', 'summary', 'findings'],
+    },
+  };
+
+  try {
+    const ai = getAiClient();
+    const response = await ai.models.generateContent({
+      model: CLAVION_MODELS.primary,
+      contents: `Analyze the following content and extract structured output strictly matching the requested schema:\n\n${cleanInput}`,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: schemaByPreset[selectedPreset],
+        ...(urls.length > 0 ? { tools: [{ urlContext: {} }] } : {}),
+      },
+    });
+    const parsed = JSON.parse((response.text ?? '{}').trim()) as Record<string, unknown>;
+    res.json({ preset: selectedPreset, data: parsed });
+  } catch (error) {
+    const formatted = formatGeminiError(error);
+    res.status(formatted.status).json({ error: formatted.message });
+  }
+});
+
+// 4. Dynamic Gemini Preset Voice Directory (liveAi.voices.list)
+let cachedVoices: { items: VoiceCatalogItem[]; fetchedAt: number } | null = null;
+
+router.get('/audio/voices', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 40, 60_000)) {
+    res.status(429).json({ error: 'Too many voice catalog requests.' });
+    return;
+  }
+
+  const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+  const gender = typeof req.query.gender === 'string' ? req.query.gender.trim().toLowerCase() : '';
+
+  try {
+    const now = Date.now();
+    if (!cachedVoices || now - cachedVoices.fetchedAt > 15 * 60_000) {
+      const liveAi = getLiveClient();
+      const resp = await liveAi.voices.list({
+        type: ['prebuilt'],
+        page_size: 100,
+      });
+      const items: VoiceCatalogItem[] = (resp.voices ?? []).map((v) => ({
+        id: String(v.id || v.display_name || ''),
+        display_name: String(v.display_name || v.id || ''),
+        description: v.description ? String(v.description) : undefined,
+        gender: v.gender ? String(v.gender) : undefined,
+        language_code: v.language_code ? String(v.language_code) : undefined,
+        accent: v.accent ? String(v.accent) : undefined,
+      })).filter((v) => Boolean(v.id));
+
+      cachedVoices = { items, fetchedAt: now };
+    }
+
+    const filtered = cachedVoices.items.filter((v) => {
+      if (gender && (v.gender || '').toLowerCase() !== gender) return false;
+      if (search) {
+        const hay = `${v.id} ${v.display_name} ${v.description || ''} ${v.accent || ''} ${v.language_code || ''}`.toLowerCase();
+        if (!hay.includes(search)) return false;
+      }
+      return true;
+    });
+
+    res.json({ voices: filtered });
+  } catch (error) {
+    const formatted = formatGeminiError(error);
+    res.status(formatted.status).json({ error: formatted.message });
+  }
+});
+
+// 5. Recorded Audio Transcription (gemini-3.5-transcribe)
 router.post('/audio/transcribe', async (req: Request, res: Response) => {
   if (!checkRateLimit(req, 20, 60_000)) {
     res.status(429).json({ error: 'Too many audio requests.' });
@@ -391,6 +851,7 @@ router.post('/audio/transcribe', async (req: Request, res: Response) => {
   }
 });
 
+// 6. Single-Speaker Read-Aloud TTS (gemini-3.8-flash-lite-tts, v1beta)
 router.post('/audio/tts', async (req: Request, res: Response) => {
   if (!checkRateLimit(req, 20, 60_000)) {
     res.status(429).json({ error: 'Too many speech synthesis requests.' });
@@ -403,11 +864,11 @@ router.post('/audio/tts', async (req: Request, res: Response) => {
     return;
   }
 
-  const allowedVoices = new Set(['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr']);
   const selectedVoice =
-    typeof voiceName === 'string' && allowedVoices.has(voiceName) ? voiceName : 'Kore';
+    typeof voiceName === 'string' && /^[A-Za-z0-9_-]{2,80}$/.test(voiceName.trim())
+      ? voiceName.trim()
+      : 'Kore';
 
-  // Strip heavy markdown syntax for natural spoken delivery
   const spokenText = text
     .replace(/```[\s\S]*?```/g, ' Code block omitted. ')
     .replace(/`([^`]+)`/g, '$1')
@@ -457,6 +918,149 @@ router.post('/audio/tts', async (req: Request, res: Response) => {
     }
 
     res.json({ audioBase64: base64Audio, mimeType: 'audio/wav' });
+  } catch (error) {
+    const formatted = formatGeminiError(error);
+    res.status(formatted.status).json({ error: formatted.message });
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
+// 7. Dual-Speaker Podcast / Audio Overview (gemini-3.8-flash-tts, v1beta multiSpeakerVoiceConfig)
+router.post('/audio/podcast', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 12, 60_000)) {
+    res.status(429).json({ error: 'Too many podcast generation requests.' });
+    return;
+  }
+
+  const { text, hostVoice, coHostVoice } = (req.body || {}) as {
+    text?: unknown;
+    hostVoice?: unknown;
+    coHostVoice?: unknown;
+  };
+  if (typeof text !== 'string' || !text.trim()) {
+    res.status(400).json({ error: 'Source text is required to generate an audio overview.' });
+    return;
+  }
+
+  const voiceA =
+    typeof hostVoice === 'string' && /^[A-Za-z0-9_-]{2,80}$/.test(hostVoice.trim())
+      ? hostVoice.trim()
+      : 'Puck';
+  const voiceB =
+    typeof coHostVoice === 'string' && /^[A-Za-z0-9_-]{2,80}$/.test(coHostVoice.trim())
+      ? coHostVoice.trim()
+      : 'Kore';
+
+  const cleanSource = text
+    .replace(/```[\s\S]*?```/g, ' [code omitted] ')
+    .replace(/[#*_>[\]]/g, '')
+    .trim()
+    .slice(0, 8000);
+
+  if (!cleanSource) {
+    res.status(400).json({ error: 'No speakable content found.' });
+    return;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('Podcast generation timed out')), 45_000);
+
+  try {
+    const ai = getAiClient();
+    const scriptResp = await ai.models.generateContent({
+      model: CLAVION_MODELS.lite,
+      contents: `Convert the following material into a crisp, engaging 4 to 6 turn two-host audio overview dialogue between "Alex" and "Sam". Keep each turn 1-2 sentences, conversational, insightful, and natural. Output strict JSON.`,
+      config: {
+        abortSignal: controller.signal,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            turns: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  speaker: { type: Type.STRING, enum: ['Alex', 'Sam'] },
+                  line: { type: Type.STRING },
+                },
+                required: ['speaker', 'line'],
+              },
+            },
+          },
+          required: ['turns'],
+        },
+        systemInstruction: `Source material:\n${cleanSource}`,
+      },
+    });
+
+    const parsedScript = JSON.parse((scriptResp.text ?? '{}').trim()) as {
+      turns?: Array<{ speaker?: string; line?: string }>;
+    };
+    const validTurns = (parsedScript.turns ?? [])
+      .filter(
+        (t): t is { speaker: 'Alex' | 'Sam'; line: string } =>
+          (t.speaker === 'Alex' || t.speaker === 'Sam') &&
+          typeof t.line === 'string' &&
+          t.line.trim().length > 0,
+      )
+      .slice(0, 8);
+
+    if (validTurns.length < 2) {
+      res.status(500).json({ error: 'Failed to structure podcast dialogue script.' });
+      return;
+    }
+
+    const ttsAi = getTtsClient();
+    const ttsResp = await ttsAi.models.generateContent({
+      model: CLAVION_MODELS.podcastTts,
+      contents: [
+        {
+          role: 'user',
+          parts: validTurns.map((turn) => ({
+            text: `${turn.speaker}: ${turn.line.trim()}`,
+            speechMetadata: {
+              speaker: turn.speaker,
+              style:
+                turn.speaker === 'Alex'
+                  ? 'Enthusiastic, insightful podcast host'
+                  : 'Curious, articulate analytical co-host',
+            },
+          })),
+        },
+      ],
+      config: {
+        abortSignal: controller.signal,
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          multiSpeakerVoiceConfig: {
+            speakerVoiceConfigs: [
+              {
+                speaker: 'Alex',
+                voiceConfig: { prebuiltVoiceConfig: { voiceName: voiceA } },
+              },
+              {
+                speaker: 'Sam',
+                voiceConfig: { prebuiltVoiceConfig: { voiceName: voiceB } },
+              },
+            ],
+          },
+        },
+      },
+    });
+
+    const base64Audio = ttsResp.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    if (!base64Audio) {
+      res.status(500).json({ error: 'Podcast synthesis returned empty audio.' });
+      return;
+    }
+
+    res.json({
+      audioBase64: base64Audio,
+      mimeType: 'audio/wav',
+      script: validTurns,
+    });
   } catch (error) {
     const formatted = formatGeminiError(error);
     res.status(formatted.status).json({ error: formatted.message });

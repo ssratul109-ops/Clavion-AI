@@ -1,4 +1,4 @@
-import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Check, Loader2, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { MemoryCategory, MemoryItemRecord } from '../types/clavion';
 
@@ -8,6 +8,21 @@ const CATEGORIES: Array<{ id: MemoryCategory; label: string }> = [
   { id: 'style', label: 'Style' },
   { id: 'fact', label: 'Fact' },
 ];
+
+function cosineSimilarity(a: number[], b: number[]): number {
+  const len = Math.min(a.length, b.length);
+  if (len === 0) return 0;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < len; i++) {
+    dot += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
+  }
+  if (normA === 0 || normB === 0) return 0;
+  return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+}
 
 interface MemoryModalProps {
   open: boolean;
@@ -40,6 +55,11 @@ export function MemoryModal({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
 
+  const [semanticQuery, setSemanticQuery] = useState('');
+  const [semanticLoading, setSemanticLoading] = useState(false);
+  const [semanticScores, setSemanticScores] = useState<Record<string, number> | null>(null);
+  const [semanticError, setSemanticError] = useState<string | null>(null);
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -51,10 +71,51 @@ export function MemoryModal({
 
   if (!open) return null;
 
-  const visibleMemories =
+  const baseMemories =
     filterCategory === 'all'
       ? memories
       : memories.filter((m) => m.category === filterCategory);
+
+  const visibleMemories = semanticScores
+    ? [...baseMemories].sort((a, b) => (semanticScores[b.id] ?? 0) - (semanticScores[a.id] ?? 0))
+    : baseMemories;
+
+  const handleSemanticSearch = async () => {
+    const q = semanticQuery.trim();
+    if (!q) {
+      setSemanticScores(null);
+      return;
+    }
+    if (memories.length === 0) return;
+
+    setSemanticError(null);
+    setSemanticLoading(true);
+    try {
+      const targetMemories = memories.slice(0, 60);
+      const res = await fetch('/api/embeddings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          texts: [q, ...targetMemories.map((m) => m.content)],
+        }),
+      });
+      const data = (await res.json()) as { embeddings?: number[][]; error?: string };
+      if (!res.ok || !data.embeddings || data.embeddings.length < 2) {
+        throw new Error(data.error || 'Semantic search failed.');
+      }
+      const queryVec = data.embeddings[0];
+      const scores: Record<string, number> = {};
+      targetMemories.forEach((m, idx) => {
+        const vec = data.embeddings![idx + 1] ?? [];
+        scores[m.id] = cosineSimilarity(queryVec, vec);
+      });
+      setSemanticScores(scores);
+    } catch (err) {
+      setSemanticError(err instanceof Error ? err.message : 'Semantic search failed.');
+    } finally {
+      setSemanticLoading(false);
+    }
+  };
 
   const handleAdd = async () => {
     const trimmed = newContent.trim();
@@ -107,7 +168,7 @@ export function MemoryModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] transition-colors"
+            className="p-2 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] transition-colors cursor-pointer"
             aria-label="Close memory manager"
           >
             <X className="w-4 h-4" />
@@ -143,12 +204,47 @@ export function MemoryModal({
               type="button"
               onClick={() => void handleAdd()}
               disabled={saving || !newContent.trim()}
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:opacity-50 text-[var(--clavion-accent-contrast)] text-sm font-medium transition-colors whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:opacity-50 text-[var(--clavion-accent-contrast)] text-sm font-medium transition-colors whitespace-nowrap cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>Add</span>
             </button>
           </div>
+
+          {memories.length > 0 && (
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={semanticQuery}
+                onChange={(e) => {
+                  setSemanticQuery(e.target.value);
+                  if (!e.target.value.trim()) setSemanticScores(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handleSemanticSearch();
+                }}
+                placeholder="Semantic vector search across memories (gemini-embedding-2)..."
+                className="flex-1 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
+              />
+              <button
+                type="button"
+                disabled={semanticLoading || !semanticQuery.trim()}
+                onClick={() => void handleSemanticSearch()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] disabled:opacity-50 text-xs font-medium text-[var(--clavion-ink)] cursor-pointer whitespace-nowrap"
+              >
+                {semanticLoading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
+                )}
+                <span>Match</span>
+              </button>
+            </div>
+          )}
+
+          {semanticError && (
+            <div className="text-xs text-[var(--clavion-error-accent)]">{semanticError}</div>
+          )}
 
           <div className="flex items-center gap-1 overflow-x-auto pt-1">
             {([{ id: 'all', label: 'All' }, ...CATEGORIES] as const).map((cat) => (
@@ -156,7 +252,7 @@ export function MemoryModal({
                 key={cat.id}
                 type="button"
                 onClick={() => setFilterCategory(cat.id)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
                   filterCategory === cat.id
                     ? 'bg-[var(--clavion-surface)] text-[var(--clavion-ink)] border border-[var(--clavion-border)]'
                     : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)]'
@@ -176,85 +272,96 @@ export function MemoryModal({
                 : 'No memories in this category.'}
             </div>
           ) : (
-            visibleMemories.map((mem) => (
-              <div
-                key={mem.id}
-                className="px-6 py-3.5 flex items-start justify-between gap-4 hover:bg-[var(--clavion-surface-subtle)] transition-colors"
-              >
-                <div className="flex-1 min-w-0 space-y-1">
-                  <div className="flex items-center gap-2 text-xs text-[var(--clavion-ink-subtle)]">
-                    <span className="capitalize font-medium text-[var(--clavion-ink-muted)]">
-                      {mem.category}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>{mem.active ? 'Active' : 'Paused'}</span>
+            visibleMemories.map((mem) => {
+              const sim = semanticScores?.[mem.id];
+              return (
+                <div
+                  key={mem.id}
+                  className="px-6 py-3.5 flex items-start justify-between gap-4 hover:bg-[var(--clavion-surface-subtle)] transition-colors"
+                >
+                  <div className="flex-1 min-w-0 space-y-1">
+                    <div className="flex items-center gap-2 text-xs text-[var(--clavion-ink-subtle)]">
+                      <span className="capitalize font-medium text-[var(--clavion-ink-muted)]">
+                        {mem.category}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{mem.active ? 'Active' : 'Paused'}</span>
+                      {typeof sim === 'number' && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-[var(--clavion-accent-ink)] tabular-nums font-medium">
+                            {Math.max(0, Math.round(sim * 100))}% semantic match
+                          </span>
+                        </>
+                      )}
+                    </div>
+
+                    {editingId === mem.id ? (
+                      <div className="flex items-center gap-2 pt-1">
+                        <input
+                          type="text"
+                          value={editDraft}
+                          onChange={(e) => setEditDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') void handleSaveEdit(mem.id);
+                            if (e.key === 'Escape') setEditingId(null);
+                          }}
+                          className="flex-1 rounded-lg border border-[var(--clavion-border-strong)] bg-[var(--clavion-bg)] px-2.5 py-1.5 text-sm text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                          autoFocus
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleSaveEdit(mem.id)}
+                          className="p-1.5 text-[var(--clavion-success)]"
+                          aria-label="Save memory"
+                        >
+                          <Check className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ) : (
+                      <p
+                        className={`text-sm leading-relaxed ${
+                          mem.active
+                            ? 'text-[var(--clavion-ink)]'
+                            : 'text-[var(--clavion-ink-subtle)] line-through'
+                        }`}
+                      >
+                        {mem.content}
+                      </p>
+                    )}
                   </div>
 
-                  {editingId === mem.id ? (
-                    <div className="flex items-center gap-2 pt-1">
-                      <input
-                        type="text"
-                        value={editDraft}
-                        onChange={(e) => setEditDraft(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') void handleSaveEdit(mem.id);
-                          if (e.key === 'Escape') setEditingId(null);
-                        }}
-                        className="flex-1 rounded-lg border border-[var(--clavion-border-strong)] bg-[var(--clavion-bg)] px-2.5 py-1.5 text-sm text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
-                        autoFocus
-                      />
-                      <button
-                        type="button"
-                        onClick={() => void handleSaveEdit(mem.id)}
-                        className="p-1.5 text-[var(--clavion-success)]"
-                        aria-label="Save memory"
-                      >
-                        <Check className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ) : (
-                    <p
-                      className={`text-sm leading-relaxed ${
-                        mem.active
-                          ? 'text-[var(--clavion-ink)]'
-                          : 'text-[var(--clavion-ink-subtle)] line-through'
-                      }`}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void onUpdateMemory(mem.id, { active: !mem.active })}
+                      className="px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--clavion-border)] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] whitespace-nowrap transition-colors cursor-pointer"
                     >
-                      {mem.content}
-                    </p>
-                  )}
+                      {mem.active ? 'Pause' : 'Enable'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingId(mem.id);
+                        setEditDraft(mem.content);
+                      }}
+                      className="p-1.5 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] cursor-pointer"
+                      aria-label="Edit memory"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void onDeleteMemory(mem.id)}
+                      className="p-1.5 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-error-accent)] cursor-pointer"
+                      aria-label="Delete memory"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => void onUpdateMemory(mem.id, { active: !mem.active })}
-                    className="px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--clavion-border)] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] whitespace-nowrap transition-colors"
-                  >
-                    {mem.active ? 'Pause' : 'Enable'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingId(mem.id);
-                      setEditDraft(mem.content);
-                    }}
-                    className="p-1.5 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)]"
-                    aria-label="Edit memory"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void onDeleteMemory(mem.id)}
-                    className="p-1.5 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-error-accent)]"
-                    aria-label="Delete memory"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </div>

@@ -5,11 +5,18 @@ import {
   buildContents,
   compactConversationHistory,
   extractCitationsFromChunk,
+  extractPlacesFromChunk,
   extractUrls,
   selectRelevantMemories,
   type HistoryTurn,
   type MemoryContextItem,
 } from '../server/ai/engine.ts';
+import {
+  convertUnitValue,
+  cosineSimilarity,
+  evaluateSafeMathExpression,
+  executeClavionToolCall,
+} from '../server/ai/tools.ts';
 
 describe('Clavion AI Intelligence Engine Helpers', () => {
   it('extractUrls filters safe HTTP/HTTPS links, strips trailing punctuation, and deduplicates', () => {
@@ -128,5 +135,65 @@ describe('Clavion AI Intelligence Engine Helpers', () => {
     assert.equal(isTransientGeminiError(new Error('429 RESOURCE_EXHAUSTED')), true);
     assert.equal(isTransientGeminiError(new Error('503 UNAVAILABLE: high demand')), true);
     assert.equal(isTransientGeminiError(new Error('403 PERMISSION_DENIED')), false);
+  });
+
+  it('evaluateSafeMathExpression computes exact arithmetic and rejects invalid tokens safely', () => {
+    assert.equal(evaluateSafeMathExpression('(1450 * 2) / 5 + sqrt(144)').result, 592);
+    assert.equal(evaluateSafeMathExpression('2 ^ 10').result, 1024);
+    assert.equal(evaluateSafeMathExpression('1 / 0').ok, false);
+    assert.equal(evaluateSafeMathExpression('process.exit(1)').ok, false);
+  });
+
+  it('convertUnitValue converts temperature, distance, and storage accurately', () => {
+    assert.equal(convertUnitValue(100, 'c', 'f').value, 212);
+    assert.equal(convertUnitValue(5, 'km', 'm').value, 5000);
+    assert.equal(convertUnitValue(2, 'gb', 'mb').value, 2048);
+    assert.equal(convertUnitValue(10, 'kg', 'km').ok, false);
+  });
+
+  it('cosineSimilarity scores orthogonal vs identical vectors correctly', () => {
+    assert.ok(Math.abs(cosineSimilarity([1, 2, 3], [1, 2, 3]) - 1) < 1e-9);
+    assert.equal(cosineSimilarity([1, 0], [0, 1]), 0);
+  });
+
+  it('extractPlacesFromChunk parses Google Maps URIs and review snippets', () => {
+    const seen = new Set<string>();
+    const places = extractPlacesFromChunk(
+      {
+        candidates: [
+          {
+            groundingMetadata: {
+              groundingChunks: [
+                {
+                  maps: {
+                    uri: 'https://maps.google.com/?cid=12345',
+                    title: 'Tartine Bakery',
+                    placeAnswerSources: {
+                      reviewSnippets: [{ content: 'Amazing country bread and croissants.' }],
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+      seen,
+    );
+    assert.equal(places.length, 1);
+    assert.equal(places[0].title, 'Tartine Bakery');
+    assert.deepEqual(places[0].snippets, ['Amazing country bread and croissants.']);
+  });
+
+  it('executeClavionToolCall searches saved memories cleanly', () => {
+    const res = executeClavionToolCall(
+      'search_saved_memories',
+      { query: 'TypeScript' },
+      [
+        { category: 'style', content: 'Always use strict TypeScript.' },
+        { category: 'fact', content: 'Enjoys dark roast coffee.' },
+      ],
+    );
+    assert.equal(res.payload.count, 1);
   });
 });

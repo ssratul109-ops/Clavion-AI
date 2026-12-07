@@ -1,8 +1,10 @@
 import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'fs';
+import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { attachLiveWebSocketServer } from './server/ai/live.ts';
 import apiRouter from './server/routes/api.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -19,7 +21,7 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
   app.use((_req: Request, res: Response, next: NextFunction) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Permissions-Policy', 'camera=(), geolocation=(), microphone=(self)');
+    res.setHeader('Permissions-Policy', 'camera=(self), geolocation=(self), microphone=(self)');
     next();
   });
 
@@ -74,7 +76,9 @@ if (isDirectExecution) {
   const port = Number(process.env.PORT || 3000);
   createClavionApp()
     .then((app) => {
-      app.listen(port, '0.0.0.0', () => {
+      const server = http.createServer(app);
+      attachLiveWebSocketServer(server);
+      server.listen(port, '0.0.0.0', () => {
         console.log(`Clavion AI server listening on http://0.0.0.0:${port}`);
       });
     })

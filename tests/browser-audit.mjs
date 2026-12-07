@@ -141,6 +141,23 @@ async function measureViewport(cdp, vp) {
     const firstTab = tabs?.querySelector('[role="tab"]');
     const firstTabClippedLeft = firstTab && tabs ? firstTab.getBoundingClientRect().left < tabs.getBoundingClientRect().left - 1 : false;
 
+    const composerCard = textarea?.closest('.rounded-2xl');
+    const composerToolbar = document.querySelector('[data-testid="composer-toolbar"]');
+    const composerRect = (composerCard || composerToolbar)?.getBoundingClientRect();
+    const visibleToolbarBtns = composerToolbar
+      ? Array.from(composerToolbar.querySelectorAll('button')).filter(
+          (b) => b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().height > 0,
+        )
+      : [];
+    const clippedToolbarBtns = composerRect
+      ? visibleToolbarBtns
+          .filter((b) => {
+            const r = b.getBoundingClientRect();
+            return r.left < composerRect.left + 2 || r.right > composerRect.right - 2;
+          })
+          .map((b) => b.innerText || b.getAttribute('aria-label'))
+      : ['missing_toolbar'];
+
     return {
       viewport: { vw, vh },
       wholePageOverflowX: docEl.scrollWidth > docEl.clientWidth,
@@ -163,6 +180,7 @@ async function measureViewport(cdp, vp) {
       allCardsVisibleInViewport: cardBoxes.length > 0 && cardBoxes.every(c => c && c.visibleInViewport),
       lastCardBottom: cardBoxes.length ? Math.max(...cardBoxes.map(c => c.bottom)) : null,
       composerBox: box(textarea?.closest('.rounded-2xl') || textarea),
+      composerToolbarClipped: clippedToolbarBtns,
       modeGroup: box(modeGroup),
       sendBtn: box(sendBtn),
       perfNav: (() => {
@@ -303,7 +321,7 @@ async function run() {
         await cdp.eval(`document.querySelector('button[aria-label="Select color theme"]').click()`);
         await sleep(100);
         await cdp.eval(`document.querySelector('[data-header-theme-option="${themeId}"]').click()`);
-        await sleep(180);
+        await sleep(280);
       };
 
       // Switch to Pure Black via Header Menu
@@ -470,6 +488,37 @@ async function run() {
       await cdp.eval(`document.querySelector('button[aria-label="Open sidebar"]').click()`);
       await sleep(150);
       workflowResults.sidebarCollapse = { openBtnVisible, passed: Boolean(openBtnVisible) };
+
+      // 5b. Live Studio & Intelligence Lab modals
+      await cdp.eval(`document.querySelector('button[aria-label="Open Clavion Live Studio"]')?.click()`);
+      for (let i = 0; i < 20; i++) {
+        if (await cdp.eval(`document.body.innerText.includes('Clavion Live Studio')`)) break;
+        await sleep(100);
+      }
+      await sleep(150);
+      const liveStudioOpen = await cdp.eval(`document.body.innerText.includes('Live Voice & Vision') && document.body.innerText.includes('Live Translator') && document.body.innerText.includes('Live Dictation')`);
+      await cdp.eval(`document.querySelector('button[aria-label="Close live studio"]')?.click()`);
+      await sleep(150);
+      const liveStudioClosed = await cdp.eval(`!document.querySelector('[aria-labelledby="live-studio-title"]')`);
+
+      await cdp.eval(`document.querySelector('button[aria-label="Open Clavion Intelligence Lab"]')?.click()`);
+      for (let i = 0; i < 20; i++) {
+        if (await cdp.eval(`document.body.innerText.includes('Clavion Intelligence Lab')`)) break;
+        await sleep(100);
+      }
+      await sleep(150);
+      const workbenchOpen = await cdp.eval(`document.body.innerText.includes('Structured Extractor') && document.body.innerText.includes('Decision Calibrator') && document.body.innerText.includes('Audio Overview')`);
+      await cdp.eval(`document.querySelector('button[aria-label="Close intelligence lab"]')?.click()`);
+      await sleep(150);
+      const workbenchClosed = await cdp.eval(`!document.querySelector('[aria-labelledby="workbench-title"]')`);
+
+      workflowResults.advancedModals = {
+        liveStudioOpen,
+        liveStudioClosed,
+        workbenchOpen,
+        workbenchClosed,
+        passed: Boolean(liveStudioOpen && liveStudioClosed && workbenchOpen && workbenchClosed),
+      };
 
       const ensureReadyToSend = async () => {
         const stopBtn = await cdp.eval(`Boolean(document.querySelector('button[aria-label="Stop generating"]'))`);

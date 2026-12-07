@@ -36,13 +36,17 @@ import type {
   AttachmentPayload,
   ChatMessageRecord,
   CitationItem,
+  CodeExecutionBlock,
   ConversationRecord,
   IntelligenceMode,
   MemoryCategory,
   MemoryItemRecord,
   MemorySuggestion,
+  PlaceCitationItem,
   StreamEvent,
   ThemePreference,
+  ToolExecutionStep,
+  ToolPreset,
 } from './types/clavion';
 
 const LazyMemoryModal = lazy(() =>
@@ -50,6 +54,12 @@ const LazyMemoryModal = lazy(() =>
 );
 const LazySettingsModal = lazy(() =>
   import('./components/SettingsModal').then((mod) => ({ default: mod.SettingsModal })),
+);
+const LazyLiveStudioModal = lazy(() =>
+  import('./components/LiveStudioModal').then((mod) => ({ default: mod.LiveStudioModal })),
+);
+const LazyWorkbenchModal = lazy(() =>
+  import('./components/WorkbenchModal').then((mod) => ({ default: mod.WorkbenchModal })),
 );
 
 interface RetryContext {
@@ -151,8 +161,27 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [memoryModalOpen, setMemoryModalOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [liveStudioOpen, setLiveStudioOpen] = useState(false);
+  const [workbenchOpen, setWorkbenchOpen] = useState(false);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const themeMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Tool preset, geolocation, and dictation draft injection
+  const [toolPreset, setToolPreset] = useState<ToolPreset>('auto');
+  const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | undefined>(
+    undefined,
+  );
+  const [externalDraft, setExternalDraft] = useState<{ id: number; text: string } | null>(null);
+  const [runtimeExtrasByMsgId, setRuntimeExtrasByMsgId] = useState<
+    Record<
+      string,
+      {
+        codeExecutions?: CodeExecutionBlock[];
+        places?: PlaceCitationItem[];
+        toolSteps?: ToolExecutionStep[];
+      }
+    >
+  >({});
 
   // Conversations & messages (cloud when signed in, session-local when guest)
   const [cloudConversations, setCloudConversations] = useState<ConversationRecord[]>([]);
@@ -331,11 +360,30 @@ export default function App() {
       : activeConversationId
         ? localMessagesByConv[activeConversationId] || []
         : [];
-    if (streamingMessage && !base.some((m) => m.id === streamingMessage.id)) {
-      return [...base, streamingMessage];
+    const enriched = base.map((m) => {
+      const active = streamingMessage && m.id === streamingMessage.id ? streamingMessage : m;
+      const extras = runtimeExtrasByMsgId[active.id];
+      return extras
+        ? {
+            ...active,
+            codeExecutions: active.codeExecutions ?? extras.codeExecutions,
+            places: active.places ?? extras.places,
+            toolSteps: active.toolSteps ?? extras.toolSteps,
+          }
+        : active;
+    });
+    if (streamingMessage && !enriched.some((m) => m.id === streamingMessage.id)) {
+      return [...enriched, streamingMessage];
     }
-    return base.map((m) => (streamingMessage && m.id === streamingMessage.id ? streamingMessage : m));
-  }, [user, cloudMessages, localMessagesByConv, activeConversationId, streamingMessage]);
+    return enriched;
+  }, [
+    user,
+    cloudMessages,
+    localMessagesByConv,
+    activeConversationId,
+    streamingMessage,
+    runtimeExtrasByMsgId,
+  ]);
 
   useEffect(() => {
     if (displayedMessages.length > 0) {
@@ -459,6 +507,9 @@ export default function App() {
       let resolvedIntent = '';
       let resolvedMode: IntelligenceMode = params.selectedMode;
       let citations: CitationItem[] = [];
+      let places: PlaceCitationItem[] = [];
+      let codeExecutions: CodeExecutionBlock[] = [];
+      let toolSteps: ToolExecutionStep[] = [];
 
       const initialStreamingMsg: ChatMessageRecord = {
         id: assistantId,
@@ -471,6 +522,9 @@ export default function App() {
         citations: [],
         attachments: [],
         createdAtMs: startedAt,
+        codeExecutions: [],
+        places: [],
+        toolSteps: [],
       };
       setStreamingMessage(initialStreamingMsg);
 
@@ -515,12 +569,41 @@ export default function App() {
           setStreamingMessage((prev) =>
             prev ? { ...prev, citations } : prev,
           );
+        } else if (event.type === 'places' && event.places) {
+          places = event.places;
+          setStreamingMessage((prev) =>
+            prev ? { ...prev, places } : prev,
+          );
+        } else if (event.type === 'code_exec' && event.codeExec) {
+          const incoming = event.codeExec;
+          const last = codeExecutions[codeExecutions.length - 1];
+          if (last && (!incoming.code || incoming.code === last.code)) {
+            codeExecutions = [
+              ...codeExecutions.slice(0, -1),
+              {
+                ...last,
+                outcome: incoming.outcome ?? last.outcome,
+                output: incoming.output ?? last.output,
+              },
+            ];
+          } else {
+            codeExecutions = [...codeExecutions, incoming];
+          }
+          setStreamingMessage((prev) =>
+            prev ? { ...prev, codeExecutions } : prev,
+          );
+        } else if (event.type === 'tool_call' && event.toolCall) {
+          toolSteps = [...toolSteps, event.toolCall];
+          setStreamingMessage((prev) =>
+            prev ? { ...prev, toolSteps } : prev,
+          );
         } else if (event.type === 'memory_suggestion' && event.memorySuggestion) {
           setMemorySuggestion(event.memorySuggestion);
         } else if (event.type === 'done') {
           if (event.intent) resolvedIntent = event.intent;
           if (event.resolvedMode) resolvedMode = event.resolvedMode;
           if (event.citations) citations = event.citations;
+          if (event.places) places = event.places;
         } else if (event.type === 'error') {
           throw new Error(event.error || 'Streaming error occurred.');
         }
@@ -540,6 +623,8 @@ export default function App() {
           body: JSON.stringify({
             prompt: params.userPrompt,
             mode: params.selectedMode,
+            toolPreset,
+            userLocation,
             history: params.historyBeforeTurn.map((m) => ({
               role: m.role,
               content: m.content,
@@ -588,6 +673,13 @@ export default function App() {
 
         setLastRetryContext(null);
 
+        if (codeExecutions.length > 0 || places.length > 0 || toolSteps.length > 0) {
+          setRuntimeExtrasByMsgId((prev) => ({
+            ...prev,
+            [assistantId]: { codeExecutions, places, toolSteps },
+          }));
+        }
+
         const finalAssistantRecord: ChatMessageRecord = {
           id: assistantId,
           userId: user?.uid || 'guest',
@@ -599,6 +691,9 @@ export default function App() {
           citations,
           attachments: [],
           createdAtMs: Date.now(),
+          codeExecutions,
+          places,
+          toolSteps,
         };
 
         let generatedTitle: string | undefined;
@@ -635,6 +730,9 @@ export default function App() {
               citations,
               attachments: [],
               createdAtMs: Date.now(),
+              codeExecutions,
+              places,
+              toolSteps,
             };
             await persistCompletedTurn(params, partialRecord).catch(() => {
               // Ignore persistence failure on user abort
@@ -650,7 +748,7 @@ export default function App() {
         setStreamingStages([]);
       }
     },
-    [user, memoryEnabled, memories, customInstructions, persistCompletedTurn],
+    [user, memoryEnabled, memories, customInstructions, toolPreset, userLocation, persistCompletedTurn],
   );
 
   const handleSend = async (
@@ -1186,6 +1284,12 @@ export default function App() {
         <Composer
           mode={mode}
           onModeChange={setMode}
+          toolPreset={toolPreset}
+          onToolPresetChange={setToolPreset}
+          onLocationResolved={setUserLocation}
+          onOpenLiveStudio={() => setLiveStudioOpen(true)}
+          onOpenWorkbench={() => setWorkbenchOpen(true)}
+          externalAppendText={externalDraft}
           isStreaming={Boolean(streamingMessage)}
           onStopStreaming={() => {
             abortControllerRef.current?.abort();
@@ -1220,6 +1324,28 @@ export default function App() {
             memoryEnabled={memoryEnabled}
             voiceName={voiceName}
             onSave={handleSaveSettings}
+          />
+        </Suspense>
+      )}
+
+      {liveStudioOpen && (
+        <Suspense fallback={null}>
+          <LazyLiveStudioModal
+            open={liveStudioOpen}
+            defaultVoice={voiceName}
+            onClose={() => setLiveStudioOpen(false)}
+            onInsertTranscript={(text) =>
+              setExternalDraft({ id: Date.now(), text })
+            }
+          />
+        </Suspense>
+      )}
+
+      {workbenchOpen && (
+        <Suspense fallback={null}>
+          <LazyWorkbenchModal
+            open={workbenchOpen}
+            onClose={() => setWorkbenchOpen(false)}
           />
         </Suspense>
       )}

@@ -1,11 +1,18 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import type { IntelligenceMode } from '../../src/types/clavion.ts';
 
+// Strictly FREE-TIER Google Gemini models only
 export const CLAVION_MODELS = {
   primary: process.env.CLAVION_MODEL || 'gemini-4-hydrogen',
   lite: process.env.CLAVION_LITE_MODEL || 'gemini-3.1-flash-lite',
+  embedding: 'gemini-embedding-2',
+  decision: 'gemini-decision-1',
   transcribe: 'gemini-3.5-transcribe',
   tts: 'gemini-3.8-flash-lite-tts',
+  podcastTts: 'gemini-3.8-flash-tts',
+  live: 'gemini-4-live',
+  liveTranslate: 'gemini-4-live-translate',
+  liveTranscribe: 'gemini-3.5-transcribe-live',
 } as const;
 
 export function isTransientGeminiError(error: unknown): boolean {
@@ -25,12 +32,22 @@ export function isTransientGeminiError(error: unknown): boolean {
 
 let cachedAi: GoogleGenAI | null = null;
 let cachedTtsAi: GoogleGenAI | null = null;
+let cachedLiveAi: GoogleGenAI | null = null;
+let cachedDecisionsAi: GoogleGenAI | null = null;
 
-export function getAiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+function requireApiKey(): string {
+  const apiKey =
+    process.env.GEMINI_API_KEY?.trim() ||
+    process.env.GOOGLE_API_KEY?.trim() ||
+    process.env.API_KEY?.trim();
   if (!apiKey) {
     throw new Error('GEMINI_API_KEY is not configured in environment secrets.');
   }
+  return apiKey;
+}
+
+export function getAiClient(): GoogleGenAI {
+  const apiKey = requireApiKey();
   if (!cachedAi) {
     cachedAi = new GoogleGenAI({
       apiKey,
@@ -44,11 +61,9 @@ export function getAiClient(): GoogleGenAI {
   return cachedAi;
 }
 
+// Required for Generate Speech (TTS) & speechMetadata on @google/genai >= 3.0.0
 export function getTtsClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured in environment secrets.');
-  }
+  const apiKey = requireApiKey();
   if (!cachedTtsAi) {
     cachedTtsAi = new GoogleGenAI({
       apiKey,
@@ -61,6 +76,40 @@ export function getTtsClient(): GoogleGenAI {
     });
   }
   return cachedTtsAi;
+}
+
+// Required for Live API (BidiGenerateContent) & /voices on @google/genai >= 3.0.0
+export function getLiveClient(): GoogleGenAI {
+  const apiKey = requireApiKey();
+  if (!cachedLiveAi) {
+    cachedLiveAi = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedLiveAi;
+}
+
+// Required for Decisions API (gemini-decision-1) on @google/genai >= 3.2.0
+export function getDecisionsClient(): GoogleGenAI {
+  const apiKey = requireApiKey();
+  if (!cachedDecisionsAi) {
+    cachedDecisionsAi = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedDecisionsAi;
 }
 
 export interface ModeProfile {
