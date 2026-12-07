@@ -7,7 +7,7 @@ import type {
   MemorySuggestion,
   StreamEvent,
 } from '../../src/types/clavion.ts';
-import { CLAVION_MODELS, MODE_PROFILES, getAiClient } from './config.ts';
+import { CLAVION_MODELS, MODE_PROFILES, getAiClient, isTransientGeminiError } from './config.ts';
 
 export interface HistoryTurn {
   role: 'user' | 'assistant';
@@ -193,14 +193,36 @@ function combineAbortSignals(parent?: AbortSignal, timeoutMs?: number): {
   };
 }
 
-function fastClassifyIntent(prompt: string, hasAttachments: boolean): IntentClassification | null {
-  if (hasAttachments) return null;
-  const trimmed = prompt.trim();
-  if (trimmed.length > 180) return null;
+function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
+function fastClassifyIntent(prompt: string, hasAttachments: boolean): IntentClassification | null {
+  const trimmed = prompt.trim();
   const lower = trimmed.toLowerCase();
+
+  if (hasAttachments) {
+    return {
+      intent: 'document review',
+      complexity: 'medium',
+      needsWebSearch: false,
+      recommendedMode: 'auto',
+    };
+  }
+
   const needsSearchCue =
-    /\b(latest|current|today|news|2025|2026|2027|price|weather|stock|score|version|released?|who is|when did)\b/i.test(
+    /\b(latest|current|today|news|2025|2026|2027|price|weather|stock|score|version|released?|who is|when did|cite|official sources?)\b/i.test(
       lower,
     );
   if (needsSearchCue) {
@@ -213,25 +235,46 @@ function fastClassifyIntent(prompt: string, hasAttachments: boolean): IntentClas
   }
 
   const deepCue =
-    /\b(compare|trade-?offs?|architecture|design|analyze|evaluate|strategy|multi-tenant|prove|derive|critique)\b/i.test(
+    /\b(compare|trade-?offs?|architecture|design|analyze|evaluate|strategy|multi-tenant|prove|derive|critique|audit|system)\b/i.test(
       lower,
     );
-  if (deepCue) return null;
+  if (deepCue) {
+    return {
+      intent: 'deep analysis',
+      complexity: 'high',
+      needsWebSearch: false,
+      recommendedMode: 'deep_think',
+    };
+  }
 
-  const codeCue = /\b(typescript|javascript|python|sql|react|function|regex|code|bug|error)\b/i.test(lower);
+  const codeCue =
+    /\b(typescript|javascript|python|sql|react|function|regex|code|bug|error|api|database|docker|css|html|node)\b/i.test(
+      lower,
+    );
   if (codeCue) {
     return {
       intent: 'coding',
-      complexity: trimmed.length < 90 ? 'low' : 'medium',
+      complexity: trimmed.length < 140 ? 'low' : 'medium',
       needsWebSearch: false,
       recommendedMode: 'auto',
     };
   }
 
-  if (trimmed.length <= 95 && !trimmed.includes('\n')) {
+  const creativeCue = /\b(write|draft|essay|story|poem|email|memo|blog|script|rewrite)\b/i.test(lower);
+  if (creativeCue) {
+    return {
+      intent: 'writing',
+      complexity: 'medium',
+      needsWebSearch: false,
+      recommendedMode: 'creative',
+    };
+  }
+
+  // Classify standard conversational prompts locally to preserve API rate/quota headroom
+  if (trimmed.length <= 280) {
     return {
       intent: 'general',
-      complexity: 'low',
+      complexity: trimmed.length <= 95 && !trimmed.includes('\n') ? 'low' : 'medium',
       needsWebSearch: false,
       recommendedMode: 'auto',
     };
@@ -252,7 +295,7 @@ async function classifyIntent(
   const { signal, cleanup } = combineAbortSignals(parentSignal, 2500);
   try {
     const response = await ai.models.generateContent({
-      model: CLAVION_MODELS.primary,
+      model: CLAVION_MODELS.lite,
       contents: `Classify this user request for an AI assistant.\n\nHas attachments: ${hasAttachments}\nUser prompt: ${prompt.slice(0, 1500)}`,
       config: {
         abortSignal: signal,
@@ -469,19 +512,28 @@ export function extractCitationsFromChunk(chunk: unknown, seenUrls: Set<string>)
   return results;
 }
 
+const MEMORY_SIGNAL_REGEX =
+  /\b(i am|i'm|i’m|i've|i’ve|my |we use|our |prefer|always|never|remember|don't use|do not use|call me|working on|building|my stack|my name|i live|i work)\b/i;
+
 async function detectMemoryCandidate(
   prompt: string,
   assistantReply: string,
   existingMemories: MemoryContextItem[],
   parentSignal?: AbortSignal,
 ): Promise<MemorySuggestion | undefined> {
-  if (prompt.trim().length < 18 || parentSignal?.aborted) return undefined;
+  if (
+    prompt.trim().length < 18 ||
+    parentSignal?.aborted ||
+    !MEMORY_SIGNAL_REGEX.test(prompt)
+  ) {
+    return undefined;
+  }
   const ai = getAiClient();
   const { signal, cleanup } = combineAbortSignals(parentSignal, 5000);
   try {
     const existingText = existingMemories.map((m) => m.content).join('\n');
     const response = await ai.models.generateContent({
-      model: CLAVION_MODELS.primary,
+      model: CLAVION_MODELS.lite,
       contents: [
         'Analyze whether the user explicitly stated a durable personal preference, ongoing project context, formatting style, or important biographical fact worth remembering long-term.',
         'Do NOT suggest transient questions, one-off tasks, or anything already covered by existing memories.',
@@ -491,7 +543,6 @@ async function detectMemoryCandidate(
       ].join('\n\n'),
       config: {
         abortSignal: signal,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -633,17 +684,6 @@ export async function runClavionStream(
 
   const contents = buildContents(request.history, request.prompt, request.attachments);
 
-  const stream = await ai.models.generateContentStream({
-    model: CLAVION_MODELS.primary,
-    contents,
-    config: {
-      ...(request.signal ? { abortSignal: request.signal } : {}),
-      systemInstruction,
-      thinkingConfig: { thinkingLevel },
-      ...(tools.length > 0 ? { tools } : {}),
-    },
-  });
-
   const seenUrls = new Set<string>();
   const allCitations: CitationItem[] = [];
 
@@ -655,55 +695,113 @@ export async function runClavionStream(
   const OPEN_TAG = '<clavion_brief>';
   const CLOSE_TAG = '</clavion_brief>';
 
-  for await (const chunk of stream) {
-    if (request.signal?.aborted) break;
+  const attempts: Array<{ model: string; useThinking: boolean; backoffMs: number }> = [
+    { model: CLAVION_MODELS.primary, useThinking: true, backoffMs: 0 },
+    { model: CLAVION_MODELS.primary, useThinking: true, backoffMs: 650 },
+  ];
+  if (CLAVION_MODELS.lite !== CLAVION_MODELS.primary) {
+    attempts.push({ model: CLAVION_MODELS.lite, useThinking: false, backoffMs: 300 });
+  }
 
-    const newCitations = extractCitationsFromChunk(chunk, seenUrls);
-    if (newCitations.length > 0) {
-      allCitations.push(...newCitations);
-      emit({ type: 'citations', citations: allCitations.slice(0, 12) });
+  let lastError: unknown;
+  let completedStream = false;
+
+  for (let i = 0; i < attempts.length; i++) {
+    const attempt = attempts[i];
+    if (request.signal?.aborted) return;
+
+    if (attempt.backoffMs > 0) {
+      await sleepWithSignal(attempt.backoffMs, request.signal);
+      if (request.signal?.aborted) return;
     }
 
-    const piece = chunk.text ?? '';
-    if (!piece) continue;
+    let emittedAnyOutput = false;
+    try {
+      const stream = await ai.models.generateContentStream({
+        model: attempt.model,
+        contents,
+        config: {
+          ...(request.signal ? { abortSignal: request.signal } : {}),
+          systemInstruction,
+          ...(attempt.useThinking ? { thinkingConfig: { thinkingLevel } } : {}),
+          ...(tools.length > 0 ? { tools } : {}),
+        },
+      });
 
-    if (briefResolved) {
-      fullAnswer += piece;
-      emit({ type: 'token', text: piece });
-      continue;
-    }
+      for await (const chunk of stream) {
+        if (request.signal?.aborted) break;
 
-    rawBuffer += piece;
+        const newCitations = extractCitationsFromChunk(chunk, seenUrls);
+        if (newCitations.length > 0) {
+          allCitations.push(...newCitations);
+          emit({ type: 'citations', citations: allCitations.slice(0, 12) });
+        }
 
-    if (!rawBuffer.includes(OPEN_TAG)) {
-      const trimmedLead = rawBuffer.trimStart();
-      if (
-        trimmedLead.length >= OPEN_TAG.length &&
-        !OPEN_TAG.startsWith(trimmedLead.slice(0, OPEN_TAG.length))
-      ) {
-        briefResolved = true;
-        fullAnswer += rawBuffer;
-        emit({ type: 'token', text: rawBuffer });
-        rawBuffer = '';
+        const piece = chunk.text ?? '';
+        if (!piece) continue;
+
+        if (briefResolved) {
+          emittedAnyOutput = true;
+          fullAnswer += piece;
+          emit({ type: 'token', text: piece });
+          continue;
+        }
+
+        rawBuffer += piece;
+
+        if (!rawBuffer.includes(OPEN_TAG)) {
+          const trimmedLead = rawBuffer.trimStart();
+          if (
+            trimmedLead.length >= OPEN_TAG.length &&
+            !OPEN_TAG.startsWith(trimmedLead.slice(0, OPEN_TAG.length))
+          ) {
+            briefResolved = true;
+            emittedAnyOutput = true;
+            fullAnswer += rawBuffer;
+            emit({ type: 'token', text: rawBuffer });
+            rawBuffer = '';
+          }
+          continue;
+        }
+
+        const closeIndex = rawBuffer.indexOf(CLOSE_TAG);
+        if (closeIndex !== -1) {
+          const openIndex = rawBuffer.indexOf(OPEN_TAG);
+          const briefText = rawBuffer.slice(openIndex + OPEN_TAG.length, closeIndex).trim();
+          const remainder = rawBuffer.slice(closeIndex + CLOSE_TAG.length).replace(/^\s+/, '');
+          briefResolved = true;
+          rawBuffer = '';
+          if (briefText) {
+            emittedAnyOutput = true;
+            emit({ type: 'brief', text: briefText.slice(0, 2000) });
+          }
+          if (remainder) {
+            emittedAnyOutput = true;
+            fullAnswer += remainder;
+            emit({ type: 'token', text: remainder });
+          }
+        }
       }
-      continue;
-    }
 
-    const closeIndex = rawBuffer.indexOf(CLOSE_TAG);
-    if (closeIndex !== -1) {
-      const openIndex = rawBuffer.indexOf(OPEN_TAG);
-      const briefText = rawBuffer.slice(openIndex + OPEN_TAG.length, closeIndex).trim();
-      const remainder = rawBuffer.slice(closeIndex + CLOSE_TAG.length).replace(/^\s+/, '');
-      briefResolved = true;
+      completedStream = true;
+      break;
+    } catch (err) {
+      lastError = err;
+      const canRetryOrFallback =
+        !emittedAnyOutput &&
+        !request.signal?.aborted &&
+        i < attempts.length - 1 &&
+        isTransientGeminiError(err);
+      if (!canRetryOrFallback) {
+        throw err;
+      }
       rawBuffer = '';
-      if (briefText) {
-        emit({ type: 'brief', text: briefText.slice(0, 2000) });
-      }
-      if (remainder) {
-        fullAnswer += remainder;
-        emit({ type: 'token', text: remainder });
-      }
+      briefResolved = !includeBrief;
     }
+  }
+
+  if (!completedStream && lastError) {
+    throw lastError;
   }
 
   if (request.signal?.aborted) return;
@@ -740,15 +838,19 @@ export async function runClavionStream(
 }
 
 export async function generateConversationTitle(prompt: string, reply: string): Promise<string> {
+  const cleanPrompt = prompt.replace(/\s+/g, ' ').trim();
+  if (cleanPrompt.length <= 48) {
+    return cleanPrompt || 'New Conversation';
+  }
+
   const ai = getAiClient();
   const { signal, cleanup } = combineAbortSignals(undefined, 8000);
   try {
     const response = await ai.models.generateContent({
-      model: CLAVION_MODELS.primary,
-      contents: `Generate a concise 3 to 6 word title for this conversation. Return only the plain title text without quotes or punctuation.\n\nUser: ${prompt.slice(0, 400)}\nAssistant: ${reply.slice(0, 400)}`,
+      model: CLAVION_MODELS.lite,
+      contents: `Generate a concise 3 to 6 word title for this conversation. Return only the plain title text without quotes or punctuation.\n\nUser: ${cleanPrompt.slice(0, 400)}\nAssistant: ${reply.slice(0, 400)}`,
       config: {
         abortSignal: signal,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
       },
     });
     const title = (response.text ?? '').replace(/^["']|["']$/g, '').trim();
@@ -760,5 +862,5 @@ export async function generateConversationTitle(prompt: string, reply: string): 
   } finally {
     cleanup();
   }
-  return prompt.trim().slice(0, 56) || 'New Conversation';
+  return cleanPrompt.slice(0, 56) || 'New Conversation';
 }

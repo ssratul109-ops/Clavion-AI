@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { isTransientGeminiError } from '../server/ai/config.ts';
 import {
   buildContents,
   compactConversationHistory,
@@ -121,5 +122,11 @@ describe('Clavion AI Intelligence Engine Helpers', () => {
       data: 'iVBORw0KGgo=',
     });
     assert.equal(contents[1].parts?.[2].text, 'Analyze both attachments.');
+  });
+
+  it('isTransientGeminiError detects 429 quota/rate limits and 503 high-demand errors', () => {
+    assert.equal(isTransientGeminiError(new Error('429 RESOURCE_EXHAUSTED')), true);
+    assert.equal(isTransientGeminiError(new Error('503 UNAVAILABLE: high demand')), true);
+    assert.equal(isTransientGeminiError(new Error('403 PERMISSION_DENIED')), false);
   });
 });

@@ -77,9 +77,18 @@ function formatGeminiError(error: unknown): { status: number; message: string } 
     };
   }
   if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429')) {
+    const zeroQuota = /limit:\s*0\b/i.test(raw) || /billing/i.test(raw);
     return {
       status: 429,
-      message: 'Rate or quota limit reached on Gemini API. Please wait a moment and try again.',
+      message: zeroQuota
+        ? 'Gemini API quota exhausted for this key (limit: 0 or billing required). Check your API quota in Google AI Studio / Settings > Secrets.'
+        : 'Rate or quota limit reached on Gemini API. Please wait a moment and try again.',
+    };
+  }
+  if (raw.includes('UNAVAILABLE') || raw.includes('503') || raw.includes('high demand')) {
+    return {
+      status: 503,
+      message: 'Gemini servers are experiencing temporary high demand. Please retry in a few seconds.',
     };
   }
   if (raw.includes('timed out') || raw.includes('AbortError')) {

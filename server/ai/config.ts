@@ -3,9 +3,25 @@ import type { IntelligenceMode } from '../../src/types/clavion.ts';
 
 export const CLAVION_MODELS = {
   primary: process.env.CLAVION_MODEL || 'gemini-4-hydrogen',
+  lite: process.env.CLAVION_LITE_MODEL || 'gemini-3.1-flash-lite',
   transcribe: 'gemini-3.5-transcribe',
   tts: 'gemini-3.8-flash-lite-tts',
 } as const;
+
+export function isTransientGeminiError(error: unknown): boolean {
+  const raw = (error instanceof Error ? error.message : String(error)).toUpperCase();
+  return (
+    raw.includes('429') ||
+    raw.includes('RESOURCE_EXHAUSTED') ||
+    raw.includes('503') ||
+    raw.includes('UNAVAILABLE') ||
+    raw.includes('HIGH DEMAND') ||
+    raw.includes('502') ||
+    raw.includes('504') ||
+    raw.includes('ECONNRESET') ||
+    raw.includes('ETIMEDOUT')
+  );
+}
 
 let cachedAi: GoogleGenAI | null = null;
 let cachedTtsAi: GoogleGenAI | null = null;
