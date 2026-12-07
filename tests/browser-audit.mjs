@@ -121,7 +121,8 @@ async function measureViewport(cdp, vp) {
     const cards = Array.from(document.querySelectorAll('main button')).filter(b => b.querySelector('svg') && b.innerText.length > 20 && !b.closest('[role="tablist"]'));
     const textarea = document.querySelector('textarea');
     const sendBtn = document.querySelector('button[aria-label="Send message"]');
-    const modeGroup = document.querySelector('[role="radiogroup"]');
+    const modeMenuBtn = document.querySelector('[data-testid="mode-menu-btn"]');
+    const toolsMenuBtn = document.querySelector('[data-testid="tools-menu-btn"]');
 
     const box = (el) => {
       if (!el) return null;
@@ -181,7 +182,8 @@ async function measureViewport(cdp, vp) {
       lastCardBottom: cardBoxes.length ? Math.max(...cardBoxes.map(c => c.bottom)) : null,
       composerBox: box(textarea?.closest('.rounded-2xl') || textarea),
       composerToolbarClipped: clippedToolbarBtns,
-      modeGroup: box(modeGroup),
+      modeMenuBtn: box(modeMenuBtn),
+      toolsMenuBtn: box(toolsMenuBtn),
       sendBtn: box(sendBtn),
       perfNav: (() => {
         const nav = performance.getEntriesByType('navigation')[0];
@@ -589,7 +591,9 @@ async function run() {
       await cdp.eval(`Array.from(document.querySelectorAll('aside button')).find(b => b.textContent.includes('New chat'))?.click()`);
       await sleep(200);
       await ensureReadyToSend();
-      await cdp.eval(`Array.from(document.querySelectorAll('[role="radio"]')).find(b => b.textContent.includes('Deep Think'))?.click()`);
+      await cdp.eval(`document.querySelector('[data-testid="mode-menu-btn"]')?.click()`);
+      await sleep(100);
+      await cdp.eval(`document.querySelector('[data-mode-option="deep_think"]')?.click()`);
       await sleep(100);
       await setTextareaValue(cdp, 'Compare PostgreSQL and Firestore for multi-tenant SaaS architectures in 5 bullet points.');
       await sleep(100);
@@ -647,7 +651,9 @@ async function run() {
       await cdp.eval(`Array.from(document.querySelectorAll('aside button')).find(b => b.textContent.includes('New chat'))?.click()`);
       await sleep(200);
       await ensureReadyToSend();
-      await cdp.eval(`Array.from(document.querySelectorAll('[role="radio"]')).find(b => b.textContent.includes('Research'))?.click()`);
+      await cdp.eval(`document.querySelector('[data-testid="mode-menu-btn"]')?.click()`);
+      await sleep(100);
+      await cdp.eval(`document.querySelector('[data-mode-option="research"]')?.click()`);
       await sleep(100);
       await setTextareaValue(cdp, 'What is the latest stable version of TypeScript? Cite official sources.');
       await sleep(100);

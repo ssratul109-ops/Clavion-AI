@@ -4,20 +4,10 @@ interface IntelligenceOrbProps {
   mode: IntelligenceMode;
 }
 
-const MODE_DESCRIPTORS: Record<IntelligenceMode, { label: string; cadence: string }> = {
-  auto: { label: 'Adaptive Orchestration', cadence: 'Balanced routing' },
-  deep_think: { label: 'Deep Think', cadence: 'Extended multi-step reasoning' },
-  research: { label: 'Live Research', cadence: 'Web-grounded synthesis' },
-  expert: { label: 'Expert Systems', cadence: 'Technical precision' },
-  creative: { label: 'Creative Studio', cadence: 'Editorial & divergent craft' },
-};
-
 export function IntelligenceOrb({ mode }: IntelligenceOrbProps) {
-  const info = MODE_DESCRIPTORS[mode];
-
   return (
-    <div className="flex flex-col items-center gap-2 select-none" data-testid="intelligence-orb">
-      <div className="clavion-orb-wrap relative w-[clamp(58px,7.2vh,76px)] h-[clamp(58px,7.2vh,76px)] flex items-center justify-center">
+    <div className="flex flex-col items-center select-none" data-testid="intelligence-orb">
+      <div className="clavion-orb-wrap relative w-[clamp(52px,6.4vh,68px)] h-[clamp(52px,6.4vh,68px)] flex items-center justify-center">
         <svg
           width="80"
           height="80"
@@ -27,7 +17,6 @@ export function IntelligenceOrb({ mode }: IntelligenceOrbProps) {
           aria-hidden="true"
           className="relative w-full h-full"
         >
-          {/* Outer calibrated orbit */}
           <g className="animate-clavion-orbit">
             <circle
               cx="40"
@@ -40,7 +29,6 @@ export function IntelligenceOrb({ mode }: IntelligenceOrbProps) {
             <circle cx="40" cy="6" r="2.2" fill="var(--clavion-accent)" />
           </g>
 
-          {/* Counter-rotating inner meridian */}
           <g className="animate-clavion-orbit-reverse">
             <circle
               cx="40"
@@ -54,7 +42,6 @@ export function IntelligenceOrb({ mode }: IntelligenceOrbProps) {
             <circle cx="64" cy="40" r="1.8" fill="var(--clavion-ink-muted)" />
           </g>
 
-          {/* Central Clavion aperture */}
           <circle
             cx="40"
             cy="40"
@@ -77,12 +64,6 @@ export function IntelligenceOrb({ mode }: IntelligenceOrbProps) {
             className="animate-clavion-breathe"
           />
         </svg>
-      </div>
-
-      <div className="flex items-center gap-2 text-xs text-[var(--clavion-ink-muted)]">
-        <span className="font-medium text-[var(--clavion-ink)]">{info.label}</span>
-        <span aria-hidden="true">·</span>
-        <span>{info.cadence}</span>
       </div>
     </div>
   );

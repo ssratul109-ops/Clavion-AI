@@ -15,6 +15,7 @@ import {
   getAiClient,
   getDecisionsClient,
   getLiveClient,
+  getTranscribeClient,
   getTtsClient,
 } from '../ai/config.ts';
 import {
@@ -829,24 +830,28 @@ router.post('/audio/transcribe', async (req: Request, res: Response) => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new Error('Transcription timed out')), 25_000);
   try {
-    const ai = getAiClient();
-    const response = await ai.models.generateContent({
-      model: CLAVION_MODELS.transcribe,
-      contents: {
-        parts: [
-          {
-            inlineData: {
-              mimeType: normalizedMime,
-              data: compactAudio,
-            },
+    const transcribeAi = getTranscribeClient();
+    const response = await generateContentWithModelFallback(
+      CLAVION_FALLBACK_MODELS.transcribeChain,
+      (model) =>
+        transcribeAi.models.generateContent({
+          model,
+          contents: {
+            parts: [
+              {
+                inlineData: {
+                  mimeType: normalizedMime,
+                  data: compactAudio,
+                },
+              },
+              { text: 'Transcribe this spoken audio accurately into plain text.' },
+            ],
           },
-          { text: 'Transcribe this spoken audio accurately into plain text.' },
-        ],
-      },
-      config: {
-        abortSignal: controller.signal,
-      },
-    });
+          config: {
+            abortSignal: controller.signal,
+          },
+        }),
+    );
 
     res.json({ text: (response.text ?? '').trim() });
   } catch (error) {

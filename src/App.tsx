@@ -1052,6 +1052,8 @@ export default function App() {
         memoryCount={activeMemoryCount}
         onOpenMemory={() => setMemoryModalOpen(true)}
         onOpenSettings={() => setSettingsModalOpen(true)}
+        onOpenLiveStudio={() => setLiveStudioOpen(true)}
+        onOpenWorkbench={() => setWorkbenchOpen(true)}
         user={user}
         signingIn={signingIn}
         onSignIn={() => void signInWithGoogle()}
@@ -1076,9 +1078,6 @@ export default function App() {
               {!sidebarOpen && <ClavionLogo size={24} />}
               <span className="font-display text-sm sm:text-[15px] font-semibold tracking-tight text-[var(--clavion-ink)] truncate">
                 {activeConversation ? activeConversation.title : 'Clavion AI'}
-              </span>
-              <span className="hidden sm:inline text-xs text-[var(--clavion-ink-subtle)] whitespace-nowrap">
-                · {MODE_LABELS[mode]}
               </span>
             </div>
           </div>

@@ -1,12 +1,14 @@
 import {
   Brain,
   Check,
+  FlaskConical,
   LogIn,
   LogOut,
   PanelLeftClose,
   Pencil,
   Pin,
   Plus,
+  Radio,
   Search,
   Settings,
   Trash2,
@@ -52,6 +54,8 @@ interface SidebarProps {
   memoryCount: number;
   onOpenMemory: () => void;
   onOpenSettings: () => void;
+  onOpenLiveStudio: () => void;
+  onOpenWorkbench: () => void;
   user: User | null;
   signingIn: boolean;
   onSignIn: () => void;
@@ -73,6 +77,8 @@ export function Sidebar({
   memoryCount,
   onOpenMemory,
   onOpenSettings,
+  onOpenLiveStudio,
+  onOpenWorkbench,
   user,
   signingIn,
   onSignIn,
@@ -155,13 +161,13 @@ export function Sidebar({
                 onSelectConversation(conv.id);
                 onCloseMobile();
               }}
-              className="flex-1 min-w-0 text-left px-3 py-2.5 min-h-[44px] focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] rounded-xl"
+              className="flex-1 min-w-0 text-left px-3 py-2 min-h-[42px] focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] rounded-xl cursor-pointer"
             >
-              <div className="text-[13.5px] font-medium truncate leading-snug text-[var(--clavion-ink)]">
+              <div className="text-[13px] font-medium truncate leading-snug text-[var(--clavion-ink)]">
                 {conv.title}
               </div>
-              <div className="text-[11.5px] text-[var(--clavion-ink-subtle)] truncate mt-0.5 tabular-nums">
-                {MODE_LABELS[conv.mode]} · {conv.messageCount} msgs · {formatRelativeDate(conv.updatedAtMs)}
+              <div className="text-[11px] text-[var(--clavion-ink-subtle)] truncate mt-0.5 tabular-nums">
+                {MODE_LABELS[conv.mode]} · {formatRelativeDate(conv.updatedAtMs)}
               </div>
             </button>
 
@@ -172,7 +178,7 @@ export function Sidebar({
                   e.stopPropagation();
                   onTogglePinConversation(conv.id, !conv.pinned);
                 }}
-                className={`p-1.5 rounded-lg hover:bg-[var(--clavion-surface-hover)] transition-colors ${
+                className={`p-1.5 rounded-lg hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer ${
                   conv.pinned ? 'text-[var(--clavion-accent-ink)]' : 'text-[var(--clavion-ink-subtle)]'
                 }`}
                 aria-label={conv.pinned ? 'Unpin conversation' : 'Pin conversation'}
@@ -187,7 +193,7 @@ export function Sidebar({
                   setEditingId(conv.id);
                   setEditDraft(conv.title);
                 }}
-                className="p-1.5 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors"
+                className="p-1.5 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
                 aria-label="Rename conversation"
                 title="Rename"
               >
@@ -199,7 +205,7 @@ export function Sidebar({
                   e.stopPropagation();
                   onDeleteConversation(conv.id);
                 }}
-                className="p-1.5 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-error-accent)] hover:bg-[var(--clavion-surface-hover)] transition-colors"
+                className="p-1.5 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-error-accent)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
                 aria-label="Delete conversation"
                 title="Delete"
               >
@@ -226,7 +232,7 @@ export function Sidebar({
       )}
 
       <aside
-        className={`fixed lg:static inset-y-0 left-0 z-40 w-[268px] shrink-0 flex flex-col border-r border-[var(--clavion-border)] bg-[var(--clavion-rail)] transition-transform duration-200 ease-out ${
+        className={`fixed lg:static inset-y-0 left-0 z-40 w-[264px] shrink-0 flex flex-col border-r border-[var(--clavion-border)] bg-[var(--clavion-rail)] transition-transform duration-200 ease-out ${
           open ? 'translate-x-0' : '-translate-x-full lg:hidden'
         }`}
         aria-label="Conversation workspace sidebar"
@@ -238,7 +244,7 @@ export function Sidebar({
               onNewChat();
               onCloseMobile();
             }}
-            className="flex items-center gap-2.5 text-left rounded-lg focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+            className="flex items-center gap-2.5 text-left rounded-lg focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] cursor-pointer"
           >
             <ClavionLogo size={26} />
             <span className="font-display text-[17px] font-semibold tracking-tight text-[var(--clavion-ink)] whitespace-nowrap">
@@ -252,7 +258,7 @@ export function Sidebar({
               onCollapseDesktop();
               onCloseMobile();
             }}
-            className="p-2 rounded-lg text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors"
+            className="p-2 rounded-lg text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
             aria-label="Collapse sidebar"
             title="Collapse sidebar"
           >
@@ -260,7 +266,7 @@ export function Sidebar({
           </button>
         </div>
 
-        <div className="p-3 space-y-2.5">
+        <div className="p-3 space-y-2">
           <button
             type="button"
             onClick={() => {
@@ -268,7 +274,7 @@ export function Sidebar({
               onCloseMobile();
             }}
             style={{ boxShadow: 'var(--clavion-shadow)' }}
-            className="w-full flex items-center justify-between px-3.5 py-2.5 min-h-[42px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-sm font-medium text-[var(--clavion-ink)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+            className="w-full flex items-center justify-between px-3.5 py-2 min-h-[40px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-[13px] font-medium text-[var(--clavion-ink)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] cursor-pointer"
           >
             <span className="inline-flex items-center gap-2">
               <Plus className="w-4 h-4 text-[var(--clavion-accent-ink)]" />
@@ -293,7 +299,7 @@ export function Sidebar({
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)]"
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] cursor-pointer"
                 aria-label="Clear search"
               >
                 <X className="w-3.5 h-3.5" />
@@ -302,14 +308,14 @@ export function Sidebar({
           </div>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-2.5 pb-4 space-y-5">
+        <nav className="flex-1 overflow-y-auto px-2.5 pb-3 space-y-4">
           {loadingConversations ? (
             <SidebarSkeleton />
           ) : (
             <>
               {pinnedList.length > 0 && (
                 <div className="space-y-1">
-                  <div className="px-3 text-[11.5px] font-medium text-[var(--clavion-ink-subtle)]">
+                  <div className="px-3 text-[11px] font-medium text-[var(--clavion-ink-subtle)]">
                     Pinned
                   </div>
                   <div className="space-y-0.5">{pinnedList.map(renderConversationRow)}</div>
@@ -317,11 +323,11 @@ export function Sidebar({
               )}
 
               <div className="space-y-1">
-                <div className="px-3 text-[11.5px] font-medium text-[var(--clavion-ink-subtle)]">
+                <div className="px-3 text-[11px] font-medium text-[var(--clavion-ink-subtle)]">
                   {pinnedList.length > 0 ? 'Recent' : 'Conversations'}
                 </div>
                 {recentList.length === 0 ? (
-                  <div className="px-3 py-6 text-xs text-[var(--clavion-ink-subtle)] leading-relaxed">
+                  <div className="px-3 py-5 text-xs text-[var(--clavion-ink-subtle)] leading-relaxed">
                     {searchQuery
                       ? 'No conversations match that query.'
                       : 'Start a thread to build your personal intelligence archive.'}
@@ -334,33 +340,68 @@ export function Sidebar({
           )}
         </nav>
 
-        <div className="p-3 border-t border-[var(--clavion-border)] space-y-1">
-          <button
-            type="button"
-            onClick={onOpenMemory}
-            className="w-full flex items-center justify-between px-3 py-2 min-h-[40px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors"
-          >
-            <span className="inline-flex items-center gap-2.5">
-              <Brain className="w-4 h-4 text-[var(--clavion-ink-subtle)]" />
-              <span>Memory</span>
-            </span>
-            <span className="text-[var(--clavion-ink-subtle)] tabular-nums">
-              {memoryCount}
-            </span>
-          </button>
+        <div className="p-2.5 border-t border-[var(--clavion-border)] space-y-1.5">
+          <div className="grid grid-cols-2 gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                onOpenLiveStudio();
+                onCloseMobile();
+              }}
+              className="flex items-center gap-2 px-2.5 py-2 min-h-[36px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
+              title="Live Voice, Camera Vision & Translation"
+            >
+              <Radio className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
+              <span className="truncate">Live Studio</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="w-full flex items-center gap-2.5 px-3 py-2 min-h-[40px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors"
-          >
-            <Settings className="w-4 h-4 text-[var(--clavion-ink-subtle)]" />
-            <span>Preferences</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                onOpenWorkbench();
+                onCloseMobile();
+              }}
+              className="flex items-center gap-2 px-2.5 py-2 min-h-[36px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
+              aria-label="Open Clavion Intelligence Lab"
+              title="JSON Extractor, Decision Scorer & Audio Overview"
+            >
+              <FlaskConical className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] shrink-0" />
+              <span className="truncate">Intel Lab</span>
+            </button>
 
-          <div className="pt-2 mt-1 border-t border-[var(--clavion-border)]">
+            <button
+              type="button"
+              onClick={() => {
+                onOpenMemory();
+                onCloseMobile();
+              }}
+              className="flex items-center justify-between gap-1.5 px-2.5 py-2 min-h-[36px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <Brain className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] shrink-0" />
+                <span className="truncate">Memory</span>
+              </span>
+              <span className="text-[11px] text-[var(--clavion-ink-subtle)] tabular-nums shrink-0">
+                {memoryCount}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onOpenSettings();
+                onCloseMobile();
+              }}
+              className="flex items-center gap-2 px-2.5 py-2 min-h-[36px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Settings className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] shrink-0" />
+              <span className="truncate">Preferences</span>
+            </button>
+          </div>
+
+          <div className="pt-1.5 border-t border-[var(--clavion-border)]">
             {user ? (
-              <div className="flex items-center justify-between gap-2.5 px-2 py-1.5">
+              <div className="flex items-center justify-between gap-2.5 px-2 py-1">
                 <div className="flex items-center gap-2.5 min-w-0">
                   {user.photoURL ? (
                     <img
@@ -386,7 +427,7 @@ export function Sidebar({
                 <button
                   type="button"
                   onClick={onSignOut}
-                  className="p-2 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors"
+                  className="p-2 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
                   aria-label="Sign out"
                   title="Sign out"
                 >
@@ -398,7 +439,7 @@ export function Sidebar({
                 type="button"
                 onClick={onSignIn}
                 disabled={signingIn}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 min-h-[40px] rounded-xl bg-[var(--clavion-ink)] text-[var(--clavion-bg)] text-xs font-medium hover:opacity-90 disabled:opacity-60 transition-opacity whitespace-nowrap"
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 min-h-[38px] rounded-xl bg-[var(--clavion-ink)] text-[var(--clavion-bg)] text-xs font-medium hover:opacity-90 disabled:opacity-60 transition-opacity whitespace-nowrap cursor-pointer"
               >
                 <LogIn className="w-3.5 h-3.5" />
                 <span>{signingIn ? 'Signing in…' : 'Sign in with Google'}</span>

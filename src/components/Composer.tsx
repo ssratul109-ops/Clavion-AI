@@ -1,5 +1,7 @@
 import {
   ArrowUp,
+  Check,
+  ChevronDown,
   FileText,
   FlaskConical,
   Globe,
@@ -7,6 +9,8 @@ import {
   Mic,
   Paperclip,
   Radio,
+  SlidersHorizontal,
+  Sparkles,
   Square,
   Terminal,
   Upload,
@@ -18,7 +22,7 @@ import {
   useState,
   type ChangeEvent,
   type DragEvent,
-  type KeyboardEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import type { AttachmentPayload, IntelligenceMode, ToolPreset } from '../types/clavion';
 
@@ -29,22 +33,48 @@ interface ModeOption {
 }
 
 const MODE_OPTIONS: ModeOption[] = [
-  { id: 'auto', label: 'Auto', hint: 'Adaptive intent routing & depth' },
-  { id: 'deep_think', label: 'Deep Think', hint: 'Multi-step reasoning & assumptions' },
-  { id: 'research', label: 'Research', hint: 'Live web search & verified sources' },
-  { id: 'expert', label: 'Expert', hint: 'Senior technical & systems rigor' },
-  { id: 'creative', label: 'Creative', hint: 'Editorial craft & ideation' },
+  { id: 'auto', label: 'Auto', hint: 'Adaptive routing & depth' },
+  { id: 'deep_think', label: 'Deep Think', hint: 'Extended multi-step reasoning' },
+  { id: 'research', label: 'Research', hint: 'Live web search & citations' },
+  { id: 'expert', label: 'Expert', hint: 'Senior technical precision' },
+  { id: 'creative', label: 'Creative', hint: 'Editorial & divergent craft' },
 ];
 
-const TOOL_TOGGLES: Array<{
-  id: Exclude<ToolPreset, 'auto'>;
+const TOOL_OPTIONS: Array<{
+  id: ToolPreset;
   label: string;
+  shortLabel: string;
   hint: string;
   icon: typeof Globe;
 }> = [
-  { id: 'search', label: 'Web', hint: 'Force Google Search & URL grounding', icon: Globe },
-  { id: 'python', label: 'Python', hint: 'Run live Python sandbox execution', icon: Terminal },
-  { id: 'maps', label: 'Maps', hint: 'Google Maps places & reviews grounding', icon: MapPin },
+  {
+    id: 'auto',
+    label: 'Auto routing',
+    shortLabel: 'Tools',
+    hint: 'Choose tools automatically per prompt',
+    icon: SlidersHorizontal,
+  },
+  {
+    id: 'search',
+    label: 'Web Search',
+    shortLabel: 'Web',
+    hint: 'Ground answers with Google Search',
+    icon: Globe,
+  },
+  {
+    id: 'python',
+    label: 'Python Sandbox',
+    shortLabel: 'Python',
+    hint: 'Compute and verify with live Python',
+    icon: Terminal,
+  },
+  {
+    id: 'maps',
+    label: 'Google Maps',
+    shortLabel: 'Maps',
+    hint: 'Places, routes, and local details',
+    icon: MapPin,
+  },
 ];
 
 const TEXT_EXTENSIONS = new Set([
@@ -155,6 +185,11 @@ export function Composer({
   const [attachError, setAttachError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
 
+  const [modeMenuOpen, setModeMenuOpen] = useState(false);
+  const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const modeMenuRef = useRef<HTMLDivElement | null>(null);
+  const toolsMenuRef = useRef<HTMLDivElement | null>(null);
+
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
@@ -191,9 +226,34 @@ export function Composer({
     };
   }, []);
 
-  const handleToggleTool = (id: Exclude<ToolPreset, 'auto'>) => {
-    const next: ToolPreset = toolPreset === id ? 'auto' : id;
+  useEffect(() => {
+    if (!modeMenuOpen && !toolsMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (modeMenuRef.current && !modeMenuRef.current.contains(target)) {
+        setModeMenuOpen(false);
+      }
+      if (toolsMenuRef.current && !toolsMenuRef.current.contains(target)) {
+        setToolsMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setModeMenuOpen(false);
+        setToolsMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [modeMenuOpen, toolsMenuOpen]);
+
+  const handleSelectTool = (next: ToolPreset) => {
     onToolPresetChange(next);
+    setToolsMenuOpen(false);
     if (next === 'maps' && 'geolocation' in navigator && onLocationResolved) {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
@@ -277,7 +337,7 @@ export function Composer({
     setAttachError(null);
   };
 
-  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+  const handleKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSubmit();
@@ -356,10 +416,9 @@ export function Composer({
     }
   };
 
-  const activeHint =
-    toolPreset !== 'auto'
-      ? TOOL_TOGGLES.find((t) => t.id === toolPreset)?.hint || ''
-      : MODE_OPTIONS.find((m) => m.id === mode)?.hint || '';
+  const activeModeObj = MODE_OPTIONS.find((m) => m.id === mode) || MODE_OPTIONS[0];
+  const activeToolObj = TOOL_OPTIONS.find((t) => t.id === toolPreset) || TOOL_OPTIONS[0];
+  const ActiveToolIcon = activeToolObj.icon;
 
   return (
     <div className="shrink-0 px-3 sm:px-6 pb-2.5 sm:pb-3.5 pt-1.5 bg-[var(--clavion-bg)]">
@@ -425,7 +484,7 @@ export function Composer({
             </div>
           )}
 
-          <div className="px-3.5 sm:px-4 pt-2.5 sm:pt-3 pb-1">
+          <div className="px-3.5 sm:px-4 pt-3 pb-1.5">
             <textarea
               ref={textareaRef}
               value={text}
@@ -435,9 +494,9 @@ export function Composer({
                 transcribing
                   ? 'Transcribing voice input…'
                   : toolPreset === 'python'
-                    ? 'Ask Clavion to compute, simulate, or verify with Python…'
+                    ? 'Ask Clavion to compute or verify with Python…'
                     : toolPreset === 'maps'
-                      ? 'Ask about places, restaurants, routes, or local spots…'
+                      ? 'Ask about places, routes, or local spots…'
                       : 'Ask Clavion anything, or drop files…'
               }
               rows={1}
@@ -449,205 +508,259 @@ export function Composer({
 
           <div
             data-testid="composer-toolbar"
-            className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-1.5 px-2.5 sm:px-3 pb-2 sm:pb-2.5 pt-0.5"
+            className="flex items-center justify-between gap-2 px-2.5 sm:px-3 pb-2.5 pt-0.5"
           >
-            <div className="flex items-center justify-between sm:justify-start gap-1 min-w-0">
-              <div
-                className="flex items-center justify-between sm:justify-start gap-0.5 w-full sm:w-auto shrink-0"
-                role="radiogroup"
-                aria-label="Intelligence mode"
-              >
-                {MODE_OPTIONS.map((option) => {
-                  const active = mode === option.id;
-                  return (
-                    <button
-                      key={option.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      onClick={() => onModeChange(option.id)}
-                      title={option.hint}
-                      className={`px-2 py-1.5 min-h-[32px] sm:min-h-[34px] rounded-lg text-[11.5px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
-                        active
-                          ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
-                          : 'text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)]'
-                      }`}
-                    >
-                      {option.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <span
-                className="hidden sm:inline-block h-4 w-px bg-[var(--clavion-border)] mx-0.5 shrink-0"
-                aria-hidden="true"
+            {/* Left controls: Attach + Mode selector + Tools selector */}
+            <div className="flex items-center gap-1 min-w-0">
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.txt,.md,.csv,.json,.ts,.tsx,.js,.jsx,.py,.go,.rs,.sql,.html,.css,.yaml,.yml"
+                onChange={handleFileChange}
+                className="hidden"
               />
 
-              <div
-                className="hidden sm:flex items-center gap-0.5 shrink-0"
-                aria-label="Grounding and compute tools"
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="p-2 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-xl text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                aria-label="Attach image, PDF, or document"
+                title="Attach files"
               >
-                {TOOL_TOGGLES.map((tool) => {
-                  const Icon = tool.icon;
-                  const active = toolPreset === tool.id;
-                  return (
-                    <button
-                      key={tool.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => handleToggleTool(tool.id)}
-                      title={tool.hint}
-                      aria-label={tool.hint}
-                      className={`inline-flex items-center gap-1 px-1.5 py-1.5 min-h-[34px] rounded-lg text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
-                        active
-                          ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)] border border-[var(--clavion-accent)]'
-                          : 'text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] border border-transparent'
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5 shrink-0" />
-                      <span>{tool.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+                <Paperclip className="w-4 h-4" />
+              </button>
 
-            <div className="flex items-center justify-between sm:justify-end gap-1 shrink-0">
-              <div
-                className="flex sm:hidden items-center gap-0.5 shrink-0"
-                aria-label="Mobile grounding and compute tools"
-              >
-                {TOOL_TOGGLES.map((tool) => {
-                  const Icon = tool.icon;
-                  const active = toolPreset === tool.id;
-                  const mobileLabel = tool.id === 'python' ? 'Py' : tool.label;
-                  return (
-                    <button
-                      key={`m_${tool.id}`}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => handleToggleTool(tool.id)}
-                      title={tool.hint}
-                      aria-label={tool.hint}
-                      className={`inline-flex items-center gap-1 px-1.5 py-1 min-h-[32px] rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
-                        active
-                          ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)] border border-[var(--clavion-accent)]'
-                          : 'text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] border border-transparent'
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5 shrink-0" />
-                      <span>{mobileLabel}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.txt,.md,.csv,.json,.ts,.tsx,.js,.jsx,.py,.go,.rs,.sql,.html,.css,.yaml,.yml"
-                  onChange={handleFileChange}
-                  className="hidden"
-                />
-
+              {/* Unified Mode Popover */}
+              <div className="relative" ref={modeMenuRef}>
                 <button
                   type="button"
-                  onClick={onOpenWorkbench}
-                  className="p-1.5 min-w-[32px] min-h-[32px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded-xl text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
-                  aria-label="Open Clavion Intelligence Lab"
-                  title="Intelligence Lab (JSON Extractor, Decision Scorer, Audio Overview)"
-                >
-                  <FlaskConical className="w-4 h-4" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={onOpenLiveStudio}
-                  className="p-1.5 min-w-[32px] min-h-[32px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded-xl text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-accent-ink)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
-                  aria-label="Open Clavion Live Studio"
-                  title="Live Voice, Camera Vision & Translation"
-                >
-                  <Radio className="w-4 h-4" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="p-1.5 min-w-[32px] min-h-[32px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded-xl text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
-                  aria-label="Attach image, PDF, or document"
-                  title="Attach files"
-                >
-                  <Paperclip className="w-4 h-4" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={recording ? stopRecording : startRecording}
-                  disabled={transcribing}
-                  className={`inline-flex items-center justify-center gap-1.5 px-1.5 min-w-[32px] min-h-[32px] sm:min-w-[36px] sm:min-h-[36px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
-                    recording
-                      ? 'bg-[var(--clavion-error-bg)] text-[var(--clavion-error-accent)]'
+                  data-testid="mode-menu-btn"
+                  onClick={() => {
+                    setModeMenuOpen((prev) => !prev);
+                    setToolsMenuOpen(false);
+                  }}
+                  aria-haspopup="menu"
+                  aria-expanded={modeMenuOpen}
+                  aria-label="Select intelligence mode"
+                  title={activeModeObj.hint}
+                  className={`inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
+                    mode !== 'auto'
+                      ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
                       : 'text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)]'
                   }`}
-                  aria-label={recording ? 'Stop voice recording' : 'Start voice input'}
-                  title={recording ? 'Stop recording' : 'Voice dictation'}
                 >
-                  {recording ? (
-                    <>
-                      <Square className="w-3.5 h-3.5 fill-current" />
-                      <span className="tabular-nums">{recordSeconds}s</span>
-                    </>
-                  ) : (
-                    <Mic className="w-4 h-4" />
-                  )}
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span>{activeModeObj.label}</span>
+                  <ChevronDown className="w-3 h-3 opacity-70 shrink-0" />
                 </button>
 
-                {isStreaming ? (
+                {modeMenuOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Intelligence modes"
+                    style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
+                    className="absolute left-0 bottom-full mb-2 w-60 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] p-1.5 z-40 space-y-0.5"
+                  >
+                    {MODE_OPTIONS.map((option) => {
+                      const active = mode === option.id;
+                      return (
+                        <button
+                          key={option.id}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={active}
+                          data-mode-option={option.id}
+                          onClick={() => {
+                            onModeChange(option.id);
+                            setModeMenuOpen(false);
+                          }}
+                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                              : 'text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)]'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-medium leading-tight">{option.label}</div>
+                            <div className="text-[11px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
+                              {option.hint}
+                            </div>
+                          </div>
+                          {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Unified Tools Popover */}
+              <div className="relative flex items-center" ref={toolsMenuRef}>
+                <button
+                  type="button"
+                  data-testid="tools-menu-btn"
+                  onClick={() => {
+                    setToolsMenuOpen((prev) => !prev);
+                    setModeMenuOpen(false);
+                  }}
+                  aria-haspopup="menu"
+                  aria-expanded={toolsMenuOpen}
+                  aria-label="Select workspace tools"
+                  title={activeToolObj.hint}
+                  className={`inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
+                    toolPreset !== 'auto'
+                      ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                      : 'text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)]'
+                  }`}
+                >
+                  <ActiveToolIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{activeToolObj.shortLabel}</span>
+                  <ChevronDown className="w-3 h-3 opacity-70 shrink-0" />
+                </button>
+
+                {toolPreset !== 'auto' && (
                   <button
                     type="button"
-                    onClick={onStopStreaming}
-                    className="p-1.5 min-w-[32px] min-h-[32px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded-xl bg-[var(--clavion-ink)] text-[var(--clavion-bg)] hover:opacity-90 transition-opacity cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
-                    aria-label="Stop generating"
-                    title="Stop generating"
+                    onClick={() => handleSelectTool('auto')}
+                    className="ml-0.5 p-1 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] cursor-pointer"
+                    aria-label="Clear tool preset"
+                    title="Reset tool to Auto"
                   >
-                    <Square className="w-4 h-4 fill-current" />
+                    <X className="w-3 h-3" />
                   </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleSubmit}
-                    disabled={(!text.trim() && attachments.length === 0) || transcribing}
-                    className="p-1.5 min-w-[32px] min-h-[32px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:bg-[var(--clavion-surface-subtle)] text-[var(--clavion-accent-contrast)] disabled:text-[var(--clavion-ink-subtle)] transition-colors cursor-pointer disabled:cursor-default focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
-                    aria-label="Send message"
+                )}
+
+                {toolsMenuOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Workspace tools"
+                    style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
+                    className="absolute left-0 bottom-full mb-2 w-64 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] p-1.5 z-40 space-y-0.5"
                   >
-                    <ArrowUp className="w-4 h-4" />
-                  </button>
+                    {TOOL_OPTIONS.map((tool) => {
+                      const Icon = tool.icon;
+                      const active = toolPreset === tool.id;
+                      return (
+                        <button
+                          key={tool.id}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={active}
+                          data-tool-option={tool.id}
+                          onClick={() => handleSelectTool(tool.id)}
+                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                              : 'text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)]'
+                          }`}
+                        >
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <Icon className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium leading-tight">{tool.label}</div>
+                              <div className="text-[11px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
+                                {tool.hint}
+                              </div>
+                            </div>
+                          </div>
+                          {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+
+                    <div className="my-1 border-t border-[var(--clavion-border)]" />
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="tools-open-lab"
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        onOpenWorkbench();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] transition-colors cursor-pointer"
+                    >
+                      <FlaskConical className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium leading-tight">Intelligence Lab</div>
+                        <div className="text-[11px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
+                          JSON extractor, scoring &amp; audio overview
+                        </div>
+                      </div>
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
+
+            {/* Right controls: Live Studio + Voice Dictation + Send */}
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={onOpenLiveStudio}
+                className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 min-w-[34px] min-h-[34px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-accent-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                aria-label="Open Clavion Live Studio"
+                title="Live Voice, Camera Vision & Translation"
+              >
+                <Radio className="w-4 h-4 shrink-0" />
+                <span className="hidden sm:inline">Live</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={recording ? stopRecording : startRecording}
+                disabled={transcribing}
+                className={`inline-flex items-center justify-center gap-1.5 px-2 min-w-[34px] min-h-[34px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
+                  recording
+                    ? 'bg-[var(--clavion-error-bg)] text-[var(--clavion-error-accent)]'
+                    : 'text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)]'
+                }`}
+                aria-label={recording ? 'Stop voice recording' : 'Start voice input'}
+                title={recording ? 'Stop recording' : 'Voice dictation'}
+              >
+                {recording ? (
+                  <>
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                    <span className="tabular-nums">{recordSeconds}s</span>
+                  </>
+                ) : (
+                  <Mic className="w-4 h-4" />
+                )}
+              </button>
+
+              {isStreaming ? (
+                <button
+                  type="button"
+                  onClick={onStopStreaming}
+                  className="p-2 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-xl bg-[var(--clavion-ink)] text-[var(--clavion-bg)] hover:opacity-90 transition-opacity cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                  aria-label="Stop generating"
+                  title="Stop generating"
+                >
+                  <Square className="w-3.5 h-3.5 fill-current" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleSubmit}
+                  disabled={(!text.trim() && attachments.length === 0) || transcribing}
+                  className="p-2 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:bg-[var(--clavion-surface-subtle)] text-[var(--clavion-accent-contrast)] disabled:text-[var(--clavion-ink-subtle)] transition-colors cursor-pointer disabled:cursor-default focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                  aria-label="Send message"
+                >
+                  <ArrowUp className="w-4 h-4" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
-        <div className="hidden sm:flex items-center justify-between gap-3 px-1.5 text-[11px] text-[var(--clavion-ink-subtle)]">
-          <span className="truncate">{attachError ? '' : activeHint}</span>
+        <div className="px-1.5 text-center text-[11px] text-[var(--clavion-ink-subtle)]">
           {attachError ? (
-            <span className="text-[var(--clavion-error-accent)] truncate w-full text-right">
-              {attachError}
-            </span>
+            <span className="text-[var(--clavion-error-accent)]">{attachError}</span>
           ) : (
-            <span className="whitespace-nowrap shrink-0">
-              Enter to send · Shift+Enter for new line
-            </span>
+            <span className="hidden sm:inline">Enter to send · Shift+Enter for new line</span>
           )}
         </div>
-        {attachError && (
-          <div className="sm:hidden px-1.5 text-[11px] text-[var(--clavion-error-accent)] truncate">
-            {attachError}
-          </div>
-        )}
       </div>
     </div>
   );

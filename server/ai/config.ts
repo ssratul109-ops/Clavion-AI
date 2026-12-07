@@ -32,6 +32,11 @@ export const CLAVION_FALLBACK_MODELS = {
       'gemini-3.5-flash',
     ]),
   ),
+  transcribeChain: [
+    CLAVION_MODELS.transcribe,
+    'gemini-3.6-flash',
+    'gemini-3.5-flash',
+  ],
 } as const;
 
 export function clampThinkingLevelForModel(model: string, level: ThinkingLevel): ThinkingLevel {
@@ -109,7 +114,7 @@ export function getAiClient(): GoogleGenAI {
   return cachedAi;
 }
 
-// Required for Generate Speech (TTS) & speechMetadata on @google/genai >= 3.0.0
+// Required for Generate Speech (TTS), Audio Transcription (gemini-3.5-transcribe), & speechMetadata on @google/genai >= 3.0.0
 export function getTtsClient(): GoogleGenAI {
   const apiKey = requireApiKey();
   if (!cachedTtsAi) {
@@ -124,6 +129,10 @@ export function getTtsClient(): GoogleGenAI {
     });
   }
   return cachedTtsAi;
+}
+
+export function getTranscribeClient(): GoogleGenAI {
+  return getTtsClient();
 }
 
 // Required for Live API (BidiGenerateContent) & /voices on @google/genai >= 3.0.0

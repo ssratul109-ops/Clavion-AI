@@ -350,12 +350,10 @@ export function MessageItem({
       <div className="flex-1 min-w-0 space-y-3.5">
         <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--clavion-ink-muted)]">
           <span className="font-semibold text-[var(--clavion-ink)]">Clavion</span>
-          <span aria-hidden="true">·</span>
-          <span>{MODE_LABELS[message.mode] || 'Auto'}</span>
-          {message.detectedIntent && (
+          {message.mode !== 'auto' && (
             <>
               <span aria-hidden="true">·</span>
-              <span className="capitalize">{message.detectedIntent}</span>
+              <span>{MODE_LABELS[message.mode]}</span>
             </>
           )}
           <span aria-hidden="true">·</span>
@@ -564,11 +562,11 @@ export function MessageItem({
         )}
 
         {!isStreaming && message.content && (
-          <div className="pt-1 flex flex-wrap items-center gap-3 text-xs text-[var(--clavion-ink-subtle)]">
+          <div className="pt-1 flex flex-wrap items-center gap-1 text-xs text-[var(--clavion-ink-subtle)]">
             <button
               type="button"
               onClick={handleCopy}
-              className="inline-flex items-center gap-1.5 py-1 hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
             >
               {copied ? (
                 <>
@@ -587,7 +585,7 @@ export function MessageItem({
               type="button"
               onClick={handleToggleSpeak}
               disabled={audioLoading || podcastLoading}
-              className="inline-flex items-center gap-1.5 py-1 hover:text-[var(--clavion-ink)] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
             >
               {audioPlaying ? (
                 <>
@@ -606,7 +604,7 @@ export function MessageItem({
               type="button"
               onClick={handleTogglePodcast}
               disabled={podcastLoading || audioLoading}
-              className="inline-flex items-center gap-1.5 py-1 hover:text-[var(--clavion-ink)] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
               title="Generate a 2-speaker conversational audio overview"
             >
               {podcastPlaying ? (
@@ -626,7 +624,7 @@ export function MessageItem({
               type="button"
               onClick={() => void handleRunAudit()}
               disabled={auditLoading}
-              className="inline-flex items-center gap-1.5 py-1 hover:text-[var(--clavion-ink)] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
               title="Run calibrated factuality & completeness check"
             >
               <ShieldCheck className="w-3.5 h-3.5" />
@@ -637,7 +635,7 @@ export function MessageItem({
               <button
                 type="button"
                 onClick={() => onRegenerateAssistant(message.id)}
-                className="inline-flex items-center gap-1.5 py-1 hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Regenerate</span>
@@ -645,7 +643,7 @@ export function MessageItem({
             )}
 
             {audioError && (
-              <span className="text-[var(--clavion-error-accent)]">{audioError}</span>
+              <span className="text-[var(--clavion-error-accent)] px-2">{audioError}</span>
             )}
           </div>
         )}
