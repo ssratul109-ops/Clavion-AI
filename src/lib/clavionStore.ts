@@ -50,7 +50,13 @@ function tsToMillis(value: unknown): number {
 
 function sanitizeCitations(citations: CitationItem[]): CitationItem[] {
   return citations
-    .filter((c) => c && typeof c.url === 'string' && typeof c.title === 'string')
+    .filter(
+      (c) =>
+        c &&
+        typeof c.url === 'string' &&
+        /^https?:\/\/.+/i.test(c.url.trim()) &&
+        typeof c.title === 'string',
+    )
     .slice(0, 12)
     .map((c) => ({
       title: (c.title.trim() || c.url).slice(0, 200),

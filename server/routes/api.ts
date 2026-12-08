@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import express, { type Request, type Response } from 'express';
 import { Type } from '@google/genai';
 import type {
@@ -25,6 +26,18 @@ import {
   type HistoryTurn,
   type MemoryContextItem,
 } from '../ai/engine.ts';
+import {
+  getClientIp,
+  requireAuthenticatedUser,
+  resolveOptionalUser,
+  type AuthenticatedAdminRequest,
+} from '../auth/adminMiddleware.ts';
+import {
+  checkUserAccessAndQuota,
+  recordAiUsageEvent,
+  recordOperationalEvent,
+  upsertVerifiedUserSession,
+} from '../store/biStore.ts';
 
 const router = express.Router();
 
@@ -73,10 +86,136 @@ function checkRateLimit(req: Request, maxRequests: number, windowMs: number): bo
     return true;
   }
   if (bucket.count >= maxRequests) {
+    recordOperationalEvent({
+      category: 'rate_limit',
+      severity: 'warning',
+      ipAddress: ip,
+      endpoint: req.originalUrl,
+      message: `In-memory route rate limit exceeded (${maxRequests}/${Math.round(windowMs / 1000)}s).`,
+    });
     return false;
   }
   bucket.count += 1;
   return true;
+}
+
+function getClientRequestId(req: Request): string {
+  const raw = req.headers['x-request-id'];
+  if (typeof raw === 'string' && /^[a-zA-Z0-9_-]{8,120}$/.test(raw.trim())) {
+    return raw.trim();
+  }
+  return `req_${crypto.randomUUID()}`;
+}
+
+function extractUsageMeta(response: unknown): {
+  inputTokens: number | null;
+  outputTokens: number | null;
+  cachedTokens: number | null;
+  thinkingTokens: number | null;
+  usageAvailable: boolean;
+} {
+  const meta = (
+    response as {
+      usageMetadata?: {
+        promptTokenCount?: number;
+        candidatesTokenCount?: number;
+        cachedContentTokenCount?: number;
+        thoughtsTokenCount?: number;
+      };
+    } | null
+  )?.usageMetadata;
+  if (!meta) {
+    return {
+      inputTokens: null,
+      outputTokens: null,
+      cachedTokens: null,
+      thinkingTokens: null,
+      usageAvailable: false,
+    };
+  }
+  return {
+    inputTokens: typeof meta.promptTokenCount === 'number' ? meta.promptTokenCount : 0,
+    outputTokens: typeof meta.candidatesTokenCount === 'number' ? meta.candidatesTokenCount : 0,
+    cachedTokens: typeof meta.cachedContentTokenCount === 'number' ? meta.cachedContentTokenCount : 0,
+    thinkingTokens: typeof meta.thoughtsTokenCount === 'number' ? meta.thoughtsTokenCount : 0,
+    usageAvailable: true,
+  };
+}
+
+async function prepareAiExecution(
+  req: Request,
+  model: string,
+  mode: string,
+): Promise<
+  | {
+      allowed: true;
+      requestId: string;
+      userId: string;
+      isGuest: boolean;
+      ip: string;
+    }
+  | {
+      allowed: false;
+      statusCode: number;
+      error: string;
+    }
+> {
+  const ip = getClientIp(req);
+  const requestId = getClientRequestId(req);
+  const resolved = await resolveOptionalUser(req);
+
+  if (resolved.user) {
+    upsertVerifiedUserSession(resolved.user, { ipAddress: ip, recordLoginEvent: false });
+  }
+
+  const userId = resolved.user ? resolved.user.uid : `guest:${ip}`;
+  const isGuest = !resolved.user;
+
+  const access = checkUserAccessAndQuota({
+    uid: resolved.user?.uid ?? null,
+    guestKey: userId,
+    model,
+  });
+
+  if (!access.allowed) {
+    const status = access.errorCategory === 'quota_exceeded' ? 'quota_blocked' : 'failed';
+    recordAiUsageEvent({
+      requestId,
+      userId,
+      isGuest,
+      endpoint: req.originalUrl,
+      model,
+      mode,
+      status,
+      inputTokens: null,
+      outputTokens: null,
+      usageAvailable: false,
+      durationMs: 0,
+      errorCategory: access.errorCategory || 'access_denied',
+      errorMessage: access.error,
+    });
+    recordOperationalEvent({
+      category: access.errorCategory === 'quota_exceeded' ? 'rate_limit' : 'auth_failure',
+      severity: 'warning',
+      userId,
+      ipAddress: ip,
+      endpoint: req.originalUrl,
+      message: access.error || 'Access denied by quota/account policy.',
+    });
+    return {
+      allowed: false,
+      statusCode: access.statusCode || 403,
+      error: access.error || 'Access denied.',
+    };
+  }
+
+  return {
+    allowed: true,
+    requestId,
+    userId,
+    isGuest,
+    ip,
+  };
 }
 
 function formatGeminiError(error: unknown): { status: number; message: string } {
@@ -208,6 +347,49 @@ router.get('/health', (_req: Request, res: Response) => {
   res.json({ ok: true, service: 'clavion-ai' });
 });
 
+router.post(
+  '/session/sync',
+  requireAuthenticatedUser,
+  (req: AuthenticatedAdminRequest, res: Response) => {
+    const user = req.authUser!;
+    upsertVerifiedUserSession(user, {
+      ipAddress: getClientIp(req),
+      recordLoginEvent: true,
+    });
+    const access = checkUserAccessAndQuota({
+      uid: user.uid,
+      model: CLAVION_MODELS.primary,
+    });
+    res.json({
+      synced: true,
+      uid: user.uid,
+      email: user.email,
+      emailVerified: user.emailVerified,
+      quota: access.quota,
+      allowed: access.allowed,
+      restrictionReason: access.error ?? null,
+    });
+  },
+);
+
+router.get('/session/quota', async (req: Request, res: Response) => {
+  const resolved = await resolveOptionalUser(req);
+  const ip = getClientIp(req);
+  const guestKey = `guest:${ip}`;
+  const access = checkUserAccessAndQuota({
+    uid: resolved.user?.uid ?? null,
+    guestKey,
+    model: CLAVION_MODELS.primary,
+  });
+  res.json({
+    authenticated: Boolean(resolved.user),
+    uid: resolved.user?.uid ?? null,
+    allowed: access.allowed,
+    restrictionReason: access.error ?? null,
+    quota: access.quota,
+  });
+});
+
 router.post('/chat/stream', async (req: Request, res: Response) => {
   if (!checkRateLimit(req, 40, 60_000)) {
     res.status(429).json({ error: 'Too many requests. Please slow down briefly.' });
@@ -306,6 +488,15 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
     typeof body.customInstructions === 'string' ? body.customInstructions.slice(0, 2000) : '';
   const memoryEnabled = body.memoryEnabled !== false;
 
+  const exec = await prepareAiExecution(req, CLAVION_MODELS.primary, mode);
+  if (!exec.allowed) {
+    res.status(exec.statusCode).json({ error: exec.error });
+    return;
+  }
+
+  const startedAtMs = Date.now();
+  let telemetryPersisted = false;
+
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
@@ -320,6 +511,14 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
   const onDisconnect = () => {
     if (res.writableFinished) return;
     clientClosed = true;
+    recordOperationalEvent({
+      category: 'sse_disconnect',
+      severity: 'info',
+      userId: exec.userId,
+      ipAddress: exec.ip,
+      endpoint: '/api/chat/stream',
+      message: `Client closed SSE stream after ${Date.now() - startedAtMs}ms.`,
+    });
     abortController.abort(new Error('Client disconnected'));
   };
   req.on('aborted', onDisconnect);
@@ -344,15 +543,86 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
         userLocation,
         thinkingOverride,
         signal: abortController.signal,
+        onTelemetry: (telemetry) => {
+          telemetryPersisted = true;
+          recordAiUsageEvent({
+            requestId: exec.requestId,
+            userId: exec.userId,
+            isGuest: exec.isGuest,
+            endpoint: '/api/chat/stream',
+            model: telemetry.model,
+            mode: telemetry.resolvedMode,
+            toolPreset,
+            status: telemetry.status,
+            inputTokens: telemetry.inputTokens,
+            outputTokens: telemetry.outputTokens,
+            cachedTokens: telemetry.cachedTokens,
+            thinkingTokens: telemetry.thinkingTokens,
+            usageAvailable: telemetry.usageAvailable,
+            durationMs: Date.now() - startedAtMs,
+            errorCategory: telemetry.errorCategory ?? null,
+            errorMessage: telemetry.errorMessage ?? null,
+            cancelled: telemetry.status === 'cancelled',
+          });
+          if (telemetry.status === 'failed') {
+            recordOperationalEvent({
+              category: 'ai_error',
+              severity: 'warning',
+              userId: exec.userId,
+              ipAddress: exec.ip,
+              endpoint: '/api/chat/stream',
+              message: telemetry.errorMessage || 'Gemini stream failed.',
+            });
+          }
+        },
       },
       emit,
     );
   } catch (error) {
+    const formatted = formatGeminiError(error);
+    if (!telemetryPersisted) {
+      telemetryPersisted = true;
+      recordAiUsageEvent({
+        requestId: exec.requestId,
+        userId: exec.userId,
+        isGuest: exec.isGuest,
+        endpoint: '/api/chat/stream',
+        model: CLAVION_MODELS.primary,
+        mode,
+        toolPreset,
+        status: clientClosed ? 'cancelled' : 'failed',
+        inputTokens: null,
+        outputTokens: null,
+        usageAvailable: false,
+        durationMs: Date.now() - startedAtMs,
+        errorCategory: clientClosed ? 'client_aborted' : 'stream_error',
+        errorMessage: formatted.message,
+        cancelled: clientClosed,
+      });
+    }
     if (!clientClosed) {
-      const formatted = formatGeminiError(error);
       emit({ type: 'error', error: formatted.message });
     }
   } finally {
+    if (!telemetryPersisted && clientClosed) {
+      telemetryPersisted = true;
+      recordAiUsageEvent({
+        requestId: exec.requestId,
+        userId: exec.userId,
+        isGuest: exec.isGuest,
+        endpoint: '/api/chat/stream',
+        model: CLAVION_MODELS.primary,
+        mode,
+        toolPreset,
+        status: 'cancelled',
+        inputTokens: null,
+        outputTokens: null,
+        usageAvailable: false,
+        durationMs: Date.now() - startedAtMs,
+        errorCategory: 'client_aborted',
+        cancelled: true,
+      });
+    }
     clearTimeout(timeoutHandle);
     req.off('aborted', onDisconnect);
     res.off('close', onDisconnect);
@@ -405,6 +675,13 @@ router.post('/embeddings', async (req: Request, res: Response) => {
     cleanedTexts.push(item.trim().slice(0, 8000));
   }
 
+  const exec = await prepareAiExecution(req, CLAVION_MODELS.embedding, 'embedding');
+  if (!exec.allowed) {
+    res.status(exec.statusCode).json({ error: exec.error });
+    return;
+  }
+
+  const startedAtMs = Date.now();
   try {
     const ai = getAiClient();
     const embeddings: number[][] = [];
@@ -416,9 +693,37 @@ router.post('/embeddings', async (req: Request, res: Response) => {
       const values = result.embeddings?.[0]?.values ?? [];
       embeddings.push(values);
     }
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/embeddings',
+      model: CLAVION_MODELS.embedding,
+      mode: 'embedding',
+      status: 'success',
+      inputTokens: null,
+      outputTokens: null,
+      usageAvailable: false,
+      durationMs: Date.now() - startedAtMs,
+    });
     res.json({ model: CLAVION_MODELS.embedding, embeddings });
   } catch (error) {
     const formatted = formatGeminiError(error);
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/embeddings',
+      model: CLAVION_MODELS.embedding,
+      mode: 'embedding',
+      status: 'failed',
+      inputTokens: null,
+      outputTokens: null,
+      usageAvailable: false,
+      durationMs: Date.now() - startedAtMs,
+      errorCategory: `http_${formatted.status}`,
+      errorMessage: formatted.message,
+    });
     res.status(formatted.status).json({ error: formatted.message });
   }
 });
@@ -447,6 +752,13 @@ router.post('/decisions/analyze', async (req: Request, res: Response) => {
   const cleanInput = body.input.trim().slice(0, 24000);
   const analysisMode = body.mode === 'custom' ? 'custom' : 'response_audit';
 
+  const exec = await prepareAiExecution(req, CLAVION_MODELS.decision, 'decision');
+  if (!exec.allowed) {
+    res.status(exec.statusCode).json({ error: exec.error });
+    return;
+  }
+
+  const startedAtMs = Date.now();
   try {
     const decisionsAi = getDecisionsClient();
 
@@ -526,6 +838,19 @@ router.post('/decisions/analyze', async (req: Request, res: Response) => {
             : { probability: 0.5, confidence: 0.5 },
       };
 
+      const usage = extractUsageMeta(result);
+      recordAiUsageEvent({
+        requestId: exec.requestId,
+        userId: exec.userId,
+        isGuest: exec.isGuest,
+        endpoint: '/api/decisions/analyze',
+        model: CLAVION_MODELS.decision,
+        mode: 'decision_audit',
+        ...usage,
+        status: 'success',
+        durationMs: Date.now() - startedAtMs,
+      });
+
       res.json({ model: CLAVION_MODELS.decision, audit });
       return;
     }
@@ -568,6 +893,17 @@ router.post('/decisions/analyze', async (req: Request, res: Response) => {
           },
         },
       });
+      recordAiUsageEvent({
+        requestId: exec.requestId,
+        userId: exec.userId,
+        isGuest: exec.isGuest,
+        endpoint: '/api/decisions/analyze',
+        model: CLAVION_MODELS.decision,
+        mode: 'decision_custom',
+        ...extractUsageMeta(result),
+        status: 'success',
+        durationMs: Date.now() - startedAtMs,
+      });
       res.json({ model: CLAVION_MODELS.decision, answer: result.answers?.decision ?? null });
       return;
     }
@@ -591,6 +927,17 @@ router.post('/decisions/analyze', async (req: Request, res: Response) => {
           },
         },
       });
+      recordAiUsageEvent({
+        requestId: exec.requestId,
+        userId: exec.userId,
+        isGuest: exec.isGuest,
+        endpoint: '/api/decisions/analyze',
+        model: CLAVION_MODELS.decision,
+        mode: 'decision_custom',
+        ...extractUsageMeta(result),
+        status: 'success',
+        durationMs: Date.now() - startedAtMs,
+      });
       res.json({ model: CLAVION_MODELS.decision, answer: result.answers?.decision ?? null });
       return;
     }
@@ -605,9 +952,35 @@ router.post('/decisions/analyze', async (req: Request, res: Response) => {
         },
       },
     });
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/decisions/analyze',
+      model: CLAVION_MODELS.decision,
+      mode: 'decision_custom',
+      ...extractUsageMeta(result),
+      status: 'success',
+      durationMs: Date.now() - startedAtMs,
+    });
     res.json({ model: CLAVION_MODELS.decision, answer: result.answers?.decision ?? null });
   } catch (error) {
     const formatted = formatGeminiError(error);
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/decisions/analyze',
+      model: CLAVION_MODELS.decision,
+      mode: analysisMode,
+      status: 'failed',
+      inputTokens: null,
+      outputTokens: null,
+      usageAvailable: false,
+      durationMs: Date.now() - startedAtMs,
+      errorCategory: `http_${formatted.status}`,
+      errorMessage: formatted.message,
+    });
     res.status(formatted.status).json({ error: formatted.message });
   }
 });
@@ -713,6 +1086,14 @@ router.post('/structured', async (req: Request, res: Response) => {
     },
   };
 
+  const exec = await prepareAiExecution(req, CLAVION_MODELS.primary, 'structured');
+  if (!exec.allowed) {
+    res.status(exec.statusCode).json({ error: exec.error });
+    return;
+  }
+
+  const startedAtMs = Date.now();
+  let modelUsed: string = CLAVION_MODELS.primary;
   try {
     const ai = getAiClient();
     const response = await generateContentWithModelFallback(
@@ -727,11 +1108,40 @@ router.post('/structured', async (req: Request, res: Response) => {
             ...(urls.length > 0 ? { tools: [{ urlContext: {} }] } : {}),
           },
         }),
+      (m) => {
+        modelUsed = m;
+      },
     );
     const parsed = JSON.parse((response.text ?? '{}').trim()) as Record<string, unknown>;
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/structured',
+      model: modelUsed,
+      mode: `structured_${selectedPreset}`,
+      ...extractUsageMeta(response),
+      status: 'success',
+      durationMs: Date.now() - startedAtMs,
+    });
     res.json({ preset: selectedPreset, data: parsed });
   } catch (error) {
     const formatted = formatGeminiError(error);
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/structured',
+      model: modelUsed,
+      mode: `structured_${selectedPreset}`,
+      status: 'failed',
+      inputTokens: null,
+      outputTokens: null,
+      usageAvailable: false,
+      durationMs: Date.now() - startedAtMs,
+      errorCategory: `http_${formatted.status}`,
+      errorMessage: formatted.message,
+    });
     res.status(formatted.status).json({ error: formatted.message });
   }
 });
@@ -827,6 +1237,14 @@ router.post('/audio/transcribe', async (req: Request, res: Response) => {
     return;
   }
 
+  const exec = await prepareAiExecution(req, CLAVION_MODELS.transcribe, 'audio_transcribe');
+  if (!exec.allowed) {
+    res.status(exec.statusCode).json({ error: exec.error });
+    return;
+  }
+
+  const startedAtMs = Date.now();
+  let modelUsed: string = CLAVION_MODELS.transcribe;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new Error('Transcription timed out')), 25_000);
   try {
@@ -851,11 +1269,40 @@ router.post('/audio/transcribe', async (req: Request, res: Response) => {
             abortSignal: controller.signal,
           },
         }),
+      (m) => {
+        modelUsed = m;
+      },
     );
 
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/audio/transcribe',
+      model: modelUsed,
+      mode: 'audio_transcribe',
+      ...extractUsageMeta(response),
+      status: 'success',
+      durationMs: Date.now() - startedAtMs,
+    });
     res.json({ text: (response.text ?? '').trim() });
   } catch (error) {
     const formatted = formatGeminiError(error);
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/audio/transcribe',
+      model: modelUsed,
+      mode: 'audio_transcribe',
+      status: 'failed',
+      inputTokens: null,
+      outputTokens: null,
+      usageAvailable: false,
+      durationMs: Date.now() - startedAtMs,
+      errorCategory: `http_${formatted.status}`,
+      errorMessage: formatted.message,
+    });
     res.status(formatted.status).json({ error: formatted.message });
   } finally {
     clearTimeout(timer);
@@ -892,6 +1339,13 @@ router.post('/audio/tts', async (req: Request, res: Response) => {
     return;
   }
 
+  const exec = await prepareAiExecution(req, CLAVION_MODELS.tts, 'audio_tts');
+  if (!exec.allowed) {
+    res.status(exec.statusCode).json({ error: exec.error });
+    return;
+  }
+
+  const startedAtMs = Date.now();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new Error('Speech synthesis timed out')), 25_000);
   try {
@@ -924,13 +1378,52 @@ router.post('/audio/tts', async (req: Request, res: Response) => {
 
     const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
     if (!base64Audio) {
+      recordAiUsageEvent({
+        requestId: exec.requestId,
+        userId: exec.userId,
+        isGuest: exec.isGuest,
+        endpoint: '/api/audio/tts',
+        model: CLAVION_MODELS.tts,
+        mode: 'audio_tts',
+        ...extractUsageMeta(response),
+        status: 'failed',
+        durationMs: Date.now() - startedAtMs,
+        errorCategory: 'empty_audio',
+        errorMessage: 'Speech synthesis returned empty audio.',
+      });
       res.status(500).json({ error: 'Speech synthesis returned empty audio.' });
       return;
     }
 
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/audio/tts',
+      model: CLAVION_MODELS.tts,
+      mode: 'audio_tts',
+      ...extractUsageMeta(response),
+      status: 'success',
+      durationMs: Date.now() - startedAtMs,
+    });
     res.json({ audioBase64: base64Audio, mimeType: 'audio/wav' });
   } catch (error) {
     const formatted = formatGeminiError(error);
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/audio/tts',
+      model: CLAVION_MODELS.tts,
+      mode: 'audio_tts',
+      status: 'failed',
+      inputTokens: null,
+      outputTokens: null,
+      usageAvailable: false,
+      durationMs: Date.now() - startedAtMs,
+      errorCategory: `http_${formatted.status}`,
+      errorMessage: formatted.message,
+    });
     res.status(formatted.status).json({ error: formatted.message });
   } finally {
     clearTimeout(timer);
@@ -974,6 +1467,13 @@ router.post('/audio/podcast', async (req: Request, res: Response) => {
     return;
   }
 
+  const exec = await prepareAiExecution(req, CLAVION_MODELS.podcastTts, 'audio_podcast');
+  if (!exec.allowed) {
+    res.status(exec.statusCode).json({ error: exec.error });
+    return;
+  }
+
+  const startedAtMs = Date.now();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new Error('Podcast generation timed out')), 45_000);
 
@@ -1023,6 +1523,21 @@ router.post('/audio/podcast', async (req: Request, res: Response) => {
       .slice(0, 8);
 
     if (validTurns.length < 2) {
+      recordAiUsageEvent({
+        requestId: exec.requestId,
+        userId: exec.userId,
+        isGuest: exec.isGuest,
+        endpoint: '/api/audio/podcast',
+        model: CLAVION_MODELS.podcastTts,
+        mode: 'audio_podcast',
+        status: 'failed',
+        inputTokens: null,
+        outputTokens: null,
+        usageAvailable: false,
+        durationMs: Date.now() - startedAtMs,
+        errorCategory: 'script_structure_error',
+        errorMessage: 'Failed to structure podcast dialogue script.',
+      });
       res.status(500).json({ error: 'Failed to structure podcast dialogue script.' });
       return;
     }
@@ -1067,10 +1582,34 @@ router.post('/audio/podcast', async (req: Request, res: Response) => {
 
     const base64Audio = ttsResp.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
     if (!base64Audio) {
+      recordAiUsageEvent({
+        requestId: exec.requestId,
+        userId: exec.userId,
+        isGuest: exec.isGuest,
+        endpoint: '/api/audio/podcast',
+        model: CLAVION_MODELS.podcastTts,
+        mode: 'audio_podcast',
+        ...extractUsageMeta(ttsResp),
+        status: 'failed',
+        durationMs: Date.now() - startedAtMs,
+        errorCategory: 'empty_audio',
+        errorMessage: 'Podcast synthesis returned empty audio.',
+      });
       res.status(500).json({ error: 'Podcast synthesis returned empty audio.' });
       return;
     }
 
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/audio/podcast',
+      model: CLAVION_MODELS.podcastTts,
+      mode: 'audio_podcast',
+      ...extractUsageMeta(ttsResp),
+      status: 'success',
+      durationMs: Date.now() - startedAtMs,
+    });
     res.json({
       audioBase64: base64Audio,
       mimeType: 'audio/wav',
@@ -1078,10 +1617,239 @@ router.post('/audio/podcast', async (req: Request, res: Response) => {
     });
   } catch (error) {
     const formatted = formatGeminiError(error);
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/audio/podcast',
+      model: CLAVION_MODELS.podcastTts,
+      mode: 'audio_podcast',
+      status: 'failed',
+      inputTokens: null,
+      outputTokens: null,
+      usageAvailable: false,
+      durationMs: Date.now() - startedAtMs,
+      errorCategory: `http_${formatted.status}`,
+      errorMessage: formatted.message,
+    });
     res.status(formatted.status).json({ error: formatted.message });
   } finally {
     clearTimeout(timer);
   }
 });
+
+// 8. Multi-Agent Orchestration Pipeline (Researcher -> Architect/Coder -> Reviewer -> Synthesizer)
+router.post('/agent/orchestrate', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 10, 60_000)) {
+    res.status(429).json({ error: 'Too many multi-agent pipeline requests. Please wait a moment.' });
+    return;
+  }
+
+  const { goal, enableWebResearch } = (req.body || {}) as {
+    goal?: unknown;
+    enableWebResearch?: unknown;
+  };
+  if (typeof goal !== 'string' || !goal.trim() || goal.length > 6000) {
+    res.status(400).json({ error: 'Provide a task goal (1–6000 characters).' });
+    return;
+  }
+
+  const exec = await prepareAiExecution(req, CLAVION_MODELS.primary, 'multi_agent');
+  if (!exec.allowed) {
+    res.status(exec.statusCode).json({ error: exec.error });
+    return;
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  const sendSse = (payload: Record<string, unknown>) => {
+    if (!res.writableEnded) {
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    }
+  };
+
+  const controller = new AbortController();
+  const startedAtMs = Date.now();
+  let clientClosed = false;
+  req.on('close', () => {
+    if (!res.writableEnded) {
+      clientClosed = true;
+      controller.abort(new Error('Client disconnected'));
+    }
+  });
+
+  const ai = getAiClient();
+  let totalIn = 0;
+  let totalOut = 0;
+  let hasUsage = false;
+  let modelUsed: string = CLAVION_MODELS.primary;
+
+  const trackMeta = (resp: unknown) => {
+    const meta = extractUsageMeta(resp);
+    if (meta.usageAvailable) {
+      hasUsage = true;
+      totalIn += meta.inputTokens ?? 0;
+      totalOut += meta.outputTokens ?? 0;
+    }
+  };
+
+  try {
+    // Agent 1: Researcher
+    sendSse({ type: 'agent_stage', agent: 'Researcher', status: 'running' });
+    const researchResp = await generateContentWithModelFallback(
+      CLAVION_FALLBACK_MODELS.primaryChain,
+      (model) =>
+        ai.models.generateContent({
+          model,
+          contents: `Task Goal:\n${goal.trim()}\n\nExtract key facts, technical constraints, proven patterns, and open risks in crisp bullet points.`,
+          config: {
+            abortSignal: controller.signal,
+            systemInstruction:
+              'You are the Researcher Agent in a 4-agent team. Gather accurate facts, constraints, and edge cases concisely.',
+            ...(enableWebResearch ? { tools: [{ googleSearch: {} }] } : {}),
+          },
+        }),
+      (m) => {
+        modelUsed = m;
+      },
+    );
+    trackMeta(researchResp);
+    const researchText = (researchResp.text ?? '').trim();
+    const citations = extractCitationsFromUrls(researchResp);
+    sendSse({ type: 'agent_output', agent: 'Researcher', output: researchText, citations });
+
+    if (clientClosed) return;
+
+    // Agent 2: Coder & Architect
+    sendSse({ type: 'agent_stage', agent: 'Architect', status: 'running' });
+    const buildResp = await generateContentWithModelFallback(
+      CLAVION_FALLBACK_MODELS.primaryChain,
+      (model) =>
+        ai.models.generateContent({
+          model,
+          contents: `Task Goal:\n${goal.trim()}\n\nResearch Findings:\n${researchText.slice(0, 6000)}\n\nProduce a concrete, production-ready technical plan, implementation, or structured deliverable.`,
+          config: {
+            abortSignal: controller.signal,
+            systemInstruction:
+              'You are the Architect & Coder Agent. Deliver concrete implementation steps, clean runnable code/HTML/TS where relevant, and explicit trade-offs.',
+          },
+        }),
+    );
+    trackMeta(buildResp);
+    const buildText = (buildResp.text ?? '').trim();
+    sendSse({ type: 'agent_output', agent: 'Architect', output: buildText });
+
+    if (clientClosed) return;
+
+    // Agent 3: Reviewer
+    sendSse({ type: 'agent_stage', agent: 'Reviewer', status: 'running' });
+    const reviewResp = await generateContentWithModelFallback(
+      CLAVION_FALLBACK_MODELS.liteChain,
+      (model) =>
+        ai.models.generateContent({
+          model,
+          contents: `Goal:\n${goal.trim()}\n\nDraft Solution:\n${buildText.slice(0, 8000)}\n\nAudit strictly for bugs, security risks, ungrounded claims, and missing edge cases. List specific fixes.`,
+          config: {
+            abortSignal: controller.signal,
+            systemInstruction:
+              'You are an adversarial Principal Reviewer Agent. Identify real flaws, edge cases, and corrections concisely.',
+          },
+        }),
+    );
+    trackMeta(reviewResp);
+    const reviewText = (reviewResp.text ?? '').trim();
+    sendSse({ type: 'agent_output', agent: 'Reviewer', output: reviewText });
+
+    if (clientClosed) return;
+
+    // Agent 4: Synthesizer
+    sendSse({ type: 'agent_stage', agent: 'Synthesizer', status: 'running' });
+    const synthResp = await generateContentWithModelFallback(
+      CLAVION_FALLBACK_MODELS.primaryChain,
+      (model) =>
+        ai.models.generateContent({
+          model,
+          contents: `Original Goal:\n${goal.trim()}\n\nResearcher Notes:\n${researchText.slice(0, 4000)}\n\nArchitect Solution:\n${buildText.slice(0, 6000)}\n\nReviewer Critique:\n${reviewText.slice(0, 3000)}\n\nSynthesize the final polished, corrected, verified solution incorporating every valid reviewer fix.`,
+          config: {
+            abortSignal: controller.signal,
+            systemInstruction:
+              'You are the Synthesizer Agent. Merge the work into one authoritative, verified Markdown deliverable.',
+          },
+        }),
+    );
+    trackMeta(synthResp);
+    const finalText = (synthResp.text ?? '').trim();
+
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/agent/orchestrate',
+      model: modelUsed,
+      mode: 'multi_agent',
+      status: 'success',
+      inputTokens: hasUsage ? totalIn : null,
+      outputTokens: hasUsage ? totalOut : null,
+      usageAvailable: hasUsage,
+      durationMs: Date.now() - startedAtMs,
+    });
+
+    sendSse({
+      type: 'agent_done',
+      finalOutput: finalText,
+      citations,
+      usage: hasUsage ? { inputTokens: totalIn, outputTokens: totalOut } : null,
+    });
+  } catch (error) {
+    const formatted = formatGeminiError(error);
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/agent/orchestrate',
+      model: modelUsed,
+      mode: 'multi_agent',
+      status: clientClosed ? 'cancelled' : 'failed',
+      inputTokens: hasUsage ? totalIn : null,
+      outputTokens: hasUsage ? totalOut : null,
+      usageAvailable: hasUsage,
+      durationMs: Date.now() - startedAtMs,
+      errorCategory: clientClosed ? 'client_aborted' : `http_${formatted.status}`,
+      errorMessage: formatted.message,
+    });
+    if (!clientClosed) {
+      sendSse({ type: 'agent_error', error: formatted.message });
+    }
+  } finally {
+    res.end();
+  }
+});
+
+function extractCitationsFromUrls(response: unknown): Array<{ title: string; url: string }> {
+  const c = response as {
+    candidates?: Array<{
+      groundingMetadata?: {
+        groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>;
+      };
+    }>;
+  };
+  const chunks = c?.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+  const seen = new Set<string>();
+  const out: Array<{ title: string; url: string }> = [];
+  for (const item of chunks) {
+    const uri = item?.web?.uri;
+    if (!uri || !/^https?:\/\//i.test(uri) || seen.has(uri)) continue;
+    seen.add(uri);
+    out.push({
+      title: (item.web?.title || uri).slice(0, 180),
+      url: uri.slice(0, 500),
+    });
+  }
+  return out.slice(0, 8);
+}
 
 export default router;

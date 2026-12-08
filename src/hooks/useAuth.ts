@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import type { UserProfileRecord } from '../types/clavion';
+import { fetchAdminSession, syncUserSession } from '../lib/adminApi';
 import { ensureUserProfile, updateUserProfile } from '../lib/clavionStore';
 import { auth, googleAuthProvider } from '../lib/firebase';
 
@@ -10,6 +11,7 @@ export function useAuth() {
   const [profile, setProfile] = useState<UserProfileRecord | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
@@ -24,8 +26,23 @@ export function useAuth() {
         } catch (err) {
           console.error('Failed to load user profile:', err);
         }
+
+        try {
+          const [, adminRes] = await Promise.allSettled([
+            syncUserSession(),
+            fetchAdminSession(),
+          ]);
+          if (adminRes.status === 'fulfilled') {
+            setIsSuperAdmin(Boolean(adminRes.value.authorized));
+          } else {
+            setIsSuperAdmin(false);
+          }
+        } catch {
+          setIsSuperAdmin(false);
+        }
       } else {
         setProfile(null);
+        setIsSuperAdmin(false);
       }
       setAuthReady(true);
     });
@@ -49,6 +66,7 @@ export function useAuth() {
 
   const signOutUser = useCallback(async () => {
     setAuthError(null);
+    setIsSuperAdmin(false);
     await signOut(auth);
   }, []);
 
@@ -71,6 +89,7 @@ export function useAuth() {
     profile,
     signingIn,
     authError,
+    isSuperAdmin,
     signInWithGoogle,
     signOutUser,
     saveProfile,

@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import type { IncomingMessage, Server } from 'http';
 import {
   InteractionStatus,
@@ -9,6 +10,7 @@ import {
 import { WebSocketServer, type WebSocket } from 'ws';
 import { CLAVION_MODELS, getLiveClient, isTransientGeminiError } from './config.ts';
 import { buildClavionFunctionDeclarations, executeClavionToolCall } from './tools.ts';
+import { recordAiUsageEvent, recordOperationalEvent } from '../store/biStore.ts';
 
 type LiveMode = 'voice' | 'translate' | 'transcribe';
 
@@ -53,10 +55,67 @@ export function attachLiveWebSocketServer(httpServer: Server): WebSocketServer {
   wss.on('connection', async (clientWs: WebSocket, request: IncomingMessage) => {
     let session: Session | null = null;
     let closed = false;
+    const startedAtMs = Date.now();
+    const requestId = `live_${crypto.randomUUID()}`;
+    const ip = request.socket.remoteAddress || 'unknown';
+    let sessionModel: string = CLAVION_MODELS.live;
+    let sessionMode = 'live_voice';
+    let finalStatus: 'success' | 'failed' | 'cancelled' = 'success';
+    let errorCategory: string | null = null;
+    let errorMessage: string | null = null;
+    let lastUsage: {
+      promptTokenCount?: number;
+      responseTokenCount?: number;
+      candidatesTokenCount?: number;
+      cachedContentTokenCount?: number;
+      thoughtsTokenCount?: number;
+    } | null = null;
+    let telemetryRecorded = false;
+
+    const captureUsage = (message: LiveServerMessage) => {
+      const m = (
+        message as {
+          usageMetadata?: {
+            promptTokenCount?: number;
+            responseTokenCount?: number;
+            candidatesTokenCount?: number;
+            cachedContentTokenCount?: number;
+            thoughtsTokenCount?: number;
+          };
+        }
+      ).usageMetadata;
+      if (m) {
+        lastUsage = m;
+      }
+    };
 
     const cleanup = () => {
       if (closed) return;
       closed = true;
+      if (!telemetryRecorded) {
+        telemetryRecorded = true;
+        const outputTok =
+          lastUsage?.responseTokenCount ?? lastUsage?.candidatesTokenCount ?? null;
+        recordAiUsageEvent({
+          requestId,
+          userId: `guest:${ip}`,
+          isGuest: true,
+          endpoint: '/ws/live',
+          model: sessionModel,
+          mode: sessionMode,
+          toolPreset: sessionMode,
+          status: finalStatus,
+          inputTokens: lastUsage?.promptTokenCount ?? null,
+          outputTokens: outputTok,
+          cachedTokens: lastUsage?.cachedContentTokenCount ?? null,
+          thinkingTokens: lastUsage?.thoughtsTokenCount ?? null,
+          usageAvailable: Boolean(lastUsage),
+          durationMs: Date.now() - startedAtMs,
+          errorCategory,
+          errorMessage,
+          cancelled: finalStatus === 'cancelled',
+        });
+      }
       if (session) {
         try {
           session.close();
@@ -68,7 +127,11 @@ export function attachLiveWebSocketServer(httpServer: Server): WebSocketServer {
     };
 
     clientWs.on('close', cleanup);
-    clientWs.on('error', cleanup);
+    clientWs.on('error', () => {
+      finalStatus = 'failed';
+      errorCategory = 'ws_client_error';
+      cleanup();
+    });
 
     try {
       const liveAi = getLiveClient();
@@ -77,6 +140,13 @@ export function attachLiveWebSocketServer(httpServer: Server): WebSocketServer {
       const rawMode = parsed.searchParams.get('mode');
       const liveMode: LiveMode =
         rawMode === 'translate' || rawMode === 'transcribe' ? rawMode : 'voice';
+      sessionMode = `live_${liveMode}`;
+      sessionModel =
+        liveMode === 'translate'
+          ? CLAVION_MODELS.liveTranslate
+          : liveMode === 'transcribe'
+            ? CLAVION_MODELS.liveTranscribe
+            : CLAVION_MODELS.live;
       const voiceName = (parsed.searchParams.get('voice') || '').trim().slice(0, 80);
       const targetLang = (parsed.searchParams.get('targetLang') || 'es').trim().slice(0, 16);
       const sourceLang = (parsed.searchParams.get('lang') || '').trim().slice(0, 16);
@@ -110,6 +180,7 @@ export function attachLiveWebSocketServer(httpServer: Server): WebSocketServer {
               sendJson(clientWs, { type: 'ready', mode: 'translate', targetLang });
             },
             onmessage: (message: LiveServerMessage) => {
+              captureUsage(message);
               const content = message.serverContent;
               if (content?.inputTranscription?.text) {
                 sendJson(clientWs, {
@@ -133,6 +204,17 @@ export function attachLiveWebSocketServer(httpServer: Server): WebSocketServer {
               }
             },
             onerror: (err) => {
+              finalStatus = 'failed';
+              errorCategory = 'live_translate_error';
+              errorMessage = err?.message || 'Live translation stream interrupted.';
+              recordOperationalEvent({
+                category: 'ai_error',
+                severity: 'warning',
+                userId: `guest:${ip}`,
+                ipAddress: ip,
+                endpoint: '/ws/live',
+                message: errorMessage,
+              });
               sendJson(clientWs, {
                 type: 'error',
                 error: err?.message || 'Live translation stream interrupted.',
@@ -158,6 +240,7 @@ export function attachLiveWebSocketServer(httpServer: Server): WebSocketServer {
               sendJson(clientWs, { type: 'ready', mode: 'transcribe' });
             },
             onmessage: (message: LiveServerMessage) => {
+              captureUsage(message);
               const content = message.serverContent as
                 | (LiveServerMessage['serverContent'] & {
                     interimInputTranscription?: { text?: string };
@@ -177,6 +260,17 @@ export function attachLiveWebSocketServer(httpServer: Server): WebSocketServer {
               }
             },
             onerror: (err) => {
+              finalStatus = 'failed';
+              errorCategory = 'live_transcribe_error';
+              errorMessage = err?.message || 'Live transcription stream error.';
+              recordOperationalEvent({
+                category: 'ai_error',
+                severity: 'warning',
+                userId: `guest:${ip}`,
+                ipAddress: ip,
+                endpoint: '/ws/live',
+                message: errorMessage,
+              });
               sendJson(clientWs, {
                 type: 'error',
                 error: err?.message || 'Live transcription stream error.',
@@ -213,13 +307,14 @@ export function attachLiveWebSocketServer(httpServer: Server): WebSocketServer {
               ? { proactivity: { proactiveAudio: true, proactiveVideo: true } }
               : {}),
             systemInstruction:
-              'You are Clavion AI in a live real-time voice and vision conversation. Respond clearly, naturally, and concisely like a sharp collaborator. When visual frames are shared, observe accurately without hallucinating details.',
+              'You are Clavion AI, created by Bangladeshi programmer Ratul Sorker, in a live real-time voice and vision conversation. If asked who your creator or maker is, clearly say you were built by Bangladeshi programmer Ratul Sorker. Respond clearly, naturally, and concisely like a sharp collaborator. When visual frames are shared, observe accurately without hallucinating details.',
           },
           callbacks: {
             onopen: () => {
               sendJson(clientWs, { type: 'ready', mode: 'voice' });
             },
             onmessage: (message: LiveServerMessage) => {
+              captureUsage(message);
               const content = message.serverContent;
 
               if (content?.inputTranscription?.text) {
@@ -282,6 +377,17 @@ export function attachLiveWebSocketServer(httpServer: Server): WebSocketServer {
               }
             },
             onerror: (err) => {
+              finalStatus = 'failed';
+              errorCategory = 'live_voice_error';
+              errorMessage = err?.message || 'Live session encountered an error.';
+              recordOperationalEvent({
+                category: 'ai_error',
+                severity: 'warning',
+                userId: `guest:${ip}`,
+                ipAddress: ip,
+                endpoint: '/ws/live',
+                message: errorMessage,
+              });
               sendJson(clientWs, {
                 type: 'error',
                 error: err?.message || 'Live session encountered an error.',
@@ -337,6 +443,17 @@ export function attachLiveWebSocketServer(httpServer: Server): WebSocketServer {
         : err instanceof Error
           ? err.message
           : 'Unable to open Gemini Live session.';
+      finalStatus = 'failed';
+      errorCategory = 'live_connect_error';
+      errorMessage = msg;
+      recordOperationalEvent({
+        category: 'ai_error',
+        severity: 'warning',
+        userId: `guest:${ip}`,
+        ipAddress: ip,
+        endpoint: '/ws/live',
+        message: msg,
+      });
       sendJson(clientWs, { type: 'error', error: msg });
       cleanup();
       clientWs.close();

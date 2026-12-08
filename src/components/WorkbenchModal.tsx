@@ -1,17 +1,23 @@
 import {
+  Bot,
   Check,
   Copy,
   Download,
+  ExternalLink,
   FlaskConical,
   Headphones,
+  Image as ImageIcon,
   Loader2,
   Scale,
   Table2,
   X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ChangeEvent } from 'react';
+import { authFetch } from '../lib/adminApi';
+import type { CitationItem, StreamEvent } from '../types/clavion';
+import { CodeSandboxPanel } from './CodeSandbox';
 
-type LabTab = 'structured' | 'decision' | 'podcast';
+type LabTab = 'structured' | 'decision' | 'podcast' | 'agents' | 'vision_ui';
 type StructuredPreset = 'action_plan' | 'decision_matrix' | 'data_table' | 'code_audit';
 type DecisionQuestionType = 'noul' | 'choice' | 'score';
 
@@ -54,6 +60,27 @@ export function WorkbenchModal({
   const [podAudioB64, setPodAudioB64] = useState<string | null>(null);
   const [podScript, setPodScript] = useState<Array<{ speaker: string; line: string }>>([]);
 
+  // Multi-Agent Pipeline state (Pillar 3)
+  const [agentGoal, setAgentGoal] = useState('');
+  const [agentWebSearch, setAgentWebSearch] = useState(true);
+  const [agentRunning, setAgentRunning] = useState(false);
+  const [activeAgentStage, setActiveAgentStage] = useState<string>('');
+  const [agentSteps, setAgentSteps] = useState<Array<{ agent: string; output: string }>>([]);
+  const [agentFinalOutput, setAgentFinalOutput] = useState('');
+  const [agentCitations, setAgentCitations] = useState<CitationItem[]>([]);
+
+  // Vision UI-to-Code state (Pillar 4 + Pillar 2 Sandbox)
+  const [visionImage, setVisionImage] = useState<{
+    name: string;
+    mimeType: string;
+    size: number;
+    base64: string;
+    previewUrl: string;
+  } | null>(null);
+  const [visionPrompt, setVisionPrompt] = useState('');
+  const [visionLoading, setVisionLoading] = useState(false);
+  const [visionHtml, setVisionHtml] = useState('');
+
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -77,7 +104,7 @@ export function WorkbenchModal({
     setError(null);
     setStructLoading(true);
     try {
-      const res = await fetch('/api/structured', {
+      const res = await authFetch('/api/structured', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ input: structInput, preset: structPreset }),
@@ -108,7 +135,7 @@ export function WorkbenchModal({
         .map((s) => s.trim())
         .filter(Boolean);
 
-      const res = await fetch('/api/decisions/analyze', {
+      const res = await authFetch('/api/decisions/analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -137,7 +164,7 @@ export function WorkbenchModal({
     setError(null);
     setPodLoading(true);
     try {
-      const res = await fetch('/api/audio/podcast', {
+      const res = await authFetch('/api/audio/podcast', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -160,6 +187,163 @@ export function WorkbenchModal({
       setError(err instanceof Error ? err.message : 'Podcast generation failed.');
     } finally {
       setPodLoading(false);
+    }
+  };
+
+  const runAgentPipeline = async () => {
+    if (!agentGoal.trim() || agentRunning) return;
+    setError(null);
+    setAgentRunning(true);
+    setActiveAgentStage('Initializing agent pipeline');
+    setAgentSteps([]);
+    setAgentFinalOutput('');
+    setAgentCitations([]);
+    try {
+      const res = await authFetch('/api/agent/orchestrate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          goal: agentGoal.trim(),
+          enableWebResearch: agentWebSearch,
+        }),
+      });
+      if (!res.ok || !res.body) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || 'Multi-agent pipeline failed.');
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      const handleBlock = (block: string) => {
+        const line = block.split(/\r?\n/).find((l) => l.startsWith('data: '));
+        if (!line) return;
+        const ev = JSON.parse(line.slice(6)) as {
+          type?: string;
+          agent?: string;
+          output?: string;
+          finalOutput?: string;
+          citations?: CitationItem[];
+          error?: string;
+        };
+        if (ev.type === 'agent_stage' && ev.agent) {
+          setActiveAgentStage(`${ev.agent} Agent working…`);
+        } else if (ev.type === 'agent_output' && ev.agent && ev.output) {
+          setAgentSteps((prev) => [...prev, { agent: ev.agent!, output: ev.output! }]);
+          if (ev.citations && ev.citations.length > 0) {
+            setAgentCitations(ev.citations);
+          }
+        } else if (ev.type === 'agent_done') {
+          setAgentFinalOutput(ev.finalOutput || '');
+          if (ev.citations) setAgentCitations(ev.citations);
+          setActiveAgentStage('');
+        } else if (ev.type === 'agent_error') {
+          throw new Error(ev.error || 'Agent execution failed.');
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const parts = buf.split(/\r?\n\r?\n/);
+        buf = parts.pop() || '';
+        for (const p of parts) handleBlock(p);
+      }
+      if (buf.trim()) handleBlock(buf);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Multi-agent pipeline failed.');
+      setActiveAgentStage('');
+    } finally {
+      setAgentRunning(false);
+    }
+  };
+
+  const handleVisionFileSelect = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/') || file.type === 'image/svg+xml') {
+      setError('Upload a PNG, JPG, or WebP UI screenshot or wireframe.');
+      return;
+    }
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Failed to read image.'));
+      reader.readAsDataURL(file);
+    });
+    setVisionImage({
+      name: file.name,
+      mimeType: file.type,
+      size: file.size,
+      base64: dataUrl.split(',')[1] || '',
+      previewUrl: dataUrl,
+    });
+    setError(null);
+  };
+
+  const runVisionUiToCode = async () => {
+    if (!visionImage || visionLoading) return;
+    setError(null);
+    setVisionLoading(true);
+    setVisionHtml('');
+    try {
+      const prompt = [
+        'Convert the attached UI screenshot/wireframe into a clean, responsive, self-contained HTML5 document using inline modern CSS so it renders accurately inside a browser iframe.',
+        'Output ONLY one ```html fenced code block containing the complete HTML document.',
+        visionPrompt.trim() ? `Additional refinements: ${visionPrompt.trim()}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      const res = await authFetch('/api/chat/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt,
+          mode: 'expert',
+          attachments: [
+            {
+              name: visionImage.name,
+              mimeType: visionImage.mimeType,
+              size: visionImage.size,
+              dataBase64: visionImage.base64,
+            },
+          ],
+          history: [],
+          memories: [],
+          customInstructions: '',
+          memoryEnabled: false,
+        }),
+      });
+      if (!res.ok || !res.body) {
+        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errBody.error || 'UI-to-Code synthesis failed.');
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      let rawText = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const blocks = buf.split(/\r?\n\r?\n/);
+        buf = blocks.pop() || '';
+        for (const block of blocks) {
+          const line = block.split(/\r?\n/).find((l) => l.startsWith('data: '));
+          if (!line) continue;
+          const ev = JSON.parse(line.slice(6)) as StreamEvent;
+          if (ev.type === 'token' && ev.text) rawText += ev.text;
+          if (ev.type === 'error') throw new Error(ev.error || 'UI generation error.');
+        }
+      }
+      const htmlMatch = /```(?:html|htm)?\s*([\s\S]*?)```/i.exec(rawText);
+      setVisionHtml((htmlMatch ? htmlMatch[1] : rawText).trim());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'UI-to-Code synthesis failed.');
+    } finally {
+      setVisionLoading(false);
     }
   };
 
@@ -207,6 +391,8 @@ export function WorkbenchModal({
             [
               { id: 'structured', label: 'Structured Extractor', icon: <Table2 className="w-3.5 h-3.5" /> },
               { id: 'decision', label: 'Decision Calibrator', icon: <Scale className="w-3.5 h-3.5" /> },
+              { id: 'agents', label: 'Multi-Agent Team', icon: <Bot className="w-3.5 h-3.5" /> },
+              { id: 'vision_ui', label: 'UI-to-Code Vision', icon: <ImageIcon className="w-3.5 h-3.5" /> },
               { id: 'podcast', label: 'Audio Overview', icon: <Headphones className="w-3.5 h-3.5" /> },
             ] as const
           ).map((item) => {
@@ -467,6 +653,146 @@ export function WorkbenchModal({
                       ))}
                     </div>
                   )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === 'agents' && (
+            <div className="space-y-3">
+              <textarea
+                value={agentGoal}
+                onChange={(e) => setAgentGoal(e.target.value)}
+                rows={3}
+                placeholder="Describe a complex engineering, research, or product task for the 4-agent pipeline (Researcher -> Architect -> Reviewer -> Synthesizer)..."
+                className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-3 text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-2 text-xs text-[var(--clavion-ink-muted)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={agentWebSearch}
+                    onChange={(e) => setAgentWebSearch(e.target.checked)}
+                    className="rounded border-[var(--clavion-border)]"
+                  />
+                  <span>Enable live Google Search for Researcher Agent</span>
+                </label>
+
+                <button
+                  type="button"
+                  disabled={agentRunning || !agentGoal.trim()}
+                  onClick={() => void runAgentPipeline()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:opacity-50 text-[var(--clavion-accent-contrast)] text-xs font-medium cursor-pointer"
+                >
+                  {agentRunning && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{agentRunning ? activeAgentStage || 'Running Pipeline…' : 'Run 4-Agent Pipeline'}</span>
+                </button>
+              </div>
+
+              {agentSteps.length > 0 && (
+                <div className="space-y-2">
+                  {agentSteps.map((step, i) => (
+                    <details
+                      key={`${step.agent}_${i}`}
+                      className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)]"
+                    >
+                      <summary className="px-3.5 py-2.5 text-xs font-semibold text-[var(--clavion-ink)] cursor-pointer">
+                        {step.agent} Agent Output
+                      </summary>
+                      <pre className="px-3.5 pb-3 pt-1 border-t border-[var(--clavion-border)] text-xs whitespace-pre-wrap font-sans text-[var(--clavion-ink-muted)]">
+                        {step.output}
+                      </pre>
+                    </details>
+                  ))}
+                </div>
+              )}
+
+              {agentFinalOutput && (
+                <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-2.5">
+                  <div className="text-xs font-semibold text-[var(--clavion-ink)]">
+                    Synthesizer Final Verified Deliverable
+                  </div>
+                  <div className="text-xs whitespace-pre-wrap leading-relaxed text-[var(--clavion-ink-muted)]">
+                    {agentFinalOutput}
+                  </div>
+                  {agentCitations.length > 0 && (
+                    <div className="pt-2 border-t border-[var(--clavion-border)] flex flex-wrap gap-2">
+                      {agentCitations.map((c, idx) => (
+                        <a
+                          key={idx}
+                          href={c.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] text-[var(--clavion-accent-ink)] hover:underline"
+                        >
+                          <span>{c.title}</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === 'vision_ui' && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium cursor-pointer">
+                  <ImageIcon className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
+                  <span>{visionImage ? 'Change Screenshot' : 'Upload Wireframe / Screenshot'}</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(e) => void handleVisionFileSelect(e)}
+                    className="hidden"
+                  />
+                </label>
+                {visionImage && (
+                  <span className="text-xs text-[var(--clavion-ink-muted)] truncate max-w-[260px]">
+                    {visionImage.name}
+                  </span>
+                )}
+              </div>
+
+              {visionImage && (
+                <img
+                  src={visionImage.previewUrl}
+                  alt="Uploaded wireframe preview"
+                  referrerPolicy="no-referrer"
+                  className="max-h-40 rounded-xl border border-[var(--clavion-border)] object-contain bg-[var(--clavion-bg)]"
+                />
+              )}
+
+              <input
+                type="text"
+                value={visionPrompt}
+                onChange={(e) => setVisionPrompt(e.target.value)}
+                placeholder="Optional style or interactive instructions (e.g. 'Use dark slate cards and responsive grid')"
+                className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
+              />
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={!visionImage || visionLoading}
+                  onClick={() => void runVisionUiToCode()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:opacity-50 text-[var(--clavion-accent-contrast)] text-xs font-medium cursor-pointer"
+                >
+                  {visionLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{visionLoading ? 'Synthesizing UI…' : 'Generate & Preview Live UI'}</span>
+                </button>
+              </div>
+
+              {visionHtml && (
+                <div className="rounded-xl border border-[var(--clavion-border)] overflow-hidden">
+                  <CodeSandboxPanel
+                    kind="html"
+                    code={visionHtml}
+                    onClose={() => setVisionHtml('')}
+                  />
                 </div>
               )}
             </div>

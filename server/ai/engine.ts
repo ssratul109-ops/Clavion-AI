@@ -31,6 +31,19 @@ export interface MemoryContextItem {
   category: MemoryCategory;
 }
 
+export interface OrchestrationTelemetry {
+  model: string;
+  resolvedMode: IntelligenceMode;
+  status: 'success' | 'failed' | 'cancelled';
+  inputTokens: number | null;
+  outputTokens: number | null;
+  cachedTokens: number | null;
+  thinkingTokens: number | null;
+  usageAvailable: boolean;
+  errorCategory?: string;
+  errorMessage?: string;
+}
+
 export interface OrchestrationRequest {
   prompt: string;
   mode: IntelligenceMode;
@@ -43,6 +56,7 @@ export interface OrchestrationRequest {
   userLocation?: { latitude: number; longitude: number };
   thinkingOverride?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
   signal?: AbortSignal;
+  onTelemetry?: (telemetry: OrchestrationTelemetry) => void;
 }
 
 interface IntentClassification {
@@ -50,6 +64,28 @@ interface IntentClassification {
   complexity: 'low' | 'medium' | 'high';
   needsWebSearch: boolean;
   recommendedMode: IntelligenceMode;
+}
+
+export const CLAVION_CREATOR_NAME = 'Ratul Sorker';
+export const CLAVION_CREATOR_IMAGE_PATH = '/assets/aistudio/1778423399229_d4ce1609.png';
+
+export function isCreatorInquiryPrompt(prompt: string): boolean {
+  const lower = prompt.toLowerCase().trim();
+  if (!lower) return false;
+
+  const patterns: RegExp[] = [
+    /\b(who\s+(made|created|built|developed|programmed|designed|owns|founded)\s+(you|clavion(\s+ai)?))\b/i,
+    /\b(who\s+is\s+(your|clavion('?s)?)\s+(creator|maker|developer|programmer|founder|author|owner|builder))\b/i,
+    /\b(tomar|tumar|apnar|toder)\s*(nirmata|nirmita|creator|malik|founder|developer)\s*(ke|k|who)?\b/i,
+    /\b(nirmata|nirmita)\s*ke\b/i,
+    /\b(tomake|toke|apnake|clavion(?:\s+ai)?(?:\s*ke)?)\s*ke\s*(baniyeche|banayse|banalo|toiri\s*koreche|create\s*koreche|developed|made)\b/i,
+    /\bke\s*(baniyeche|banayse|toiri\s*koreche)\s*(tomake|toke|apnake|clavion)\b/i,
+    /(তোমার|আপনার|তোর)\s*(নির্মাতা|স্রষ্টা|প্রতিষ্ঠাতা|ডেভেলপার|মালিক)\s*(কে|কারা)/,
+    /(তোমাকে|তোকে|আপনাকে|ক্ল্যাভিওনকে)\s*কে\s*(বানিয়েছে|বানিয়েছে|তৈরি\s*করেছে|গড়েছে|গড়েছে)/,
+    /নির্মাতা\s*কে/,
+  ];
+
+  return patterns.some((re) => re.test(lower));
 }
 
 const URL_REGEX = /https?:\/\/[^\s<>"{}|\\^`[\]]+/gi;
@@ -99,13 +135,12 @@ export function extractUrls(text: string): string[] {
   return Array.from(new Set(valid)).slice(0, 10);
 }
 
-function tokenizeKeywords(text: string): Set<string> {
-  const tokens = text
+function tokenizeTerms(text: string): string[] {
+  return text
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
     .filter((w) => w.length >= 3 && !STOP_WORDS.has(w));
-  return new Set(tokens);
 }
 
 export function selectRelevantMemories(
@@ -122,24 +157,52 @@ export function selectRelevantMemories(
       .filter((t) => t.role === 'user')
       .map((t) => t.content.slice(0, 400)),
   ].join(' ');
-  const queryTokens = tokenizeKeywords(contextText);
+  const queryTerms = new Set(tokenizeTerms(contextText));
+
+  // BM25-weighted retrieval over saved long-term memory items
+  const docTokens = memories.map((m) => tokenizeTerms(m.content));
+  const avgDocLen =
+    docTokens.reduce((sum, list) => sum + list.length, 0) / Math.max(1, docTokens.length);
+  const docFreq = new Map<string, number>();
+  for (const tokens of docTokens) {
+    const unique = new Set(tokens);
+    for (const term of unique) {
+      docFreq.set(term, (docFreq.get(term) ?? 0) + 1);
+    }
+  }
+
+  const N = memories.length;
+  const k1 = 1.2;
+  const b = 0.75;
 
   const scored = memories.map((mem, idx) => {
-    const memTokens = tokenizeKeywords(mem.content);
+    const terms = docTokens[idx];
+    const tfMap = new Map<string, number>();
+    for (const term of terms) {
+      tfMap.set(term, (tfMap.get(term) ?? 0) + 1);
+    }
+
+    let bm25 = 0;
     let overlap = 0;
-    for (const tok of memTokens) {
-      if (queryTokens.has(tok)) overlap += 1;
+    for (const qTerm of queryTerms) {
+      const tf = tfMap.get(qTerm) ?? 0;
+      if (tf === 0) continue;
+      overlap += 1;
+      const df = docFreq.get(qTerm) ?? 0;
+      const idf = Math.log(1 + (N - df + 0.5) / (df + 0.5));
+      const denom = tf + k1 * (1 - b + b * (terms.length / Math.max(1, avgDocLen)));
+      bm25 += idf * ((tf * (k1 + 1)) / Math.max(0.01, denom));
     }
 
     const baseWeight =
-      mem.category === 'style' || mem.category === 'preference' ? 1.5 : 0.25;
-    const recencyBonus = Math.max(0, 0.2 - idx * 0.01);
-    const score = overlap * 3 + baseWeight + recencyBonus;
+      mem.category === 'style' || mem.category === 'preference' ? 1.35 : 0.2;
+    const recencyBonus = Math.max(0, 0.25 - idx * 0.01);
+    const score = bm25 * 2.5 + baseWeight + recencyBonus;
 
     return { mem, overlap, score };
   });
 
-  scored.sort((a, b) => b.score - a.score);
+  scored.sort((a, bScore) => bScore.score - a.score);
 
   return scored
     .filter((entry) => {
@@ -232,6 +295,15 @@ function fastClassifyIntent(prompt: string, hasAttachments: boolean): IntentClas
     return {
       intent: 'document review',
       complexity: 'medium',
+      needsWebSearch: false,
+      recommendedMode: 'auto',
+    };
+  }
+
+  if (isCreatorInquiryPrompt(prompt)) {
+    return {
+      intent: 'creator identity',
+      complexity: 'low',
       needsWebSearch: false,
       recommendedMode: 'auto',
     };
@@ -394,6 +466,7 @@ function buildSystemInstruction(params: {
 
   const sections: string[] = [
     `You are Clavion AI, an exceptionally capable, clear-thinking, all-in-one intelligence assistant. Current date: ${currentDate}.`,
+    `Creator Identity Rule: Your creator is Bangladeshi programmer **${CLAVION_CREATOR_NAME}** (রাতুল সরকার). Whenever anyone asks who your creator/maker/developer is (e.g., "তোমার নির্মাতা কে?", "tomar nirmata ke", or "who created/made you"), clearly state that you were created by Bangladeshi programmer **${CLAVION_CREATOR_NAME}** (matching the user's language) and always include his portrait image using this exact Markdown syntax: ![${CLAVION_CREATOR_NAME}](${CLAVION_CREATOR_IMAGE_PATH})`,
     'Core Epistemic Standards:',
     '- Be direct, structured, accurate, and genuinely helpful.',
     depthRule,
@@ -428,12 +501,22 @@ function buildSystemInstruction(params: {
     );
   }
 
+  sections.push(
+    'Interactive Sandbox Rule: When generating standalone UI mockups, visualizations, or browser demos, prefer clean self-contained ```html``` or ```svg``` fenced code blocks (or ```csv``` for tabular data) so the user can preview/chart them live in Clavion Sandbox.',
+  );
+
+  if (params.resolvedMode === 'deep_think' || params.resolvedMode === 'expert') {
+    sections.push(
+      'Deep Verification & Reflection Standard: Before finalizing complex logic, math, or architecture, compare at least two plausible approaches, verify boundary/failure cases, and resolve any internal contradiction before writing the final answer.',
+    );
+  }
+
   if (params.includeBrief) {
     sections.push(
       [
         'Structured Analysis Brief:',
         'Before your main answer, output a concise analysis brief wrapped strictly inside <clavion_brief> and </clavion_brief> tags.',
-        'Inside <clavion_brief>, provide 2 to 4 crisp bullet points summarizing your problem decomposition, key assumptions, and evidence criteria (maximum 90 words total; do NOT dump raw chain-of-thought).',
+        'Inside <clavion_brief>, provide 2 to 4 crisp bullet points summarizing your problem decomposition, competing paths evaluated, and verification criteria (maximum 95 words total; do NOT dump raw chain-of-thought).',
         'Immediately after </clavion_brief>, write your complete main response in Markdown.',
       ].join('\n'),
     );
@@ -884,229 +967,331 @@ export async function runClavionStream(
 
   let lastError: unknown;
   let completedStream = false;
+  let activeModelUsed: string = CLAVION_FALLBACK_MODELS.primaryChain[0];
+  let totalInputTokens = 0;
+  let totalOutputTokens = 0;
+  let totalCachedTokens = 0;
+  let totalThinkingTokens = 0;
+  let hasUsageMetadata = false;
+  let telemetryDispatched = false;
 
-  for (let i = 0; i < attempts.length; i++) {
-    const attempt = attempts[i];
-    if (request.signal?.aborted) return;
+  const dispatchTelemetry = (
+    status: 'success' | 'failed' | 'cancelled',
+    errorCategory?: string,
+    errorMessage?: string,
+  ) => {
+    if (telemetryDispatched || !request.onTelemetry) return;
+    telemetryDispatched = true;
+    request.onTelemetry({
+      model: activeModelUsed,
+      resolvedMode,
+      status,
+      inputTokens: hasUsageMetadata ? totalInputTokens : null,
+      outputTokens: hasUsageMetadata ? totalOutputTokens : null,
+      cachedTokens: hasUsageMetadata ? totalCachedTokens : null,
+      thinkingTokens: hasUsageMetadata ? totalThinkingTokens : null,
+      usageAvailable: hasUsageMetadata,
+      errorCategory,
+      errorMessage,
+    });
+  };
 
-    if (attempt.backoffMs > 0) {
-      await sleepWithSignal(attempt.backoffMs, request.signal);
-      if (request.signal?.aborted) return;
-    }
+  try {
+    for (let i = 0; i < attempts.length; i++) {
+      const attempt = attempts[i];
+      if (request.signal?.aborted) {
+        dispatchTelemetry('cancelled', 'client_aborted', 'Request cancelled before model call.');
+        return;
+      }
 
-    let emittedAnyOutput = false;
-    const conversationContents: Content[] = [...baseContents];
-    const attemptTools = attempt.includeFunctions
-      ? tools
-      : tools.filter((t) => !('functionDeclarations' in t));
-    const effectiveThinkingLevel = clampThinkingLevelForModel(attempt.model, thinkingLevel);
-
-    try {
-      // Up to 4 sequential function-calling turns per user message
-      for (let toolRound = 0; toolRound < 4; toolRound++) {
-        if (request.signal?.aborted) return;
-
-        const stream = await ai.models.generateContentStream({
-          model: attempt.model,
-          contents: conversationContents,
-          config: {
-            ...(request.signal ? { abortSignal: request.signal } : {}),
-            systemInstruction,
-            ...(attempt.useThinking ? { thinkingConfig: { thinkingLevel: effectiveThinkingLevel } } : {}),
-            ...(attemptTools.length > 0 ? { tools: attemptTools } : {}),
-            ...(toolConfig && attemptTools.length > 0 ? { toolConfig } : {}),
-          },
-        });
-
-        const roundModelParts: Part[] = [];
-        const roundFunctionCalls: Array<{ id?: string; name: string; args?: Record<string, unknown> }> = [];
-
-        for await (const chunk of stream) {
-          if (request.signal?.aborted) break;
-
-          const newCitations = extractCitationsFromChunk(chunk, seenUrls);
-          if (newCitations.length > 0) {
-            allCitations.push(...newCitations);
-            emit({ type: 'citations', citations: allCitations.slice(0, 12) });
-          }
-
-          const newPlaces = extractPlacesFromChunk(chunk, seenPlaceUrls);
-          if (newPlaces.length > 0) {
-            allPlaces.push(...newPlaces);
-            emit({ type: 'places', places: allPlaces.slice(0, 10) });
-          }
-
-          const candidateParts = chunk.candidates?.[0]?.content?.parts ?? [];
-          for (const part of candidateParts) {
-            roundModelParts.push(part);
-
-            const pAny = part as {
-              executableCode?: { language?: string; code?: string };
-              codeExecutionResult?: { outcome?: string; output?: string };
-              functionCall?: { id?: string; name?: string; args?: Record<string, unknown> };
-            };
-
-            if (pAny.executableCode?.code) {
-              emittedAnyOutput = true;
-              activeCodeBlock = {
-                language: pAny.executableCode.language || 'PYTHON',
-                code: pAny.executableCode.code,
-              };
-              emit({ type: 'stage', stage: 'Executing verified Python code' });
-              emit({ type: 'code_exec', codeExec: activeCodeBlock });
-            }
-
-            if (pAny.codeExecutionResult) {
-              emittedAnyOutput = true;
-              const updated: CodeExecutionBlock = {
-                language: activeCodeBlock?.language || 'PYTHON',
-                code: activeCodeBlock?.code || '',
-                outcome: pAny.codeExecutionResult.outcome || 'OUTCOME_OK',
-                output: pAny.codeExecutionResult.output || '',
-              };
-              activeCodeBlock = updated;
-              emit({ type: 'code_exec', codeExec: updated });
-            }
-
-            if (pAny.functionCall?.name) {
-              roundFunctionCalls.push({
-                id: pAny.functionCall.id,
-                name: pAny.functionCall.name,
-                args: pAny.functionCall.args,
-              });
-            }
-          }
-
-          const piece = chunk.text ?? '';
-          if (!piece) continue;
-
-          if (briefResolved) {
-            emittedAnyOutput = true;
-            fullAnswer += piece;
-            emit({ type: 'token', text: piece });
-            continue;
-          }
-
-          rawBuffer += piece;
-
-          if (!rawBuffer.includes(OPEN_TAG)) {
-            const trimmedLead = rawBuffer.trimStart();
-            if (
-              trimmedLead.length >= OPEN_TAG.length &&
-              !OPEN_TAG.startsWith(trimmedLead.slice(0, OPEN_TAG.length))
-            ) {
-              briefResolved = true;
-              emittedAnyOutput = true;
-              fullAnswer += rawBuffer;
-              emit({ type: 'token', text: rawBuffer });
-              rawBuffer = '';
-            }
-            continue;
-          }
-
-          const closeIndex = rawBuffer.indexOf(CLOSE_TAG);
-          if (closeIndex !== -1) {
-            const openIndex = rawBuffer.indexOf(OPEN_TAG);
-            const briefText = rawBuffer.slice(openIndex + OPEN_TAG.length, closeIndex).trim();
-            const remainder = rawBuffer.slice(closeIndex + CLOSE_TAG.length).replace(/^\s+/, '');
-            briefResolved = true;
-            rawBuffer = '';
-            if (briefText) {
-              emittedAnyOutput = true;
-              emit({ type: 'brief', text: briefText.slice(0, 2000) });
-            }
-            if (remainder) {
-              emittedAnyOutput = true;
-              fullAnswer += remainder;
-              emit({ type: 'token', text: remainder });
-            }
-          }
+      if (attempt.backoffMs > 0) {
+        await sleepWithSignal(attempt.backoffMs, request.signal);
+        if (request.signal?.aborted) {
+          dispatchTelemetry('cancelled', 'client_aborted', 'Request cancelled during retry backoff.');
+          return;
         }
+      }
 
-        if (roundFunctionCalls.length === 0 || toolRound === 3) {
-          break;
-        }
+      activeModelUsed = attempt.model;
+      let emittedAnyOutput = false;
+      const conversationContents: Content[] = [...baseContents];
+      const attemptTools = attempt.includeFunctions
+        ? tools
+        : tools.filter((t) => !('functionDeclarations' in t));
+      const effectiveThinkingLevel = clampThinkingLevelForModel(attempt.model, thinkingLevel);
 
-        // Preserve full model turn parts (including thoughtSignature / server-side tool invocations)
-        conversationContents.push({
-          role: 'model',
-          parts: roundModelParts,
-        });
+      try {
+        // Up to 4 sequential function-calling turns per user message
+        for (let toolRound = 0; toolRound < 4; toolRound++) {
+          if (request.signal?.aborted) {
+            dispatchTelemetry('cancelled', 'client_aborted', 'Stream aborted by client.');
+            return;
+          }
 
-        const responseParts: Part[] = [];
-        for (const call of roundFunctionCalls) {
-          emit({ type: 'stage', stage: `Running tool: ${call.name}` });
-          const outcome = executeClavionToolCall(call.name, call.args, request.memories);
-          emit({
-            type: 'tool_call',
-            toolCall: { name: call.name, summary: outcome.summary },
-          });
-          responseParts.push({
-            functionResponse: {
-              id: call.id,
-              name: call.name,
-              response: outcome.payload,
+          const stream = await ai.models.generateContentStream({
+            model: attempt.model,
+            contents: conversationContents,
+            config: {
+              ...(request.signal ? { abortSignal: request.signal } : {}),
+              systemInstruction,
+              ...(attempt.useThinking ? { thinkingConfig: { thinkingLevel: effectiveThinkingLevel } } : {}),
+              ...(attemptTools.length > 0 ? { tools: attemptTools } : {}),
+              ...(toolConfig && attemptTools.length > 0 ? { toolConfig } : {}),
             },
           });
+
+          const roundModelParts: Part[] = [];
+          const roundFunctionCalls: Array<{ id?: string; name: string; args?: Record<string, unknown> }> = [];
+          let roundUsage: {
+            promptTokenCount?: number;
+            candidatesTokenCount?: number;
+            cachedContentTokenCount?: number;
+            thoughtsTokenCount?: number;
+          } | null = null;
+
+          for await (const chunk of stream) {
+            const meta = (
+              chunk as {
+                usageMetadata?: {
+                  promptTokenCount?: number;
+                  candidatesTokenCount?: number;
+                  cachedContentTokenCount?: number;
+                  thoughtsTokenCount?: number;
+                };
+              }
+            ).usageMetadata;
+            if (meta) {
+              roundUsage = meta;
+            }
+
+            if (request.signal?.aborted) break;
+
+            const newCitations = extractCitationsFromChunk(chunk, seenUrls);
+            if (newCitations.length > 0) {
+              allCitations.push(...newCitations);
+              emit({ type: 'citations', citations: allCitations.slice(0, 12) });
+            }
+
+            const newPlaces = extractPlacesFromChunk(chunk, seenPlaceUrls);
+            if (newPlaces.length > 0) {
+              allPlaces.push(...newPlaces);
+              emit({ type: 'places', places: allPlaces.slice(0, 10) });
+            }
+
+            const candidateParts = chunk.candidates?.[0]?.content?.parts ?? [];
+            for (const part of candidateParts) {
+              roundModelParts.push(part);
+
+              const pAny = part as {
+                executableCode?: { language?: string; code?: string };
+                codeExecutionResult?: { outcome?: string; output?: string };
+                functionCall?: { id?: string; name?: string; args?: Record<string, unknown> };
+              };
+
+              if (pAny.executableCode?.code) {
+                emittedAnyOutput = true;
+                activeCodeBlock = {
+                  language: pAny.executableCode.language || 'PYTHON',
+                  code: pAny.executableCode.code,
+                };
+                emit({ type: 'stage', stage: 'Executing verified Python code' });
+                emit({ type: 'code_exec', codeExec: activeCodeBlock });
+              }
+
+              if (pAny.codeExecutionResult) {
+                emittedAnyOutput = true;
+                const updated: CodeExecutionBlock = {
+                  language: activeCodeBlock?.language || 'PYTHON',
+                  code: activeCodeBlock?.code || '',
+                  outcome: pAny.codeExecutionResult.outcome || 'OUTCOME_OK',
+                  output: pAny.codeExecutionResult.output || '',
+                };
+                activeCodeBlock = updated;
+                emit({ type: 'code_exec', codeExec: updated });
+              }
+
+              if (pAny.functionCall?.name) {
+                roundFunctionCalls.push({
+                  id: pAny.functionCall.id,
+                  name: pAny.functionCall.name,
+                  args: pAny.functionCall.args,
+                });
+              }
+            }
+
+            const piece = chunk.text ?? '';
+            if (!piece) continue;
+
+            if (briefResolved) {
+              emittedAnyOutput = true;
+              fullAnswer += piece;
+              emit({ type: 'token', text: piece });
+              continue;
+            }
+
+            rawBuffer += piece;
+
+            if (!rawBuffer.includes(OPEN_TAG)) {
+              const trimmedLead = rawBuffer.trimStart();
+              if (
+                trimmedLead.length >= OPEN_TAG.length &&
+                !OPEN_TAG.startsWith(trimmedLead.slice(0, OPEN_TAG.length))
+              ) {
+                briefResolved = true;
+                emittedAnyOutput = true;
+                fullAnswer += rawBuffer;
+                emit({ type: 'token', text: rawBuffer });
+                rawBuffer = '';
+              }
+              continue;
+            }
+
+            const closeIndex = rawBuffer.indexOf(CLOSE_TAG);
+            if (closeIndex !== -1) {
+              const openIndex = rawBuffer.indexOf(OPEN_TAG);
+              const briefText = rawBuffer.slice(openIndex + OPEN_TAG.length, closeIndex).trim();
+              const remainder = rawBuffer.slice(closeIndex + CLOSE_TAG.length).replace(/^\s+/, '');
+              briefResolved = true;
+              rawBuffer = '';
+              if (briefText) {
+                emittedAnyOutput = true;
+                emit({ type: 'brief', text: briefText.slice(0, 2000) });
+              }
+              if (remainder) {
+                emittedAnyOutput = true;
+                fullAnswer += remainder;
+                emit({ type: 'token', text: remainder });
+              }
+            }
+          }
+
+          if (roundUsage) {
+            hasUsageMetadata = true;
+            totalInputTokens += roundUsage.promptTokenCount ?? 0;
+            totalOutputTokens += roundUsage.candidatesTokenCount ?? 0;
+            totalCachedTokens += roundUsage.cachedContentTokenCount ?? 0;
+            totalThinkingTokens += roundUsage.thoughtsTokenCount ?? 0;
+          }
+
+          if (roundFunctionCalls.length === 0 || toolRound === 3) {
+            break;
+          }
+
+          // Preserve full model turn parts (including thoughtSignature / server-side tool invocations)
+          conversationContents.push({
+            role: 'model',
+            parts: roundModelParts,
+          });
+
+          const responseParts: Part[] = [];
+          for (const call of roundFunctionCalls) {
+            emit({ type: 'stage', stage: `Running tool: ${call.name}` });
+            const outcome = executeClavionToolCall(call.name, call.args, request.memories);
+            emit({
+              type: 'tool_call',
+              toolCall: { name: call.name, summary: outcome.summary },
+            });
+            responseParts.push({
+              functionResponse: {
+                id: call.id,
+                name: call.name,
+                response: outcome.payload,
+              },
+            });
+          }
+
+          conversationContents.push({
+            role: 'user',
+            parts: responseParts,
+          });
         }
 
-        conversationContents.push({
-          role: 'user',
-          parts: responseParts,
-        });
+        completedStream = true;
+        break;
+      } catch (err) {
+        lastError = err;
+        const canRetryOrFallback =
+          !emittedAnyOutput &&
+          !request.signal?.aborted &&
+          i < attempts.length - 1 &&
+          isTransientGeminiError(err);
+        if (!canRetryOrFallback) {
+          throw err;
+        }
+        rawBuffer = '';
+        briefResolved = !includeBrief;
       }
+    }
 
-      completedStream = true;
-      break;
-    } catch (err) {
-      lastError = err;
-      const canRetryOrFallback =
-        !emittedAnyOutput &&
-        !request.signal?.aborted &&
-        i < attempts.length - 1 &&
-        isTransientGeminiError(err);
-      if (!canRetryOrFallback) {
-        throw err;
+    if (!completedStream && lastError) {
+      throw lastError;
+    }
+
+    if (request.signal?.aborted) {
+      dispatchTelemetry('cancelled', 'client_aborted', 'Stream aborted by client.');
+      return;
+    }
+
+    if (!briefResolved && rawBuffer) {
+      const cleaned = rawBuffer.replace(OPEN_TAG, '').replace(CLOSE_TAG, '').trimStart();
+      if (cleaned) {
+        fullAnswer += cleaned;
+        emit({ type: 'token', text: cleaned });
       }
-      rawBuffer = '';
-      briefResolved = !includeBrief;
     }
-  }
 
-  if (!completedStream && lastError) {
-    throw lastError;
-  }
-
-  if (request.signal?.aborted) return;
-
-  if (!briefResolved && rawBuffer) {
-    const cleaned = rawBuffer.replace(OPEN_TAG, '').replace(CLOSE_TAG, '').trimStart();
-    if (cleaned) {
-      fullAnswer += cleaned;
-      emit({ type: 'token', text: cleaned });
+    if (isCreatorInquiryPrompt(request.prompt) && !fullAnswer.includes(CLAVION_CREATOR_IMAGE_PATH)) {
+      const hasCreatorName = /ratul\s*sorker|রাতুল\s*সরকার/i.test(fullAnswer);
+      const creatorAppend = hasCreatorName
+        ? `\n\n![${CLAVION_CREATOR_NAME}](${CLAVION_CREATOR_IMAGE_PATH})`
+        : `\n\nআমার নির্মাতা হলেন বাংলাদেশি প্রোগ্রামার **${CLAVION_CREATOR_NAME}**।\n\n![${CLAVION_CREATOR_NAME}](${CLAVION_CREATOR_IMAGE_PATH})`;
+      fullAnswer += creatorAppend;
+      emit({ type: 'token', text: creatorAppend });
     }
-  }
 
-  if (request.memoryEnabled && fullAnswer.length > 0) {
-    const suggestion = await detectMemoryCandidate(
-      request.prompt,
-      fullAnswer,
-      request.memories,
-      request.signal,
-    );
-    if (suggestion && !request.signal?.aborted) {
-      emit({ type: 'memory_suggestion', memorySuggestion: suggestion });
+    if (request.memoryEnabled && fullAnswer.length > 0) {
+      const suggestion = await detectMemoryCandidate(
+        request.prompt,
+        fullAnswer,
+        request.memories,
+        request.signal,
+      );
+      if (suggestion && !request.signal?.aborted) {
+        emit({ type: 'memory_suggestion', memorySuggestion: suggestion });
+      }
     }
-  }
 
-  if (!request.signal?.aborted) {
-    emit({
-      type: 'done',
-      intent: detectedIntent,
-      resolvedMode,
-      citations: allCitations.slice(0, 12),
-      places: allPlaces.slice(0, 10),
-    });
+    if (!request.signal?.aborted) {
+      dispatchTelemetry('success');
+      emit({
+        type: 'done',
+        intent: detectedIntent,
+        resolvedMode,
+        citations: allCitations.slice(0, 12),
+        places: allPlaces.slice(0, 10),
+      });
+    } else {
+      dispatchTelemetry('cancelled', 'client_aborted', 'Stream cancelled before completion.');
+    }
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const isAbort =
+      Boolean(request.signal?.aborted) ||
+      rawMsg.includes('AbortError') ||
+      rawMsg.includes('Client disconnected');
+    if (isAbort) {
+      dispatchTelemetry('cancelled', 'client_aborted', rawMsg);
+      return;
+    }
+    const category = rawMsg.includes('RESOURCE_EXHAUSTED') || rawMsg.includes('429')
+      ? 'gemini_rate_limit'
+      : rawMsg.includes('PERMISSION_DENIED') || rawMsg.includes('403')
+        ? 'gemini_auth_error'
+        : rawMsg.includes('UNAVAILABLE') || rawMsg.includes('503')
+          ? 'gemini_unavailable'
+          : 'gemini_error';
+    dispatchTelemetry('failed', category, rawMsg.slice(0, 400));
+    throw err;
   }
 }
 

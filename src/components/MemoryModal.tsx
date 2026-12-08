@@ -1,6 +1,7 @@
 import { Check, Loader2, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { MemoryCategory, MemoryItemRecord } from '../types/clavion';
+import { authFetch } from '../lib/adminApi';
 
 const CATEGORIES: Array<{ id: MemoryCategory; label: string }> = [
   { id: 'preference', label: 'Preference' },
@@ -92,7 +93,7 @@ export function MemoryModal({
     setSemanticLoading(true);
     try {
       const targetMemories = memories.slice(0, 60);
-      const res = await fetch('/api/embeddings', {
+      const res = await authFetch('/api/embeddings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

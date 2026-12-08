@@ -3,6 +3,7 @@ import { Check, Copy } from 'lucide-react';
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { CodeSandboxPanel, isSandboxSupported, SandboxTriggerButton } from './CodeSandbox';
 
 interface MarkdownRendererProps {
   content: string;
@@ -72,6 +73,8 @@ function renderHighlightedNodes(html: string): ReactNode[] {
 
 function CodeBlock({ language, code }: { language: string; code: string }) {
   const [copied, setCopied] = useState(false);
+  const [sandboxOpen, setSandboxOpen] = useState(false);
+  const sandboxKind = useMemo(() => isSandboxSupported(language, code), [language, code]);
 
   const highlightedNodes = useMemo(() => {
     try {
@@ -101,28 +104,44 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
         <span className="text-xs font-mono-code text-[var(--clavion-ink-muted)]">
           {language || 'code'}
         </span>
-        <button
-          type="button"
-          onClick={handleCopy}
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap"
-          aria-label="Copy code block"
-        >
-          {copied ? (
-            <>
-              <Check className="w-3.5 h-3.5 text-[var(--clavion-success)]" />
-              <span>Copied</span>
-            </>
-          ) : (
-            <>
-              <Copy className="w-3.5 h-3.5" />
-              <span>Copy</span>
-            </>
+        <div className="flex items-center gap-3">
+          {sandboxKind && (
+            <SandboxTriggerButton
+              kind={sandboxKind}
+              active={sandboxOpen}
+              onToggle={() => setSandboxOpen((prev) => !prev)}
+            />
           )}
-        </button>
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
+            aria-label="Copy code block"
+          >
+            {copied ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-[var(--clavion-success)]" />
+                <span>Copied</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3.5 h-3.5" />
+                <span>Copy</span>
+              </>
+            )}
+          </button>
+        </div>
       </div>
       <pre className="p-4 overflow-x-auto text-[13px] leading-relaxed font-mono-code text-[var(--clavion-ink)]">
         <code>{highlightedNodes}</code>
       </pre>
+      {sandboxKind && sandboxOpen && (
+        <CodeSandboxPanel
+          kind={sandboxKind}
+          code={code}
+          onClose={() => setSandboxOpen(false)}
+        />
+      )}
     </div>
   );
 }
@@ -132,6 +151,19 @@ function isSafeHref(href?: string): boolean {
   try {
     const parsed = new URL(href, 'https://clavion.local');
     return parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:';
+  } catch {
+    return false;
+  }
+}
+
+function isSafeImageSrc(src?: string): boolean {
+  if (!src) return false;
+  if (src.startsWith('/assets/aistudio/') && !src.includes('..')) {
+    return true;
+  }
+  try {
+    const parsed = new URL(src);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
   } catch {
     return false;
   }
@@ -189,6 +221,37 @@ export function MarkdownRenderer({ content }: MarkdownRendererProps) {
             ) : (
               <span>{children}</span>
             ),
+          img: ({ src, alt }) => {
+            if (!isSafeImageSrc(src)) return null;
+            if (src?.includes('1778423399229_d4ce1609.png')) {
+              return (
+                <figure className="my-4 inline-flex flex-col overflow-hidden rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-subtle)] max-w-[260px]">
+                  <img
+                    src={src}
+                    alt={alt || 'Ratul Sorker'}
+                    loading="lazy"
+                    className="w-full aspect-square object-cover"
+                  />
+                  <figcaption className="px-3.5 py-2.5 border-t border-[var(--clavion-border)] bg-[var(--clavion-surface)]">
+                    <div className="text-[13px] font-semibold text-[var(--clavion-ink)]">
+                      Ratul Sorker
+                    </div>
+                    <div className="text-[11.5px] text-[var(--clavion-ink-muted)]">
+                      Bangladeshi Programmer · Creator of Clavion AI
+                    </div>
+                  </figcaption>
+                </figure>
+              );
+            }
+            return (
+              <img
+                src={src}
+                alt={alt || 'Embedded visual'}
+                loading="lazy"
+                className="my-3 max-w-full rounded-xl border border-[var(--clavion-border)]"
+              />
+            );
+          },
           table: ({ children }) => (
             <div className="my-4 overflow-x-auto rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)]">
               <table className="w-full text-left text-sm border-collapse">{children}</table>

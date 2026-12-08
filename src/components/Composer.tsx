@@ -25,6 +25,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import type { AttachmentPayload, IntelligenceMode, ToolPreset } from '../types/clavion';
+import { authFetch } from '../lib/adminApi';
 
 interface ModeOption {
   id: IntelligenceMode;
@@ -378,7 +379,7 @@ export function Composer({
             reader.readAsDataURL(blob);
           });
           const audioBase64 = dataUrl.split(',')[1] || '';
-          const res = await fetch('/api/audio/transcribe', {
+          const res = await authFetch('/api/audio/transcribe', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ audioBase64, mimeType }),

@@ -5,7 +5,9 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { attachLiveWebSocketServer } from './server/ai/live.ts';
+import adminRouter from './server/routes/admin.ts';
 import apiRouter from './server/routes/api.ts';
+import paymentsRouter from './server/routes/payments.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -25,7 +27,16 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
     next();
   });
 
-  app.use(express.json({ limit: '25mb' }));
+  app.use(
+    express.json({
+      limit: '25mb',
+      verify: (req, _res, buf) => {
+        (req as Request & { rawBody?: string }).rawBody = buf.toString('utf8');
+      },
+    }),
+  );
+  app.use('/api/admin', adminRouter);
+  app.use('/api/payments', paymentsRouter);
   app.use('/api', apiRouter);
 
   // Clean JSON errors for malformed JSON or oversized payloads on API routes

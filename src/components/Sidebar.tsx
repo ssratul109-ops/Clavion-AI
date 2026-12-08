@@ -11,6 +11,7 @@ import {
   Radio,
   Search,
   Settings,
+  Shield,
   Trash2,
   X,
 } from 'lucide-react';
@@ -58,6 +59,8 @@ interface SidebarProps {
   onOpenWorkbench: () => void;
   user: User | null;
   signingIn: boolean;
+  isSuperAdmin?: boolean;
+  onOpenAdmin?: () => void;
   onSignIn: () => void;
   onSignOut: () => void;
 }
@@ -81,6 +84,8 @@ export function Sidebar({
   onOpenWorkbench,
   user,
   signingIn,
+  isSuperAdmin = false,
+  onOpenAdmin,
   onSignIn,
   onSignOut,
 }: SidebarProps) {
@@ -398,6 +403,20 @@ export function Sidebar({
               <span className="truncate">Preferences</span>
             </button>
           </div>
+
+          {isSuperAdmin && onOpenAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenAdmin();
+                onCloseMobile();
+              }}
+              className="w-full flex items-center gap-2 px-3 py-2 min-h-[36px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Shield className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
+              <span className="truncate">Super Admin Console</span>
+            </button>
+          )}
 
           <div className="pt-1.5 border-t border-[var(--clavion-border)]">
             {user ? (

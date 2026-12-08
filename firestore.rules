@@ -29,12 +29,23 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isSuperAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'ssratul109@gmail.com' ||
+        (
+          exists(/databases/$(database)/documents/admin_roles/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/admin_roles/$(request.auth.uid)).data.role == 'super_admin' &&
+          get(/databases/$(database)/documents/admin_roles/$(request.auth.uid)).data.active == true
+        )
+      );
+    }
+
     function isValidMode(mode) {
-      return mode is string && mode in ['auto', 'deep_think', 'research', 'expert', 'creative'];
+      return mode is string && mode.size() <= 32 && mode in ['auto', 'deep_think', 'research', 'expert', 'creative'];
     }
 
     function isValidTheme(theme) {
-      return theme is string && theme in ['light', 'dark', 'system'];
+      return theme is string && theme.size() <= 16 && theme in ['light', 'dark', 'system'];
     }
 
     function isValidUserProfile(data) {
@@ -161,6 +172,7 @@ service cloud.firestore {
         && data.userId == request.auth.uid
         && isValidId(data.userId)
         && data.role is string
+        && data.role.size() <= 20
         && data.role in ['user', 'assistant']
         && data.content is string
         && data.content.size() <= 65000
@@ -201,10 +213,153 @@ service cloud.firestore {
         && data.content.size() >= 1
         && data.content.size() <= 600
         && data.category is string
+        && data.category.size() <= 24
         && data.category in ['preference', 'fact', 'project', 'style']
         && data.active is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    // Super Admin collection validators
+    function isValidAdminRole(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'active', 'grantedBy', 'grantedAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'role', 'active', 'grantedBy', 'grantedAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.role is string && data.role.size() <= 32 && data.role == 'super_admin'
+        && data.active is bool
+        && isValidId(data.grantedBy)
+        && data.grantedAt is string && data.grantedAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidAdminAuditLog(data) {
+      return data.keys().hasAll(['id', 'actorUid', 'actorEmail', 'action', 'targetType', 'targetId', 'reason', 'createdAt'])
+        && data.keys().hasOnly(['id', 'actorUid', 'actorEmail', 'action', 'targetType', 'targetId', 'reason', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.actorUid)
+        && data.actorEmail is string && data.actorEmail.size() <= 200
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 100
+        && data.targetType is string && data.targetType.size() >= 1 && data.targetType.size() <= 80
+        && data.targetId is string && data.targetId.size() <= 160
+        && data.reason is string && data.reason.size() <= 500
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidAiUsageEvent(data) {
+      return data.keys().hasAll(['requestId', 'userId', 'endpoint', 'model', 'mode', 'status', 'durationMs', 'calculatedCostUsd', 'createdAt'])
+        && data.keys().hasOnly(['requestId', 'userId', 'endpoint', 'model', 'mode', 'status', 'inputTokens', 'outputTokens', 'durationMs', 'calculatedCostUsd', 'createdAt'])
+        && isValidId(data.requestId)
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.endpoint is string && data.endpoint.size() >= 1 && data.endpoint.size() <= 120
+        && data.model is string && data.model.size() >= 1 && data.model.size() <= 100
+        && data.mode is string && data.mode.size() >= 1 && data.mode.size() <= 40
+        && data.status is string && data.status.size() <= 32 && data.status in ['success', 'failed', 'cancelled', 'rate_limited', 'quota_blocked']
+        && (!('inputTokens' in data) || (data.inputTokens is int && data.inputTokens >= 0))
+        && (!('outputTokens' in data) || (data.outputTokens is int && data.outputTokens >= 0))
+        && data.durationMs is int && data.durationMs >= 0
+        && (data.calculatedCostUsd is number || data.calculatedCostUsd is int)
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidDailyUsageAggregate(data) {
+      return data.keys().hasAll(['dateUtc', 'model', 'mode', 'requestCount', 'inputTokens', 'outputTokens', 'calculatedCostUsd', 'updatedAt'])
+        && data.keys().hasOnly(['dateUtc', 'model', 'mode', 'requestCount', 'inputTokens', 'outputTokens', 'calculatedCostUsd', 'updatedAt'])
+        && data.dateUtc is string && data.dateUtc.size() == 10
+        && data.model is string && data.model.size() >= 1 && data.model.size() <= 100
+        && data.mode is string && data.mode.size() >= 1 && data.mode.size() <= 40
+        && data.requestCount is int && data.requestCount >= 0
+        && data.inputTokens is int && data.inputTokens >= 0
+        && data.outputTokens is int && data.outputTokens >= 0
+        && (data.calculatedCostUsd is number || data.calculatedCostUsd is int)
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidSubscriptionPlan(data) {
+      return data.keys().hasAll(['planId', 'name', 'monthlyPriceUsd', 'dailyRequestLimit', 'monthlyTokenLimit', 'active', 'updatedAt'])
+        && data.keys().hasOnly(['planId', 'name', 'monthlyPriceUsd', 'dailyRequestLimit', 'monthlyTokenLimit', 'active', 'updatedAt'])
+        && data.planId is string && data.planId.size() <= 32 && data.planId in ['free', 'pro', 'premium']
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && (data.monthlyPriceUsd is number || data.monthlyPriceUsd is int)
+        && data.dailyRequestLimit is int && data.dailyRequestLimit >= 0
+        && data.monthlyTokenLimit is int && data.monthlyTokenLimit >= 0
+        && data.active is bool
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidUserSubscription(data) {
+      return data.keys().hasAll(['uid', 'planId', 'status', 'provider', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'planId', 'status', 'provider', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.planId is string && data.planId.size() <= 32 && data.planId in ['free', 'pro', 'premium']
+        && data.status is string && data.status.size() <= 32 && data.status in ['active', 'trialing', 'past_due', 'canceled', 'suspended', 'expired']
+        && data.provider is string && data.provider.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidPaymentTransaction(data) {
+      return data.keys().hasAll(['id', 'uid', 'provider', 'type', 'status', 'grossAmountCents', 'currency', 'verifiedByWebhook', 'createdAt'])
+        && data.keys().hasOnly(['id', 'uid', 'provider', 'type', 'status', 'grossAmountCents', 'currency', 'verifiedByWebhook', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.uid)
+        && data.provider is string && data.provider.size() >= 1 && data.provider.size() <= 40
+        && data.type is string && data.type.size() <= 32 && data.type in ['payment', 'refund', 'chargeback', 'adjustment']
+        && data.status is string && data.status.size() <= 32 && data.status in ['pending', 'succeeded', 'failed', 'refunded', 'disputed']
+        && data.grossAmountCents is int
+        && data.currency is string && data.currency.size() >= 3 && data.currency.size() <= 8
+        && data.verifiedByWebhook is bool
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidPaymentWebhookEvent(data) {
+      return data.keys().hasAll(['eventId', 'provider', 'eventType', 'signatureVerified', 'receivedAt'])
+        && data.keys().hasOnly(['eventId', 'provider', 'eventType', 'signatureVerified', 'receivedAt'])
+        && data.eventId is string && data.eventId.size() >= 1 && data.eventId.size() <= 160
+        && data.provider is string && data.provider.size() >= 1 && data.provider.size() <= 40
+        && data.eventType is string && data.eventType.size() >= 1 && data.eventType.size() <= 120
+        && data.signatureVerified is bool
+        && data.receivedAt is string && data.receivedAt.size() <= 64;
+    }
+
+    function isValidProviderCostRecord(data) {
+      return data.keys().hasAll(['id', 'provider', 'category', 'amountUsd', 'verificationStatus', 'createdAt'])
+        && data.keys().hasOnly(['id', 'provider', 'category', 'amountUsd', 'verificationStatus', 'createdAt'])
+        && isValidId(data.id)
+        && data.provider is string && data.provider.size() >= 1 && data.provider.size() <= 60
+        && data.category is string && data.category.size() <= 32 && data.category in ['api_billing', 'infrastructure', 'processing_fee']
+        && (data.amountUsd is number || data.amountUsd is int)
+        && data.verificationStatus is string && data.verificationStatus.size() <= 32 && data.verificationStatus in ['verified', 'pending_verification']
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidPricingVersion(data) {
+      return data.keys().hasAll(['id', 'versionTag', 'model', 'inputPer1MUsd', 'outputPer1MUsd', 'effectiveFrom', 'active'])
+        && data.keys().hasOnly(['id', 'versionTag', 'model', 'inputPer1MUsd', 'outputPer1MUsd', 'effectiveFrom', 'active'])
+        && isValidId(data.id)
+        && data.versionTag is string && data.versionTag.size() >= 1 && data.versionTag.size() <= 40
+        && data.model is string && data.model.size() >= 1 && data.model.size() <= 100
+        && (data.inputPer1MUsd is number || data.inputPer1MUsd is int)
+        && (data.outputPer1MUsd is number || data.outputPer1MUsd is int)
+        && data.effectiveFrom is string && data.effectiveFrom.size() <= 64
+        && data.active is bool;
+    }
+
+    function isValidOperationalEvent(data) {
+      return data.keys().hasAll(['id', 'category', 'severity', 'message', 'createdAt'])
+        && data.keys().hasOnly(['id', 'category', 'severity', 'message', 'createdAt'])
+        && isValidId(data.id)
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && data.severity is string && data.severity.size() <= 24 && data.severity in ['info', 'warning', 'critical']
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 500
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidSystemConfiguration(data) {
+      return data.keys().hasAll(['key', 'value', 'updatedAt'])
+        && data.keys().hasOnly(['key', 'value', 'updatedAt'])
+        && data.key is string && data.key.size() >= 1 && data.key.size() <= 100
+        && data.value is string && data.value.size() <= 2000
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
     }
 
     // 1. Private user preferences & profile
@@ -322,6 +477,99 @@ service cloud.firestore {
           'updatedAt'
         ]);
       allow delete: if isSignedIn() && isValidId(memoryId) && existing().userId == request.auth.uid;
+    }
+
+    // 5. Super Admin & Business Intelligence collections (strictly isolated from normal users)
+    match /admin_roles/{adminUid} {
+      allow get: if isSuperAdmin() && isValidId(adminUid);
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() && isValidId(adminUid) && isValidAdminRole(incoming()) && incoming().uid == adminUid;
+      allow update: if isSuperAdmin() && isValidId(adminUid) && isValidAdminRole(incoming()) && incoming().uid == existing().uid && incoming().grantedAt == existing().grantedAt && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role', 'active', 'grantedBy', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /admin_audit_logs/{logId} {
+      allow get: if isSuperAdmin() && isValidId(logId);
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() && isValidId(logId) && isValidAdminAuditLog(incoming()) && incoming().id == logId;
+      allow update, delete: if false;
+    }
+
+    match /ai_usage_events/{requestId} {
+      allow get: if isSuperAdmin() && isValidId(requestId);
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() && isValidId(requestId) && isValidAiUsageEvent(incoming()) && incoming().requestId == requestId;
+      allow update, delete: if false;
+    }
+
+    match /daily_usage_aggregates/{aggId} {
+      allow get: if isSuperAdmin() && isValidId(aggId);
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() && isValidId(aggId) && isValidDailyUsageAggregate(incoming());
+      allow update: if isSuperAdmin() && isValidId(aggId) && isValidDailyUsageAggregate(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly(['requestCount', 'inputTokens', 'outputTokens', 'calculatedCostUsd', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /subscription_plans/{planId} {
+      allow get: if isSuperAdmin() && isValidId(planId);
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() && isValidId(planId) && isValidSubscriptionPlan(incoming()) && incoming().planId == planId;
+      allow update: if isSuperAdmin() && isValidId(planId) && isValidSubscriptionPlan(incoming()) && incoming().planId == existing().planId && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'monthlyPriceUsd', 'dailyRequestLimit', 'monthlyTokenLimit', 'active', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /user_subscriptions/{userId} {
+      allow get: if isSuperAdmin() && isValidId(userId);
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() && isValidId(userId) && isValidUserSubscription(incoming()) && incoming().uid == userId;
+      allow update: if isSuperAdmin() && isValidId(userId) && isValidUserSubscription(incoming()) && incoming().uid == existing().uid && incoming().diff(existing()).affectedKeys().hasOnly(['planId', 'status', 'provider', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /payment_transactions/{txId} {
+      allow get: if isSuperAdmin() && isValidId(txId);
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() && isValidId(txId) && isValidPaymentTransaction(incoming()) && incoming().id == txId;
+      allow update: if isSuperAdmin() && isValidId(txId) && isValidPaymentTransaction(incoming()) && incoming().id == existing().id && incoming().uid == existing().uid && incoming().createdAt == existing().createdAt && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'verifiedByWebhook']);
+      allow delete: if false;
+    }
+
+    match /payment_webhook_events/{eventId} {
+      allow get: if isSuperAdmin() && isValidId(eventId);
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() && isValidId(eventId) && isValidPaymentWebhookEvent(incoming()) && incoming().eventId == eventId;
+      allow update, delete: if false;
+    }
+
+    match /provider_cost_records/{recordId} {
+      allow get: if isSuperAdmin() && isValidId(recordId);
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() && isValidId(recordId) && isValidProviderCostRecord(incoming()) && incoming().id == recordId;
+      allow update: if isSuperAdmin() && isValidId(recordId) && isValidProviderCostRecord(incoming()) && incoming().id == existing().id && incoming().createdAt == existing().createdAt && incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'amountUsd']);
+      allow delete: if false;
+    }
+
+    match /pricing_versions/{versionId} {
+      allow get: if isSuperAdmin() && isValidId(versionId);
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() && isValidId(versionId) && isValidPricingVersion(incoming()) && incoming().id == versionId;
+      allow update: if isSuperAdmin() && isValidId(versionId) && isValidPricingVersion(incoming()) && incoming().id == existing().id && incoming().diff(existing()).affectedKeys().hasOnly(['active']);
+      allow delete: if false;
+    }
+
+    match /operational_events/{eventId} {
+      allow get: if isSuperAdmin() && isValidId(eventId);
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() && isValidId(eventId) && isValidOperationalEvent(incoming()) && incoming().id == eventId;
+      allow update, delete: if false;
+    }
+
+    match /system_configuration/{configKey} {
+      allow get: if isSuperAdmin() && isValidId(configKey);
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() && isValidId(configKey) && isValidSystemConfiguration(incoming()) && incoming().key == configKey;
+      allow update: if isSuperAdmin() && isValidId(configKey) && isValidSystemConfiguration(incoming()) && incoming().key == existing().key && incoming().diff(existing()).affectedKeys().hasOnly(['value', 'updatedAt']);
+      allow delete: if false;
     }
   }
 }

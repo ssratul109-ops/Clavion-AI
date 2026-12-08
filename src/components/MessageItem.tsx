@@ -25,6 +25,7 @@ import type {
 } from '../types/clavion';
 import { ActivityTimeline } from './ActivityTimeline';
 import { ClavionLogo } from './ClavionLogo';
+import { authFetch } from '../lib/adminApi';
 
 const LazyMarkdownRenderer = lazy(() =>
   import('./MarkdownRenderer').then((mod) => ({ default: mod.MarkdownRenderer })),
@@ -136,7 +137,7 @@ export function MessageItem({
     setAudioError(null);
     setAudioLoading(true);
     try {
-      const response = await fetch('/api/audio/tts', {
+      const response = await authFetch('/api/audio/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: message.content, voiceName }),
@@ -177,7 +178,7 @@ export function MessageItem({
     setAudioError(null);
     setPodcastLoading(true);
     try {
-      const response = await fetch('/api/audio/podcast', {
+      const response = await authFetch('/api/audio/podcast', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -218,7 +219,7 @@ export function MessageItem({
     setAudioError(null);
     setAuditLoading(true);
     try {
-      const res = await fetch('/api/decisions/analyze', {
+      const res = await authFetch('/api/decisions/analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mode: 'response_audit', input: message.content }),

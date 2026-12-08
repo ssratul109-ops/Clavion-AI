@@ -68,11 +68,14 @@ export function isTransientGeminiError(error: unknown): boolean {
 export async function generateContentWithModelFallback<T>(
   models: readonly string[],
   invoke: (model: string) => Promise<T>,
+  onSuccessModel?: (model: string) => void,
 ): Promise<T> {
   let lastError: unknown;
   for (let i = 0; i < models.length; i++) {
     try {
-      return await invoke(models[i]);
+      const result = await invoke(models[i]);
+      onSuccessModel?.(models[i]);
+      return result;
     } catch (error) {
       lastError = error;
       if (i === models.length - 1 || !isTransientGeminiError(error)) {
@@ -81,6 +84,44 @@ export async function generateContentWithModelFallback<T>(
     }
   }
   throw lastError;
+}
+
+export function isGeminiConfigured(): boolean {
+  return Boolean(
+    process.env.GEMINI_API_KEY?.trim() ||
+      process.env.GOOGLE_API_KEY?.trim() ||
+      process.env.API_KEY?.trim(),
+  );
+}
+
+export async function probeGeminiConnectivity(): Promise<{
+  status: 'CONNECTED' | 'DEGRADED' | 'NOT_CONFIGURED';
+  latencyMs: number | null;
+  detail: string;
+}> {
+  if (!isGeminiConfigured()) {
+    return {
+      status: 'NOT_CONFIGURED',
+      latencyMs: null,
+      detail: 'GEMINI_API_KEY is not configured in server environment.',
+    };
+  }
+  const t0 = performance.now();
+  try {
+    const ai = getAiClient();
+    await ai.models.list({ config: { pageSize: 1 } });
+    return {
+      status: 'CONNECTED',
+      latencyMs: Math.round(performance.now() - t0),
+      detail: 'Gemini API reachable and authenticated.',
+    };
+  } catch (err) {
+    return {
+      status: 'DEGRADED',
+      latencyMs: Math.round(performance.now() - t0),
+      detail: err instanceof Error ? err.message : 'Gemini connectivity probe failed.',
+    };
+  }
 }
 
 let cachedAi: GoogleGenAI | null = null;

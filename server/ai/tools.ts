@@ -377,6 +377,43 @@ export function buildClavionFunctionDeclarations(options?: {
         required: ['query'],
       },
     },
+    {
+      name: 'analyze_dataset_stats',
+      description:
+        'Computes exact descriptive statistics (count, sum, mean, median, min, max, stdDev, p25, p75) over an array of numbers without estimation.',
+      ...behaviorProp,
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          values: {
+            type: Type.ARRAY,
+            items: { type: Type.NUMBER },
+            description: 'Array of finite numbers to analyze (max 500 values).',
+          },
+          label: {
+            type: Type.STRING,
+            description: 'Optional dataset metric label.',
+          },
+        },
+        required: ['values'],
+      },
+    },
+    {
+      name: 'inspect_json_spec',
+      description:
+        'Safely parses and inspects a JSON payload or OpenAPI specification string, returning top-level structure, item counts, and endpoint routes if OpenAPI.',
+      ...behaviorProp,
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          jsonText: {
+            type: Type.STRING,
+            description: 'Valid JSON string (up to 40,000 characters).',
+          },
+        },
+        required: ['jsonText'],
+      },
+    },
   ];
 }
 
@@ -464,6 +501,93 @@ export function executeClavionToolCall(
         memories: matches.slice(0, 8),
       },
     };
+  }
+
+  if (name === 'analyze_dataset_stats') {
+    const rawValues = Array.isArray(safeArgs.values) ? safeArgs.values : [];
+    const nums = rawValues
+      .slice(0, 500)
+      .map((v) => Number(v))
+      .filter((v) => Number.isFinite(v))
+      .sort((a, b) => a - b);
+    if (nums.length === 0) {
+      return {
+        summary: 'Dataset stats error: no valid numbers provided.',
+        payload: { error: 'No finite numeric values provided.' },
+      };
+    }
+    const count = nums.length;
+    const sum = nums.reduce((acc, v) => acc + v, 0);
+    const mean = sum / count;
+    const min = nums[0];
+    const max = nums[count - 1];
+    const median =
+      count % 2 === 1 ? nums[(count - 1) / 2] : (nums[count / 2 - 1] + nums[count / 2]) / 2;
+    const variance = nums.reduce((acc, v) => acc + (v - mean) ** 2, 0) / count;
+    const stdDev = Math.sqrt(variance);
+    const percentile = (p: number) => {
+      const idx = Math.min(count - 1, Math.max(0, Math.floor((count - 1) * p)));
+      return Number(nums[idx].toFixed(6));
+    };
+    const label = typeof safeArgs.label === 'string' && safeArgs.label.trim() ? safeArgs.label.trim() : 'dataset';
+    const round = (n: number) => Number(n.toFixed(6));
+    return {
+      summary: `${label}: n=${count}, mean=${round(mean)}, median=${round(median)}, min=${min}, max=${max}`,
+      payload: {
+        label,
+        count,
+        sum: round(sum),
+        mean: round(mean),
+        median: round(median),
+        min: round(min),
+        max: round(max),
+        stdDev: round(stdDev),
+        p25: percentile(0.25),
+        p75: percentile(0.75),
+      },
+    };
+  }
+
+  if (name === 'inspect_json_spec') {
+    const raw = typeof safeArgs.jsonText === 'string' ? safeArgs.jsonText.slice(0, 40_000) : '';
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        const sampleKeys =
+          parsed[0] && typeof parsed[0] === 'object' && !Array.isArray(parsed[0])
+            ? Object.keys(parsed[0] as Record<string, unknown>).slice(0, 20)
+            : [];
+        return {
+          summary: `JSON Array (${parsed.length} items)`,
+          payload: { type: 'array', length: parsed.length, sampleItemKeys: sampleKeys },
+        };
+      }
+      if (parsed && typeof parsed === 'object') {
+        const obj = parsed as Record<string, unknown>;
+        const keys = Object.keys(obj).slice(0, 30);
+        const pathsObj = obj.paths && typeof obj.paths === 'object' ? (obj.paths as Record<string, unknown>) : null;
+        const openApiRoutes = pathsObj ? Object.keys(pathsObj).slice(0, 25) : [];
+        return {
+          summary: pathsObj
+            ? `OpenAPI Spec (${openApiRoutes.length} routes)`
+            : `JSON Object (${keys.length} keys)`,
+          payload: {
+            type: pathsObj ? 'openapi_spec' : 'object',
+            keys,
+            openApiRoutes,
+          },
+        };
+      }
+      return {
+        summary: `JSON primitive (${typeof parsed})`,
+        payload: { type: typeof parsed, value: parsed },
+      };
+    } catch (err) {
+      return {
+        summary: 'Invalid JSON payload',
+        payload: { error: err instanceof Error ? err.message : 'Unable to parse JSON.' },
+      };
+    }
   }
 
   return {

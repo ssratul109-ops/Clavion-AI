@@ -214,6 +214,183 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Super administrator role assignment record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "role": { "type": "string", "enum": ["super_admin"] },
+        "active": { "type": "boolean" },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "grantedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "active", "grantedBy", "grantedAt", "updatedAt"]
+    },
+    "AdminAuditLog": {
+      "title": "AdminAuditLog",
+      "description": "Immutable administrative action audit entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 200 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "targetType": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetId": { "type": "string", "maxLength": 160 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorEmail", "action", "targetType", "targetId", "reason", "createdAt"]
+    },
+    "AiUsageEvent": {
+      "title": "AiUsageEvent",
+      "description": "Server-recorded AI request and token usage telemetry.",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "endpoint": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "model": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "mode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "status": { "type": "string", "enum": ["success", "failed", "cancelled", "rate_limited", "quota_blocked"] },
+        "inputTokens": { "type": "integer" },
+        "outputTokens": { "type": "integer" },
+        "durationMs": { "type": "integer" },
+        "calculatedCostUsd": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requestId", "userId", "endpoint", "model", "mode", "status", "durationMs", "calculatedCostUsd", "createdAt"]
+    },
+    "DailyUsageAggregate": {
+      "title": "DailyUsageAggregate",
+      "description": "Daily aggregated AI usage and cost summary.",
+      "type": "object",
+      "properties": {
+        "dateUtc": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "model": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "mode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "requestCount": { "type": "integer" },
+        "inputTokens": { "type": "integer" },
+        "outputTokens": { "type": "integer" },
+        "calculatedCostUsd": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["dateUtc", "model", "mode", "requestCount", "inputTokens", "outputTokens", "calculatedCostUsd", "updatedAt"]
+    },
+    "SubscriptionPlan": {
+      "title": "SubscriptionPlan",
+      "description": "Configured subscription tier and quota limits.",
+      "type": "object",
+      "properties": {
+        "planId": { "type": "string", "enum": ["free", "pro", "premium"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "monthlyPriceUsd": { "type": "number" },
+        "dailyRequestLimit": { "type": "integer" },
+        "monthlyTokenLimit": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["planId", "name", "monthlyPriceUsd", "dailyRequestLimit", "monthlyTokenLimit", "active", "updatedAt"]
+    },
+    "UserSubscription": {
+      "title": "UserSubscription",
+      "description": "Server-managed user subscription state.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "planId": { "type": "string", "enum": ["free", "pro", "premium"] },
+        "status": { "type": "string", "enum": ["active", "trialing", "past_due", "canceled", "suspended", "expired"] },
+        "provider": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "planId", "status", "provider", "updatedAt"]
+    },
+    "PaymentTransaction": {
+      "title": "PaymentTransaction",
+      "description": "Webhook-verified payment, refund, or chargeback record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "provider": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "type": { "type": "string", "enum": ["payment", "refund", "chargeback", "adjustment"] },
+        "status": { "type": "string", "enum": ["pending", "succeeded", "failed", "refunded", "disputed"] },
+        "grossAmountCents": { "type": "integer" },
+        "currency": { "type": "string", "minLength": 3, "maxLength": 8 },
+        "verifiedByWebhook": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "provider", "type", "status", "grossAmountCents", "currency", "verifiedByWebhook", "createdAt"]
+    },
+    "PaymentWebhookEvent": {
+      "title": "PaymentWebhookEvent",
+      "description": "Idempotent payment webhook verification record.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "provider": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "eventType": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "signatureVerified": { "type": "boolean" },
+        "receivedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "provider", "eventType", "signatureVerified", "receivedAt"]
+    },
+    "ProviderCostRecord": {
+      "title": "ProviderCostRecord",
+      "description": "Verified external provider billing or infrastructure expense.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "provider": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "category": { "type": "string", "enum": ["api_billing", "infrastructure", "processing_fee"] },
+        "amountUsd": { "type": "number" },
+        "verificationStatus": { "type": "string", "enum": ["verified", "pending_verification"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "provider", "category", "amountUsd", "verificationStatus", "createdAt"]
+    },
+    "PricingVersion": {
+      "title": "PricingVersion",
+      "description": "Effective-dated per-model API pricing configuration.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "versionTag": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "model": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "inputPer1MUsd": { "type": "number" },
+        "outputPer1MUsd": { "type": "number" },
+        "effectiveFrom": { "type": "string", "format": "date-time" },
+        "active": { "type": "boolean" }
+      },
+      "required": ["id", "versionTag", "model", "inputPer1MUsd", "outputPer1MUsd", "effectiveFrom", "active"]
+    },
+    "OperationalEvent": {
+      "title": "OperationalEvent",
+      "description": "Security and operational telemetry event.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "severity": { "type": "string", "enum": ["info", "warning", "critical"] },
+        "message": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "category", "severity", "message", "createdAt"]
+    },
+    "SystemConfiguration": {
+      "title": "SystemConfiguration",
+      "description": "Administrative system configuration entry.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "value": { "type": "string", "maxLength": 2000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["key", "value", "updatedAt"]
     }
   },
   "firestore": {
@@ -232,6 +409,54 @@
     "/memories/{memoryId}": {
       "schema": { "$ref": "#/entities/MemoryItem" },
       "description": "User-approved long-term memory records."
+    },
+    "/admin_roles/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Super admin role assignments restricted exclusively to super admins."
+    },
+    "/admin_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLog" },
+      "description": "Immutable admin action audit trail restricted to super admins."
+    },
+    "/ai_usage_events/{requestId}": {
+      "schema": { "$ref": "#/entities/AiUsageEvent" },
+      "description": "AI request usage telemetry restricted to super admins."
+    },
+    "/daily_usage_aggregates/{aggId}": {
+      "schema": { "$ref": "#/entities/DailyUsageAggregate" },
+      "description": "Daily usage aggregates restricted to super admins."
+    },
+    "/subscription_plans/{planId}": {
+      "schema": { "$ref": "#/entities/SubscriptionPlan" },
+      "description": "Subscription plan configuration restricted to super admins."
+    },
+    "/user_subscriptions/{userId}": {
+      "schema": { "$ref": "#/entities/UserSubscription" },
+      "description": "User subscription records restricted to super admins."
+    },
+    "/payment_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/PaymentTransaction" },
+      "description": "Verified payment transactions restricted to super admins."
+    },
+    "/payment_webhook_events/{eventId}": {
+      "schema": { "$ref": "#/entities/PaymentWebhookEvent" },
+      "description": "Idempotent webhook event log restricted to super admins."
+    },
+    "/provider_cost_records/{recordId}": {
+      "schema": { "$ref": "#/entities/ProviderCostRecord" },
+      "description": "Provider billing and infrastructure expense records restricted to super admins."
+    },
+    "/pricing_versions/{versionId}": {
+      "schema": { "$ref": "#/entities/PricingVersion" },
+      "description": "Model pricing versions restricted to super admins."
+    },
+    "/operational_events/{eventId}": {
+      "schema": { "$ref": "#/entities/OperationalEvent" },
+      "description": "Security and operational events restricted to super admins."
+    },
+    "/system_configuration/{configKey}": {
+      "schema": { "$ref": "#/entities/SystemConfiguration" },
+      "description": "System configuration entries restricted to super admins."
     }
   }
 }

@@ -8,11 +8,13 @@ import {
   isTransientGeminiError,
 } from '../server/ai/config.ts';
 import {
+  CLAVION_CREATOR_IMAGE_PATH,
   buildContents,
   compactConversationHistory,
   extractCitationsFromChunk,
   extractPlacesFromChunk,
   extractUrls,
+  isCreatorInquiryPrompt,
   selectRelevantMemories,
   type HistoryTurn,
   type MemoryContextItem,
@@ -222,5 +224,14 @@ describe('Clavion AI Intelligence Engine Helpers', () => {
     );
     assert.equal(result, 'ok');
     assert.deepEqual(tried, ['gemini-4-hydrogen', 'gemini-3.6-flash']);
+  });
+
+  it('isCreatorInquiryPrompt detects creator questions across Banglish, Bengali, and English', () => {
+    assert.equal(isCreatorInquiryPrompt('tomar nirmata ke?'), true);
+    assert.equal(isCreatorInquiryPrompt('তোমার নির্মাতা কে?'), true);
+    assert.equal(isCreatorInquiryPrompt('tomake ke baniyeche?'), true);
+    assert.equal(isCreatorInquiryPrompt('Who created Clavion AI?'), true);
+    assert.equal(isCreatorInquiryPrompt('Write a React navbar component'), false);
+    assert.equal(CLAVION_CREATOR_IMAGE_PATH, '/assets/aistudio/1778423399229_d4ce1609.png');
   });
 });

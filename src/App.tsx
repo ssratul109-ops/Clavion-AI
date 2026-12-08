@@ -16,6 +16,7 @@ import { MessageItem } from './components/MessageItem';
 import { Sidebar } from './components/Sidebar';
 import { ThreadSkeleton } from './components/SkeletonLoader';
 import { useAuth } from './hooks/useAuth';
+import { authFetch } from './lib/adminApi';
 import {
   createChatMessage,
   createConversation,
@@ -61,6 +62,9 @@ const LazyLiveStudioModal = lazy(() =>
 const LazyWorkbenchModal = lazy(() =>
   import('./components/WorkbenchModal').then((mod) => ({ default: mod.WorkbenchModal })),
 );
+const LazyAdminDashboard = lazy(() =>
+  import('./admin/AdminDashboard').then((mod) => ({ default: mod.AdminDashboard })),
+);
 
 interface RetryContext {
   convId: string;
@@ -82,6 +86,27 @@ interface LocalPrefs {
 }
 
 const PREFS_STORAGE_KEY = 'clavion_workspace_prefs_v1';
+const GUEST_CONVS_STORAGE_KEY = 'clavion_guest_conversations_v1';
+const GUEST_MSGS_STORAGE_KEY = 'clavion_guest_messages_v1';
+const GUEST_MEMS_STORAGE_KEY = 'clavion_guest_memories_v1';
+
+function readJsonStorage<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJsonStorage(key: string, value: unknown): void {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota restrictions
+  }
+}
 
 const MODE_LABELS: Record<IntelligenceMode, string> = {
   auto: 'Auto',
@@ -145,8 +170,35 @@ function saveLocalPrefs(prefs: LocalPrefs) {
 }
 
 export default function App() {
-  const { user, authReady, profile, signingIn, authError, signInWithGoogle, signOutUser, saveProfile } =
-    useAuth();
+  const {
+    user,
+    authReady,
+    profile,
+    signingIn,
+    authError,
+    isSuperAdmin,
+    signInWithGoogle,
+    signOutUser,
+    saveProfile,
+  } = useAuth();
+
+  const [pathname, setPathname] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/',
+  );
+
+  const navigateTo = useCallback((nextPath: string) => {
+    if (typeof window === 'undefined') return;
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
+    setPathname(nextPath);
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => setPathname(window.location.pathname);
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const initialPrefs = useMemo(() => loadInitialPrefs(), []);
 
@@ -183,20 +235,30 @@ export default function App() {
     >
   >({});
 
-  // Conversations & messages (cloud when signed in, session-local when guest)
+  // Conversations & messages (cloud when signed in, persisted localStorage when guest + cloud optimistic fallback)
   const [cloudConversations, setCloudConversations] = useState<ConversationRecord[]>([]);
+  const [pendingCloudConvs, setPendingCloudConvs] = useState<ConversationRecord[]>([]);
   const [loadingConversations, setLoadingConversations] = useState(false);
-  const [localConversations, setLocalConversations] = useState<ConversationRecord[]>([]);
+  const [localConversations, setLocalConversations] = useState<ConversationRecord[]>(() =>
+    typeof window !== 'undefined' ? readJsonStorage<ConversationRecord[]>(GUEST_CONVS_STORAGE_KEY, []) : [],
+  );
   const [cloudMessages, setCloudMessages] = useState<ChatMessageRecord[]>([]);
+  const [pendingCloudMessages, setPendingCloudMessages] = useState<Record<string, ChatMessageRecord[]>>({});
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [localMessagesByConv, setLocalMessagesByConv] = useState<
     Record<string, ChatMessageRecord[]>
-  >({});
+  >(() =>
+    typeof window !== 'undefined'
+      ? readJsonStorage<Record<string, ChatMessageRecord[]>>(GUEST_MSGS_STORAGE_KEY, {})
+      : {},
+  );
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
 
-  // Memories (cloud when signed in, session-local when guest)
+  // Memories (cloud when signed in, persisted localStorage when guest)
   const [cloudMemories, setCloudMemories] = useState<MemoryItemRecord[]>([]);
-  const [localMemories, setLocalMemories] = useState<MemoryItemRecord[]>([]);
+  const [localMemories, setLocalMemories] = useState<MemoryItemRecord[]>(() =>
+    typeof window !== 'undefined' ? readJsonStorage<MemoryItemRecord[]>(GUEST_MEMS_STORAGE_KEY, []) : [],
+  );
   const [memorySuggestion, setMemorySuggestion] = useState<MemorySuggestion | null>(null);
 
   // Streaming & activity timeline state
@@ -221,7 +283,7 @@ export default function App() {
     }
   }, [profile]);
 
-  // Persist local preferences mirror
+  // Persist local preferences & guest history mirrors
   useEffect(() => {
     saveLocalPrefs({
       theme: themePref,
@@ -231,6 +293,47 @@ export default function App() {
       voiceName,
     });
   }, [themePref, mode, customInstructions, memoryEnabled, voiceName]);
+
+  useEffect(() => {
+    writeJsonStorage(GUEST_CONVS_STORAGE_KEY, localConversations.slice(0, 60));
+  }, [localConversations]);
+
+  useEffect(() => {
+    writeJsonStorage(GUEST_MSGS_STORAGE_KEY, localMessagesByConv);
+  }, [localMessagesByConv]);
+
+  useEffect(() => {
+    writeJsonStorage(GUEST_MEMS_STORAGE_KEY, localMemories.slice(0, 60));
+  }, [localMemories]);
+
+  // Load/save per-user local resilience cache so logged-in answers never vanish even if Firestore lags/offline
+  useEffect(() => {
+    if (!user) {
+      setPendingCloudConvs([]);
+      setPendingCloudMessages({});
+      return;
+    }
+    const cachedConvs = readJsonStorage<ConversationRecord[]>(
+      `clavion_cloud_convs_${user.uid}`,
+      [],
+    );
+    const cachedMsgs = readJsonStorage<Record<string, ChatMessageRecord[]>>(
+      `clavion_cloud_msgs_${user.uid}`,
+      {},
+    );
+    setPendingCloudConvs(cachedConvs);
+    setPendingCloudMessages(cachedMsgs);
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) return;
+    writeJsonStorage(`clavion_cloud_convs_${user.uid}`, pendingCloudConvs.slice(0, 40));
+  }, [user, pendingCloudConvs]);
+
+  useEffect(() => {
+    if (!user) return;
+    writeJsonStorage(`clavion_cloud_msgs_${user.uid}`, pendingCloudMessages);
+  }, [user, pendingCloudMessages]);
 
   // Apply Tailwind .dark and .golden theme classes on <html>
   useEffect(() => {
@@ -347,7 +450,17 @@ export default function App() {
     return unsub;
   }, [authReady, user, activeConversationId]);
 
-  const conversations = user ? cloudConversations : localConversations;
+  const conversations = useMemo(() => {
+    if (!user) return localConversations;
+    const byId = new Map<string, ConversationRecord>();
+    for (const c of pendingCloudConvs) byId.set(c.id, c);
+    for (const c of cloudConversations) byId.set(c.id, c);
+    return Array.from(byId.values()).sort((a, b) => {
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      return b.updatedAtMs - a.updatedAtMs;
+    });
+  }, [user, localConversations, pendingCloudConvs, cloudConversations]);
+
   const memories = user ? cloudMemories : localMemories;
   const activeConversation = useMemo(
     () => conversations.find((c) => c.id === activeConversationId) || null,
@@ -355,11 +468,18 @@ export default function App() {
   );
 
   const displayedMessages = useMemo(() => {
-    const base = user
-      ? cloudMessages
-      : activeConversationId
-        ? localMessagesByConv[activeConversationId] || []
-        : [];
+    const cloudList = user ? cloudMessages : [];
+    const fallbackList = activeConversationId
+      ? user
+        ? pendingCloudMessages[activeConversationId] || []
+        : localMessagesByConv[activeConversationId] || []
+      : [];
+
+    const mergedById = new Map<string, ChatMessageRecord>();
+    for (const m of fallbackList) mergedById.set(m.id, m);
+    for (const m of cloudList) mergedById.set(m.id, m);
+
+    const base = Array.from(mergedById.values()).sort((a, b) => a.createdAtMs - b.createdAtMs);
     const enriched = base.map((m) => {
       const active = streamingMessage && m.id === streamingMessage.id ? streamingMessage : m;
       const extras = runtimeExtrasByMsgId[active.id];
@@ -379,6 +499,7 @@ export default function App() {
   }, [
     user,
     cloudMessages,
+    pendingCloudMessages,
     localMessagesByConv,
     activeConversationId,
     streamingMessage,
@@ -427,33 +548,63 @@ export default function App() {
       generatedTitle?: string,
     ) => {
       if (user) {
-        if (params.existingAssistantId) {
-          await updateChatMessage(params.convId, assistantRecord.id, {
-            content: assistantRecord.content,
-            mode: assistantRecord.mode,
-            detectedIntent: assistantRecord.detectedIntent,
-            reasoningSummary: assistantRecord.reasoningSummary,
-            citations: assistantRecord.citations,
-          });
-        } else {
-          await createChatMessage(user.uid, params.convId, {
-            id: assistantRecord.id,
-            role: 'assistant',
-            content: assistantRecord.content,
-            mode: assistantRecord.mode,
-            detectedIntent: assistantRecord.detectedIntent,
-            reasoningSummary: assistantRecord.reasoningSummary,
-            citations: assistantRecord.citations,
-            attachments: [],
-          });
-        }
-
-        await updateConversationActivity(params.convId, {
-          title: generatedTitle,
-          messageCount: params.currentMessageCount,
-          lastMessagePreview: assistantRecord.content.slice(0, 200),
-          mode: params.selectedMode,
+        // Always buffer locally first so completed assistant output never vanishes even if Firestore sync lags
+        setPendingCloudMessages((prev) => {
+          const list = prev[params.convId] || [];
+          const exists = list.some((m) => m.id === assistantRecord.id);
+          return {
+            ...prev,
+            [params.convId]: exists
+              ? list.map((m) => (m.id === assistantRecord.id ? assistantRecord : m))
+              : [...list, assistantRecord],
+          };
         });
+        setPendingCloudConvs((prev) =>
+          prev.map((c) =>
+            c.id === params.convId
+              ? {
+                  ...c,
+                  title: generatedTitle || c.title,
+                  messageCount: params.currentMessageCount,
+                  lastMessagePreview: assistantRecord.content.slice(0, 200),
+                  mode: params.selectedMode,
+                  updatedAtMs: Date.now(),
+                }
+              : c,
+          ),
+        );
+
+        try {
+          if (params.existingAssistantId) {
+            await updateChatMessage(params.convId, assistantRecord.id, {
+              content: assistantRecord.content,
+              mode: assistantRecord.mode,
+              detectedIntent: assistantRecord.detectedIntent,
+              reasoningSummary: assistantRecord.reasoningSummary,
+              citations: assistantRecord.citations,
+            });
+          } else {
+            await createChatMessage(user.uid, params.convId, {
+              id: assistantRecord.id,
+              role: 'assistant',
+              content: assistantRecord.content,
+              mode: assistantRecord.mode,
+              detectedIntent: assistantRecord.detectedIntent,
+              reasoningSummary: assistantRecord.reasoningSummary,
+              citations: assistantRecord.citations,
+              attachments: [],
+            });
+          }
+
+          await updateConversationActivity(params.convId, {
+            title: generatedTitle,
+            messageCount: params.currentMessageCount,
+            lastMessagePreview: assistantRecord.content.slice(0, 200),
+            mode: params.selectedMode,
+          });
+        } catch (err) {
+          console.error('Cloud sync warning (response preserved locally):', err);
+        }
       } else {
         setLocalMessagesByConv((prev) => {
           const list = prev[params.convId] || [];
@@ -616,7 +767,7 @@ export default function App() {
               .map((m) => ({ content: m.content, category: m.category }))
           : [];
 
-        const response = await fetch('/api/chat/stream', {
+        const response = await authFetch('/api/chat/stream', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           signal: controller.signal,
@@ -699,7 +850,7 @@ export default function App() {
         let generatedTitle: string | undefined;
         if (params.isNewConversation && accumulatedText) {
           try {
-            const titleRes = await fetch('/api/chat/title', {
+            const titleRes = await authFetch('/api/chat/title', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -786,37 +937,50 @@ export default function App() {
       if (!convId) {
         convId = generateRecordId('conv');
         const initialTitle = prompt.slice(0, 60);
-        setActiveConversationId(convId);
+        const now = Date.now();
+        const convRecord: ConversationRecord = {
+          id: convId,
+          userId: user ? user.uid : 'guest',
+          title: initialTitle,
+          mode: activeMode,
+          pinned: false,
+          messageCount: 1,
+          lastMessagePreview: prompt.slice(0, 200),
+          createdAtMs: now,
+          updatedAtMs: now,
+        };
 
         if (user) {
-          await createConversation(user.uid, convId, initialTitle, activeMode);
+          setPendingCloudConvs((prev) => [convRecord, ...prev]);
+          try {
+            // Create parent conversation BEFORE activating Firestore message subscription
+            await createConversation(user.uid, convId, initialTitle, activeMode);
+          } catch (err) {
+            console.error('Conversation cloud create fallback:', err);
+          }
+          setActiveConversationId(convId);
         } else {
-          const now = Date.now();
-          setLocalConversations((prev) => [
-            {
-              id: convId!,
-              userId: 'guest',
-              title: initialTitle,
-              mode: activeMode,
-              pinned: false,
-              messageCount: 1,
-              lastMessagePreview: prompt.slice(0, 200),
-              createdAtMs: now,
-              updatedAtMs: now,
-            },
-            ...prev,
-          ]);
+          setLocalConversations((prev) => [convRecord, ...prev]);
+          setActiveConversationId(convId);
         }
       }
 
       if (user) {
-        await createChatMessage(user.uid, convId, {
-          id: userMsgId,
-          role: 'user',
-          content: prompt,
-          mode: activeMode,
-          attachments: attachmentMeta,
-        });
+        setPendingCloudMessages((prev) => ({
+          ...prev,
+          [convId!]: [...(prev[convId!] || []), userMsg],
+        }));
+        try {
+          await createChatMessage(user.uid, convId!, {
+            id: userMsgId,
+            role: 'user',
+            content: prompt,
+            mode: activeMode,
+            attachments: attachmentMeta,
+          });
+        } catch (err) {
+          console.error('User message cloud create fallback:', err);
+        }
       } else {
         setLocalMessagesByConv((prev) => ({
           ...prev,
@@ -825,7 +989,7 @@ export default function App() {
       }
 
       await streamAssistantTurn({
-        convId,
+        convId: convId!,
         userPrompt: prompt,
         historyBeforeTurn: existingHistory,
         attachments,
@@ -908,6 +1072,9 @@ export default function App() {
   const handleRenameConversation = async (id: string, title: string) => {
     try {
       if (user) {
+        setPendingCloudConvs((prev) =>
+          prev.map((c) => (c.id === id ? { ...c, title, updatedAtMs: Date.now() } : c)),
+        );
         await renameOrPinConversation(id, { title });
       } else {
         setLocalConversations((prev) =>
@@ -922,6 +1089,9 @@ export default function App() {
   const handleTogglePin = async (id: string, pinned: boolean) => {
     try {
       if (user) {
+        setPendingCloudConvs((prev) =>
+          prev.map((c) => (c.id === id ? { ...c, pinned } : c)),
+        );
         await renameOrPinConversation(id, { pinned });
       } else {
         setLocalConversations((prev) =>
@@ -939,6 +1109,12 @@ export default function App() {
         setActiveConversationId(null);
       }
       if (user) {
+        setPendingCloudConvs((prev) => prev.filter((c) => c.id !== id));
+        setPendingCloudMessages((prev) => {
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
         await deleteConversation(user.uid, id);
       } else {
         setLocalConversations((prev) => prev.filter((c) => c.id !== id));
@@ -1030,6 +1206,29 @@ export default function App() {
 
   const activeMemoryCount = memories.filter((m) => m.active).length;
 
+  if (pathname === '/admin' || pathname.startsWith('/admin/')) {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-dvh w-full flex items-center justify-center bg-[var(--clavion-bg)] text-xs text-[var(--clavion-ink-muted)]">
+            Loading Super Admin Console…
+          </div>
+        }
+      >
+        <LazyAdminDashboard
+          user={user}
+          authReady={authReady}
+          signingIn={signingIn}
+          themePref={themePref}
+          onSelectTheme={selectTheme}
+          onSignIn={() => void signInWithGoogle()}
+          onSignOut={() => void signOutUser()}
+          onNavigateHome={() => navigateTo('/')}
+        />
+      </Suspense>
+    );
+  }
+
   return (
     <div className="h-dvh w-full flex overflow-hidden bg-[var(--clavion-bg)] text-[var(--clavion-ink)]">
       <Sidebar
@@ -1056,6 +1255,8 @@ export default function App() {
         onOpenWorkbench={() => setWorkbenchOpen(true)}
         user={user}
         signingIn={signingIn}
+        isSuperAdmin={isSuperAdmin}
+        onOpenAdmin={() => navigateTo('/admin')}
         onSignIn={() => void signInWithGoogle()}
         onSignOut={() => void signOutUser()}
       />
