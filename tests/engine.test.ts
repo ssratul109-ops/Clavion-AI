@@ -11,6 +11,7 @@ import {
   CLAVION_CREATOR_IMAGE_PATH,
   buildContents,
   buildRelevantDocumentExcerpt,
+  buildStreamAttemptPlan,
   compactConversationHistory,
   extractCitationsFromChunk,
   extractPlacesFromChunk,
@@ -24,6 +25,7 @@ import {
   type MemoryContextItem,
 } from '../server/ai/engine.ts';
 import {
+  buildClavionFunctionDeclarations,
   convertUnitValue,
   cosineSimilarity,
   evaluateSafeMathExpression,
@@ -342,6 +344,13 @@ describe('Clavion AI Intelligence Engine Helpers', () => {
     const banglish = fastClassifyIntent('ajker weather kemon dhaka te?', false);
     assert.ok(banglish);
     assert.equal(banglish.needsWebSearch, true);
+
+    const verifyFollowUp = fastClassifyIntent('sotti naki? verify kore source daw', false);
+    assert.ok(verifyFollowUp);
+    assert.equal(verifyFollowUp.needsWebSearch, true);
+
+    const openFactual = fastClassifyIntent('Who won the Nobel Prize in Physics recently?', false);
+    assert.equal(openFactual?.needsWebSearch ?? true, true);
   });
 
   it('isSafePublicHttpUrl allows HTTPS public URLs and blocks loopback/private metadata endpoints', () => {
@@ -377,5 +386,26 @@ describe('Clavion AI Intelligence Engine Helpers', () => {
       content: 'Uses TypeScript strict mode',
       category: 'preference',
     });
+  });
+
+  it('exposes search_web_sources and builds a two-phase free-tier search fallback attempt plan', () => {
+    const fnNames = buildClavionFunctionDeclarations({ nonBlocking: false }).map((fn) => fn.name);
+    assert.ok(fnNames.includes('search_web_sources'));
+    assert.ok(fnNames.includes('fetch_webpage'));
+    assert.ok(CLAVION_FALLBACK_MODELS.primaryChain.includes('gemini-3.1-flash-lite'));
+    assert.ok(CLAVION_FALLBACK_MODELS.primaryChain.includes('gemma-4-31b-it'));
+
+    const plan = buildStreamAttemptPlan({
+      models: CLAVION_FALLBACK_MODELS.primaryChain,
+      enableSearch: true,
+      hasUrls: false,
+      hasFunctions: true,
+    });
+
+    const nativePhase = plan.filter((a) => !a.disableBuiltInSearch);
+    const fallbackPhase = plan.filter((a) => a.disableBuiltInSearch);
+    assert.equal(nativePhase.length, 3);
+    assert.ok(fallbackPhase.some((a) => a.model === 'gemini-3.1-flash-lite' && a.useThinking && a.includeFunctions));
+    assert.ok(fallbackPhase.some((a) => a.model === 'gemma-4-31b-it' && !a.useThinking && a.includeFunctions));
   });
 });

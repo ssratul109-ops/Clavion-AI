@@ -13,6 +13,7 @@ import type {
 import {
   CLAVION_FALLBACK_MODELS,
   CLAVION_MODELS,
+  clampThinkingLevelForModel,
   generateContentWithModelFallback,
   getAiClient,
   getDecisionsClient,
@@ -2108,13 +2109,14 @@ router.post('/research/deep', async (req: Request, res: Response) => {
 
   try {
     // Wave 1: Query Decomposition Planner
-    sendSse({ type: 'research_stage', stage: 'Planning 3 parallel research angles…' });
+    const currentYear = new Date().getUTCFullYear();
+    sendSse({ type: 'research_stage', stage: 'Planning 3 verification-focused research angles…' });
     const planResp = await generateContentWithModelFallback(
       CLAVION_FALLBACK_MODELS.liteChain,
       (model) =>
         ai.models.generateContent({
           model,
-          contents: `Research Topic: "${cleanTopic}"\n\nBreak this into 3 distinct, specific web-search sub-queries (covering core facts/state of art, empirical data/benchmarks/costs, and risks/alternatives). Keep each query concise.`,
+          contents: `Research Topic: "${cleanTopic}"\nCurrent year: ${currentYear}\n\nBreak this into 3 distinct, specific web-search sub-queries covering:\n1. Primary authoritative sources & current ${currentYear} facts/state\n2. Quantitative data, benchmarks, pricing, or official dates\n3. Counter-evidence, risks, limitations, or conflicting reports\nKeep each query focused and high-signal.`,
           config: {
             abortSignal: controller.signal,
             responseMimeType: 'application/json',
@@ -2167,7 +2169,7 @@ router.post('/research/deep', async (req: Request, res: Response) => {
           (model) =>
             ai.models.generateContent({
               model,
-              contents: `Investigate thoroughly using live Google Search for the following research angle.\nTopic: ${cleanTopic}\nAngle: ${item.angle}\nSearch Focus: ${item.query}\n\nSummarize verified findings, numbers, dates, and source facts clearly.`,
+              contents: `Investigate rigorously using live Google Search.\nTopic: ${cleanTopic}\nAngle: ${item.angle}\nSearch Focus: ${item.query}\n\nRules:\n- Prioritize official, institutional, or primary sources.\n- Extract exact numbers, dates, versions, and entity names.\n- Flag any conflicting data or unverified claims explicitly instead of guessing.`,
               config: {
                 abortSignal: controller.signal,
                 tools: [{ googleSearch: {} }],
@@ -2209,7 +2211,7 @@ router.post('/research/deep', async (req: Request, res: Response) => {
     }
 
     // Wave 3: Executive Research Synthesis
-    sendSse({ type: 'research_stage', stage: 'Synthesizing executive Markdown report…' });
+    sendSse({ type: 'research_stage', stage: 'Synthesizing fact-checked Markdown report…' });
     const synthResp = await generateContentWithModelFallback(
       CLAVION_FALLBACK_MODELS.primaryChain,
       (model) =>
@@ -2217,12 +2219,12 @@ router.post('/research/deep', async (req: Request, res: Response) => {
           model,
           contents: [
             `Research Topic: ${cleanTopic}`,
-            `Collected Multi-Angle Research:\n${mergedFindings.join('\n\n').slice(0, 18_000)}`,
-            'Synthesize an authoritative, publication-grade Markdown research report with: (1) Executive Summary, (2) Key Verified Findings & Comparison Table, (3) Risks, Contradictions & Knowledge Gaps, and (4) Concrete Actionable Recommendations. Match the language of the research topic.',
+            `Collected Multi-Angle Research (${new Date().toISOString().slice(0, 10)}):\n${mergedFindings.join('\n\n').slice(0, 18_000)}`,
+            'Synthesize an authoritative, strictly fact-checked Markdown research report with:\n1. **Bottom-Line Executive Summary** (direct answer upfront)\n2. **Verified Evidence & Comparison Table** (with exact dates/figures from the retrieved tracks)\n3. **Conflicting Reports, Risks & Unverified Gaps** (explicitly distinguish verified claims from unconfirmed details—zero fabrication)\n4. **Concrete Actionable Recommendations**\nMatch the language of the research topic (Bengali, Banglish, or English).',
           ].join('\n\n'),
           config: {
             abortSignal: controller.signal,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+            thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.XHIGH) },
           },
         }),
       (m) => {

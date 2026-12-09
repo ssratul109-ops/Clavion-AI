@@ -41,63 +41,343 @@ export async function fetchWebpageContent(rawUrl: string): Promise<{
   summary: string;
   payload: Record<string, unknown>;
 }> {
-  const check = isSafePublicHttpUrl(rawUrl);
-  if (!check.ok) {
-    return { ok: false, summary: `Blocked URL: ${check.error}`, payload: { error: check.error } };
+  const initialCheck = isSafePublicHttpUrl(rawUrl);
+  if (!initialCheck.ok) {
+    return { ok: false, summary: `Blocked URL: ${initialCheck.error}`, payload: { error: initialCheck.error } };
   }
+
+  let currentUrl = initialCheck.url;
   try {
-    const res = await fetch(check.url.toString(), {
-      method: 'GET',
-      redirect: 'follow',
-      signal: AbortSignal.timeout(5000),
-      headers: {
-        'User-Agent': 'ClavionAI-WebReader/1.0',
-        Accept: 'text/html,application/json,text/plain;q=0.9,*/*;q=0.5',
-      },
-    });
+    let res: Response | null = null;
+    for (let hop = 0; hop < 4; hop++) {
+      res = await fetch(currentUrl.toString(), {
+        method: 'GET',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(6000),
+        headers: {
+          'User-Agent': 'ClavionAI-WebReader/1.0',
+          Accept: 'text/html,application/json,text/plain;q=0.9,*/*;q=0.5',
+        },
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get('location');
+        if (!loc) break;
+        const nextResolved = new URL(loc, currentUrl).toString();
+        const hopCheck = isSafePublicHttpUrl(nextResolved);
+        if (!hopCheck.ok) {
+          return {
+            ok: false,
+            summary: `Blocked unsafe redirect: ${hopCheck.error}`,
+            payload: { url: currentUrl.toString(), error: hopCheck.error },
+          };
+        }
+        currentUrl = hopCheck.url;
+        continue;
+      }
+      break;
+    }
+
+    if (!res) {
+      return { ok: false, summary: 'No HTTP response received', payload: { error: 'No response' } };
+    }
+
     const contentType = res.headers.get('content-type') || 'text/plain';
-    const rawBody = (await res.text()).slice(0, 150_000);
+    const rawBody = (await res.text()).slice(0, 220_000);
     if (!res.ok) {
       return {
         ok: false,
-        summary: `HTTP ${res.status} from ${check.url.hostname}`,
-        payload: { url: check.url.toString(), status: res.status, error: `HTTP ${res.status}` },
+        summary: `HTTP ${res.status} from ${currentUrl.hostname}`,
+        payload: { url: currentUrl.toString(), status: res.status, error: `HTTP ${res.status}` },
       };
     }
 
     const titleMatch = rawBody.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-    const title = titleMatch?.[1]?.replace(/\s+/g, ' ').trim().slice(0, 180) || check.url.hostname;
+    const title = titleMatch?.[1]?.replace(/\s+/g, ' ').trim().slice(0, 180) || currentUrl.hostname;
+    const pubDateMatch =
+      rawBody.match(/property=["']article:published_time["'][^>]*content=["']([^"']{4,60})["']/i) ||
+      rawBody.match(/name=["'](?:publish-?date|date|dc\.date)["'][^>]*content=["']([^"']{4,60})["']/i);
+    const publishedTime = pubDateMatch?.[1]?.trim() || undefined;
 
-    const cleanText = contentType.includes('html')
-      ? rawBody
-          .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-          .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-          .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
-          .replace(/<[^>]+>/g, ' ')
-          .replace(/&nbsp;/gi, ' ')
-          .replace(/&amp;/gi, '&')
-          .replace(/&lt;/gi, '<')
-          .replace(/&gt;/gi, '>')
-          .replace(/\s+/g, ' ')
-          .trim()
-      : rawBody.replace(/\s+/g, ' ').trim();
+    const stripTags = (html: string) =>
+      html
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+        .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+        .replace(/<nav[\s\S]*?<\/nav>/gi, ' ')
+        .replace(/<footer[\s\S]*?<\/footer>/gi, ' ')
+        .replace(/<aside[\s\S]*?<\/aside>/gi, ' ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;|&#x27;/gi, "'")
+        .replace(/&mdash;|&ndash;/gi, '-')
+        .replace(/\s+/g, ' ')
+        .trim();
 
-    const excerpt = cleanText.slice(0, 6000);
+    let cleanText = '';
+    if (contentType.includes('html')) {
+      const articleMatch = rawBody.match(/<article[^>]*>([\s\S]*?)<\/article>/i);
+      const mainMatch = rawBody.match(/<main[^>]*>([\s\S]*?)<\/main>/i);
+      const primaryHtml = articleMatch?.[1] || mainMatch?.[1];
+      const primaryText = primaryHtml ? stripTags(primaryHtml) : '';
+      cleanText = primaryText.length >= 280 ? primaryText : stripTags(rawBody);
+    } else {
+      cleanText = rawBody.replace(/\s+/g, ' ').trim();
+    }
+
+    const excerpt = cleanText.slice(0, 9500);
     return {
       ok: true,
-      summary: `Fetched ${check.url.hostname} (${excerpt.length} chars)`,
+      summary: `Fetched ${currentUrl.hostname} (${excerpt.length} chars)`,
       payload: {
-        url: check.url.toString(),
+        url: currentUrl.toString(),
         status: res.status,
         title,
+        ...(publishedTime ? { publishedTime } : {}),
         contentType,
         text: excerpt,
       },
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Unable to fetch webpage.';
-    return { ok: false, summary: `Fetch failed: ${msg}`, payload: { url: check.url.toString(), error: msg } };
+    return { ok: false, summary: `Fetch failed: ${msg}`, payload: { url: currentUrl.toString(), error: msg } };
   }
+}
+
+export async function searchWebSources(
+  rawQuery: string,
+  locationHint?: string,
+): Promise<{
+  ok: boolean;
+  summary: string;
+  payload: Record<string, unknown>;
+  citations: Array<{ title: string; url: string }>;
+}> {
+  const query = rawQuery.trim().slice(0, 300);
+  if (!query) {
+    return { ok: false, summary: 'Empty search query', payload: { error: 'Query is required.' }, citations: [] };
+  }
+
+  const lower = query.toLowerCase();
+  const hasBengali = /[\u0980-\u09FF]/.test(query);
+  const results: Array<{ title: string; url: string; snippet: string; source: string }> = [];
+  const liveData: Record<string, unknown> = {};
+  const seenUrls = new Set<string>();
+  const citations: Array<{ title: string; url: string }> = [];
+
+  const pushCite = (title: string, url: string) => {
+    if (!url || seenUrls.has(url)) return;
+    seenUrls.add(url);
+    citations.push({ title: title.slice(0, 200), url: url.slice(0, 500) });
+  };
+
+  const tasks: Array<Promise<void>> = [];
+
+  // 1) Live Currency Exchange Rate lookup (free Open ER-API)
+  if (
+    /\b(usd|bdt|eur|gbp|inr|taka|dollar|euro|pound|rupee|exchange rate|fx|currency|rate)\b/i.test(lower) ||
+    /(ডলার|টাকা|রেট|মুদ্রা|ইউরো|পাউন্ড|রুপি)/.test(query)
+  ) {
+    tasks.push(
+      (async () => {
+        const res = await fetch('https://open.er-api.com/v6/latest/USD', {
+          signal: AbortSignal.timeout(4000),
+          headers: { 'User-Agent': 'ClavionAI-WebReader/1.0' },
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          result?: string;
+          time_last_update_utc?: string;
+          rates?: Record<string, number>;
+        };
+        if (data.result === 'success' && data.rates) {
+          liveData.exchangeRatesBaseUsd = {
+            updatedUtc: data.time_last_update_utc,
+            BDT: data.rates.BDT,
+            EUR: data.rates.EUR,
+            GBP: data.rates.GBP,
+            INR: data.rates.INR,
+            SAR: data.rates.SAR,
+            AED: data.rates.AED,
+          };
+          const url = 'https://www.exchangerate-api.com/docs/free';
+          pushCite('ExchangeRate-API Live USD Rates', url);
+          results.push({
+            title: 'Live Foreign Exchange Rates (Base: 1 USD)',
+            url,
+            snippet: `1 USD = ${data.rates.BDT} BDT | EUR ${data.rates.EUR} | GBP ${data.rates.GBP} | INR ${data.rates.INR} (Updated: ${data.time_last_update_utc || 'latest'})`,
+            source: 'open.er-api.com',
+          });
+        }
+      })().catch(() => undefined),
+    );
+  }
+
+  // 2) Live Weather & Forecast lookup (free Open-Meteo Geocoding + Forecast)
+  if (
+    /\b(weather|forecast|temperature|rain|humidity|wind|abohawa|tapmatra)\b/i.test(lower) ||
+    /(আবহাওয়া|আবহাওয়া|তাপমাত্রা|বৃষ্টি)/.test(query)
+  ) {
+    tasks.push(
+      (async () => {
+        const cityMatch = query.match(/\b(?:in|at|for)\s+([a-zA-Z\s]{2,32})/i);
+        const cityGuess =
+          locationHint?.trim() ||
+          (/dhaka|ঢাকা/i.test(query)
+            ? 'Dhaka'
+            : /chittagong|chattogram|চট্টগ্রাম/i.test(query)
+              ? 'Chittagong'
+              : /sylhet|সিলেট/i.test(query)
+                ? 'Sylhet'
+                : /london/i.test(query)
+                  ? 'London'
+                  : /new york/i.test(query)
+                    ? 'New York'
+                    : cityMatch?.[1]?.trim() || 'Dhaka');
+        const geoRes = await fetch(
+          `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityGuess)}&count=1`,
+          { signal: AbortSignal.timeout(4000), headers: { 'User-Agent': 'ClavionAI-WebReader/1.0' } },
+        );
+        if (!geoRes.ok) return;
+        const geo = (await geoRes.json()) as {
+          results?: Array<{ name: string; country?: string; latitude: number; longitude: number; timezone?: string }>;
+        };
+        const place = geo.results?.[0];
+        if (!place) return;
+        const wxRes = await fetch(
+          `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,relative_humidity_2m,apparent_temperature,wind_speed_10m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=3&timezone=auto`,
+          { signal: AbortSignal.timeout(4000), headers: { 'User-Agent': 'ClavionAI-WebReader/1.0' } },
+        );
+        if (!wxRes.ok) return;
+        const wx = (await wxRes.json()) as {
+          current?: Record<string, unknown>;
+          daily?: Record<string, unknown>;
+        };
+        liveData.weather = { city: place.name, country: place.country, current: wx.current, daily: wx.daily };
+        const url = `https://open-meteo.com/en/docs`;
+        pushCite(`Open-Meteo Live Weather (${place.name})`, url);
+        results.push({
+          title: `Live Weather for ${place.name}${place.country ? `, ${place.country}` : ''}`,
+          url,
+          snippet: `Current: ${JSON.stringify(wx.current || {})} | 3-Day: ${JSON.stringify(wx.daily || {})}`,
+          source: 'open-meteo.com',
+        });
+      })().catch(() => undefined),
+    );
+  }
+
+  // 3) Live npm package registry check for software release queries
+  const npmCandidates = ['typescript', 'react', 'next', 'vite', 'three', 'tailwindcss', 'express', 'chart.js'];
+  const matchedPkgs = npmCandidates.filter((pkg) => new RegExp(`\\b${pkg.replace('.', '\\.')}\\b`, 'i').test(lower)).slice(0, 2);
+  if (matchedPkgs.length > 0 && /\b(version|release|released|latest|feature|changelog|update|new)\b/i.test(lower)) {
+    for (const pkg of matchedPkgs) {
+      tasks.push(
+        (async () => {
+          const res = await fetch(`https://registry.npmjs.org/${encodeURIComponent(pkg)}/latest`, {
+            signal: AbortSignal.timeout(4000),
+            headers: { 'User-Agent': 'ClavionAI-WebReader/1.0' },
+          });
+          if (!res.ok) return;
+          const info = (await res.json()) as { name?: string; version?: string; description?: string; homepage?: string };
+          if (info.version) {
+            const url = info.homepage || `https://www.npmjs.com/package/${pkg}`;
+            liveData[`npm_${pkg}`] = { name: info.name, latestVersion: info.version, description: info.description };
+            pushCite(`${pkg} v${info.version} (npm registry)`, url);
+            results.push({
+              title: `${pkg} Latest Release: v${info.version}`,
+              url,
+              snippet: `${info.name || pkg} latest stable version on npm is ${info.version}. ${info.description || ''}`,
+              source: 'registry.npmjs.org',
+            });
+          }
+        })().catch(() => undefined),
+      );
+    }
+  }
+
+  // 4) Wikipedia Live Search (English + Bengali when appropriate)
+  const wikiHosts = hasBengali ? ['bn.wikipedia.org', 'en.wikipedia.org'] : ['en.wikipedia.org'];
+  for (const host of wikiHosts) {
+    tasks.push(
+      (async () => {
+        const res = await fetch(
+          `https://${host}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&srlimit=3&utf8=1&format=json`,
+          { signal: AbortSignal.timeout(4000), headers: { 'User-Agent': 'ClavionAI-WebReader/1.0' } },
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          query?: { search?: Array<{ title: string; snippet: string }> };
+        };
+        for (const item of data.query?.search ?? []) {
+          const cleanSnippet = item.snippet.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+          const pageUrl = `https://${host}/wiki/${encodeURIComponent(item.title.replace(/ /g, '_'))}`;
+          pushCite(`${item.title} — Wikipedia`, pageUrl);
+          results.push({
+            title: item.title,
+            url: pageUrl,
+            snippet: cleanSnippet,
+            source: host,
+          });
+        }
+      })().catch(() => undefined),
+    );
+  }
+
+  // 5) DuckDuckGo Instant Answer API
+  tasks.push(
+    (async () => {
+      const res = await fetch(
+        `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`,
+        { signal: AbortSignal.timeout(4000), headers: { 'User-Agent': 'ClavionAI-WebReader/1.0' } },
+      );
+      if (!res.ok) return;
+      const ddg = (await res.json()) as {
+        Heading?: string;
+        AbstractText?: string;
+        AbstractURL?: string;
+        RelatedTopics?: Array<{ Text?: string; FirstURL?: string }>;
+      };
+      if (ddg.AbstractText && ddg.AbstractURL) {
+        pushCite(ddg.Heading || 'DuckDuckGo Reference', ddg.AbstractURL);
+        results.push({
+          title: ddg.Heading || query,
+          url: ddg.AbstractURL,
+          snippet: ddg.AbstractText.slice(0, 600),
+          source: 'duckduckgo.com',
+        });
+      }
+      for (const rel of (ddg.RelatedTopics ?? []).slice(0, 2)) {
+        if (rel.Text && rel.FirstURL) {
+          pushCite(rel.Text.slice(0, 80), rel.FirstURL);
+          results.push({
+            title: rel.Text.slice(0, 80),
+            url: rel.FirstURL,
+            snippet: rel.Text.slice(0, 350),
+            source: 'duckduckgo.com',
+          });
+        }
+      }
+    })().catch(() => undefined),
+  );
+
+  await Promise.allSettled(tasks);
+
+  return {
+    ok: results.length > 0 || Object.keys(liveData).length > 0,
+    summary: `Retrieved ${results.length} live web source(s)`,
+    payload: {
+      query,
+      fetchedAtUtc: new Date().toISOString(),
+      ...(Object.keys(liveData).length > 0 ? { liveData } : {}),
+      results: results.slice(0, 8),
+      citations: citations.slice(0, 8),
+    },
+    citations: citations.slice(0, 8),
+  };
 }
 
 // Safe recursive-descent arithmetic parser (NO eval / Function constructor)
@@ -763,6 +1043,26 @@ export function buildClavionFunctionDeclarations(options?: {
         required: ['url'],
       },
     },
+    {
+      name: 'search_web_sources',
+      description:
+        'Searches live public web sources directly (live USD/BDT/currency FX rates, Open-Meteo weather, npm latest versions, Wikipedia EN/BN, and DuckDuckGo knowledge) and returns verified snippets with clickable URLs.',
+      ...behaviorProp,
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          query: {
+            type: Type.STRING,
+            description: 'Concise search keywords in English or Bengali.',
+          },
+          locationHint: {
+            type: Type.STRING,
+            description: 'Optional city name for weather queries (e.g. "Dhaka").',
+          },
+        },
+        required: ['query'],
+      },
+    },
   ];
 }
 
@@ -991,11 +1291,31 @@ export async function executeClavionToolCallAsync(
   name: string,
   args: Record<string, unknown> | undefined,
   memories: ToolMemoryItem[],
-): Promise<{ summary: string; payload: Record<string, unknown> }> {
+): Promise<{
+  summary: string;
+  payload: Record<string, unknown>;
+  citations?: Array<{ title: string; url: string }>;
+}> {
   if (name === 'fetch_webpage') {
     const url = typeof args?.url === 'string' ? args.url : '';
     const res = await fetchWebpageContent(url);
-    return { summary: res.summary, payload: res.payload };
+    const title = typeof res.payload.title === 'string' ? res.payload.title : url;
+    const cleanUrl = typeof res.payload.url === 'string' ? res.payload.url : '';
+    return {
+      summary: res.summary,
+      payload: res.payload,
+      citations: res.ok && cleanUrl ? [{ title, url: cleanUrl }] : undefined,
+    };
+  }
+  if (name === 'search_web_sources') {
+    const query = typeof args?.query === 'string' ? args.query : '';
+    const locationHint = typeof args?.locationHint === 'string' ? args.locationHint : undefined;
+    const res = await searchWebSources(query, locationHint);
+    return {
+      summary: res.summary,
+      payload: res.payload,
+      citations: res.citations,
+    };
   }
   return executeClavionToolCall(name, args, memories);
 }

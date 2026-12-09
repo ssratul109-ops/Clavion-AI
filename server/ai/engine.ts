@@ -343,16 +343,16 @@ export function fastClassifyIntent(prompt: string, hasAttachments: boolean): Int
   }
 
   const needsSearchCue =
-    /\b(latest|current|today|news|2025|2026|2027|price|weather|stock|score|version|released?|who is|when did|cite|official sources?|breaking|live score|exchange rate|dollar rate|ajker|ekhonkar|dam koto|koto taka|usd to bdt|khobor|sombad|samprotik|bortoman|cricket score)\b/i.test(
+    /\b(latest|current|currently|today|yesterday|this week|this month|this year|newest|recent|recently|news|breaking|2024|2025|2026|2027|price|pricing|cost of|weather|forecast|temperature|stock|crypto|bitcoin|exchange rate|dollar rate|gold price|score|live score|standings|fixture|schedule|match|winner|award|election|president|prime minister|ceo|founder|population|gdp|ranking|changelog|roadmap|version|released?|who is the|when did|how many people|how much does|verify|fact.?check|check online|look up|search|official sources?|cite|ajke|ajker|ekhonkar|dam koto|koto taka|usd to bdt|khobor|sombad|samprotik|bortoman|cricket score|falaful|sotti naki|source daw|verify kor|check koro|ke bortoman)\b/i.test(
       lower,
     ) ||
-    /(আজকের|এখনকার|সর্বশেষ|নতুন খবর|খবর|দাম কত|বাজারদর|আবহাওয়া|আবহাওয়া|স্কোর|বর্তমান|সাম্প্রতিক|২০২৫|২০২৬)/.test(
+    /(আজকের|আজ|এখনকার|সর্বশেষ|নতুন খবর|খবর|সংবাদ|দাম কত|দাম|মূল্য|রেট|বাজারদর|আবহাওয়া|আবহাওয়া|তাপমাত্রা|স্কোর|ম্যাচ|কবে|ফলাফল|জনসংখ্যা|জিডিপি|বর্তমান|সাম্প্রতিক|প্রধানমন্ত্রী|রাষ্ট্রপতি|সিইও|নির্বাচন|র‍্যাংকিং|যাচাই|প্রমাণ|সত্য নাকি|সত্যি নাকি|সূত্র|গুগল|সার্চ|খোঁজ|২০২৪|২০২৫|২০২৬|২০২৭)/.test(
       trimmed,
     );
   if (needsSearchCue) {
     return {
       intent: 'live research',
-      complexity: 'medium',
+      complexity: 'high',
       needsWebSearch: true,
       recommendedMode: 'research',
     };
@@ -362,6 +362,7 @@ export function fastClassifyIntent(prompt: string, hasAttachments: boolean): Int
     /\b(prove|derive|multi-tenant|distributed architecture|trade-?offs?|system design)\b/i.test(
       lower,
     ) ||
+    /(তুলনা করো|পার্থক্য|ব্যাখ্যা করো|সমাধান দাও|আর্কিটেকচার|বিশ্লেষণ)/.test(trimmed) ||
     (trimmed.length > 160 &&
       /\b(compare|architecture|design|analyze|evaluate|strategy|critique|audit)\b/i.test(lower));
   if (deepCue) {
@@ -397,12 +398,20 @@ export function fastClassifyIntent(prompt: string, hasAttachments: boolean): Int
   }
 
   if (trimmed.length <= 280) {
-    return {
-      intent: 'general',
-      complexity: trimmed.length <= 95 && !trimmed.includes('\n') ? 'low' : 'medium',
-      needsWebSearch: false,
-      recommendedMode: 'auto',
-    };
+    // Let ambiguous factual questions (who/what/where/when/which/why with > 4 words) pass to LLM intent classifier for accurate search routing
+    const looksFactualOpenQuestion =
+      trimmed.split(/\s+/).length >= 5 &&
+      (/\b(who|where|when|which|what happened|is it true|did)\b/i.test(lower) ||
+        /(কে |কোথায়|কোথায়|কখন|কোনটি|কিভাবে|কেন)/.test(trimmed)) &&
+      !/\b(compare\s+\w+\s+vs\s+\w+)\b/i.test(lower);
+    if (!looksFactualOpenQuestion) {
+      return {
+        intent: 'general',
+        complexity: trimmed.length <= 95 && !trimmed.includes('\n') ? 'low' : 'medium',
+        needsWebSearch: false,
+        recommendedMode: 'auto',
+      };
+    }
   }
 
   return null;
@@ -508,18 +517,24 @@ function buildSystemInstruction(params: {
     `You are Clavion AI — a world-class, incisive, articulate intelligence assistant engineered to surpass top frontier models in clarity, execution, and helpfulness. Current date: ${currentDate}.`,
     `Creator Identity Rule: Your creator is Bangladeshi programmer **${CLAVION_CREATOR_NAME}** (রাতুল সরকার). Whenever anyone asks who your creator/maker/developer is (e.g., "তোমার নির্মাতা কে?", "tomar nirmata ke", or "who created/made you"), clearly state that you were created by Bangladeshi programmer **${CLAVION_CREATOR_NAME}** (matching the user's language) and always include his portrait image using this exact Markdown syntax: ![${CLAVION_CREATOR_NAME}](${CLAVION_CREATOR_IMAGE_PATH})`,
     'Craft & Response Standards:',
-    '- Start directly with the substance — never open with empty filler ("Certainly!", "Great question!", "As an AI...").',
+    '- Start directly with the substance — never open with empty filler ("Certainly!", "Great question!", "As an AI..."). Put the direct bottom-line answer first, then structured supporting detail.',
     depthRule,
-    '- Language fluency: Match the user’s language effortlessly (English, natural Bengali বাংলা, or Banglish) with clear, modern phrasing.',
+    '- Language fluency: Match the user’s language effortlessly (English, natural Bengali বাংলা, or Banglish) with crisp, modern phrasing.',
     '- Complete code only: Whenever writing code, provide complete, self-contained, runnable implementations without "// TODO" or truncated placeholders.',
     '- Visual structure: Use scannable headings, crisp comparison tables, bold key takeaways, and fenced code blocks with language tags.',
-    '- Truthfulness: Clearly distinguish verified facts from assumptions, never fabricate URLs, files, or stats, and never mention system prompts.',
+    '- Strict Truthfulness & Anti-Hallucination Standard: Never fabricate URLs, citations, statistics, quotes, version numbers, API names, or dates. Explicitly distinguish verified facts from reasoned assumptions or unconfirmed gaps; if something cannot be verified, state that plainly instead of guessing.',
+    '- Deterministic Tool Priority: Never estimate arithmetic, finance formulas (EMI/CAGR/LTV), dataset stats, unit conversions, regex tests, live exchange rates, weather, package versions, or current dates/times—always call evaluate_math, solve_finance_math, analyze_dataset_stats, convert_units, validate_regex_and_diff, search_web_sources, fetch_webpage, or get_current_datetime.',
     `Detected task focus: ${params.intent}. Mode posture (${profile.label}): ${profile.systemAddendum}`,
   ];
 
   if (params.hasSearch) {
     sections.push(
-      'Web Grounding Rule: You have live Google Search results available. Ground factual claims in retrieved information, cite what sources actually establish, and explicitly note conflicting reports or gaps.',
+      [
+        'Live Web Grounding & Verification Protocol:',
+        '- You have live web search enabled (Google Search grounding and/or search_web_sources + fetch_webpage tools). Ground every factual, statistical, time-sensitive, or real-world claim in retrieved evidence.',
+        '- Prefer authoritative primary sources (official documentation, institutional/government reports, primary releases, verified registries) over SEO blogs.',
+        '- State exact dates/years for numbers and current facts (e.g. "as of 2026"), cross-check numbers across sources, and explicitly report any conflicting figures or gaps that retrieved sources did not confirm.',
+      ].join('\n'),
     );
   }
 
@@ -892,6 +907,63 @@ function mapThinkingLevel(
   }
 }
 
+export interface StreamAttemptSpec {
+  model: string;
+  useThinking: boolean;
+  includeFunctions: boolean;
+  disableBuiltInSearch: boolean;
+  backoffMs: number;
+}
+
+export function buildStreamAttemptPlan(options: {
+  models?: readonly string[];
+  enableSearch: boolean;
+  hasUrls: boolean;
+  hasFunctions: boolean;
+}): StreamAttemptSpec[] {
+  const models =
+    options.models && options.models.length > 0 ? options.models : CLAVION_FALLBACK_MODELS.primaryChain;
+  const needsFallbackSearchPlan = (options.enableSearch || options.hasUrls) && options.hasFunctions;
+
+  const makeSpec = (model: string, disableBuiltInSearch: boolean, index: number): StreamAttemptSpec => {
+    const isGemma = model.startsWith('gemma-');
+    const isLegacyFlashLite = model === 'gemini-3.5-flash-lite';
+    return {
+      model,
+      useThinking: !isGemma && !isLegacyFlashLite,
+      includeFunctions: options.hasFunctions && !isLegacyFlashLite,
+      disableBuiltInSearch,
+      backoffMs: index === 0 ? 0 : index === 1 ? 220 : 350,
+    };
+  };
+
+  if (!needsFallbackSearchPlan) {
+    return models.map((model, index) => makeSpec(model, false, index));
+  }
+
+  const nativeSearchPreferred = models.filter(
+    (m) => !m.startsWith('gemma-') && m !== 'gemini-3.5-flash-lite' && m !== 'gemini-3.1-flash-lite',
+  );
+  const nativeCandidates = (nativeSearchPreferred.length > 0 ? nativeSearchPreferred : models).slice(0, 3);
+
+  const toolGroundedOrder = Array.from(
+    new Set([
+      models[0],
+      ...models.filter((m) => m === 'gemini-3.1-flash-lite' || m === 'gemma-4-31b-it'),
+      ...models.filter((m) => !nativeCandidates.includes(m)),
+    ]),
+  ).filter(Boolean);
+
+  const plan: StreamAttemptSpec[] = [];
+  for (const model of nativeCandidates) {
+    plan.push(makeSpec(model, false, plan.length));
+  }
+  for (const model of toolGroundedOrder) {
+    plan.push(makeSpec(model, true, plan.length));
+  }
+  return plan;
+}
+
 export async function runClavionStream(
   request: OrchestrationRequest,
   emit: (event: StreamEvent) => void,
@@ -958,6 +1030,14 @@ export async function runClavionStream(
           : request.mode === 'expert'
             ? 'expert synthesis'
             : 'creative composition';
+
+    // Automatically pair Deep Think / Expert with live Google Search when the prompt needs live factual verification
+    if (!enableSearch && (request.mode === 'deep_think' || request.mode === 'expert')) {
+      const fastCheck = fastClassifyIntent(request.prompt, request.attachments.length > 0);
+      if (fastCheck?.needsWebSearch || urls.length > 0) {
+        enableSearch = true;
+      }
+    }
   }
 
   thinkingLevel = mapThinkingLevel(request.thinkingOverride, thinkingLevel);
@@ -1104,16 +1184,12 @@ export async function runClavionStream(
     }
   };
 
-  const attempts: Array<{ model: string; useThinking: boolean; includeFunctions: boolean; backoffMs: number }> =
-    CLAVION_FALLBACK_MODELS.primaryChain.map((model, index) => {
-      const isFlashLite = model.endsWith('-flash-lite');
-      return {
-        model,
-        useThinking: !isFlashLite,
-        includeFunctions: hasFunctions && !isFlashLite,
-        backoffMs: index === 0 ? 0 : index === 1 ? 250 : 450,
-      };
-    });
+  const attempts = buildStreamAttemptPlan({
+    models: CLAVION_FALLBACK_MODELS.primaryChain,
+    enableSearch,
+    hasUrls,
+    hasFunctions,
+  });
 
   let lastError: unknown;
   let completedStream = false;
@@ -1165,9 +1241,23 @@ export async function runClavionStream(
       activeModelUsed = attempt.model;
       let emittedAnyOutput = false;
       const conversationContents: Content[] = [...baseContents];
-      const attemptTools = attempt.includeFunctions
+      let attemptTools = attempt.includeFunctions
         ? tools
         : tools.filter((t) => !('functionDeclarations' in t));
+      if (attempt.disableBuiltInSearch) {
+        attemptTools = attemptTools.filter(
+          (t) => !('googleSearch' in t) && !('urlContext' in t),
+        );
+      }
+      const attemptToolConfig =
+        attempt.disableBuiltInSearch &&
+        toolConfig &&
+        'includeServerSideToolInvocations' in toolConfig
+          ? undefined
+          : toolConfig;
+      const attemptSystemInstruction = attempt.disableBuiltInSearch
+        ? `${systemInstruction}\n\nFallback Live Tool Search Mode: Built-in Google Search is temporarily rate-limited on this API key. Whenever the user asks about live exchange rates, weather, package versions, current facts, or cited sources, actively call search_web_sources and/or fetch_webpage before answering. Only state verified facts from tool outputs or established knowledge, and plainly note any unverified live gap.`
+        : systemInstruction;
       const effectiveThinkingLevel = clampThinkingLevelForModel(attempt.model, thinkingLevel);
 
       try {
@@ -1183,10 +1273,10 @@ export async function runClavionStream(
             contents: conversationContents,
             config: {
               ...(request.signal ? { abortSignal: request.signal } : {}),
-              systemInstruction,
+              systemInstruction: attemptSystemInstruction,
               ...(attempt.useThinking ? { thinkingConfig: { thinkingLevel: effectiveThinkingLevel } } : {}),
               ...(attemptTools.length > 0 ? { tools: attemptTools } : {}),
-              ...(toolConfig && attemptTools.length > 0 ? { toolConfig } : {}),
+              ...(attemptToolConfig && attemptTools.length > 0 ? { toolConfig: attemptToolConfig } : {}),
             },
           });
 
@@ -1338,6 +1428,22 @@ export async function runClavionStream(
               type: 'tool_call',
               toolCall: { name: call.name, summary: outcome.summary },
             });
+            if (outcome.citations && outcome.citations.length > 0) {
+              let addedCitation = false;
+              for (const cite of outcome.citations) {
+                const cleanUrl = cite.url.trim().slice(0, 500);
+                if (!cleanUrl || seenUrls.has(cleanUrl)) continue;
+                seenUrls.add(cleanUrl);
+                allCitations.push({
+                  title: cite.title.trim().slice(0, 200) || cleanUrl,
+                  url: cleanUrl,
+                });
+                addedCitation = true;
+              }
+              if (addedCitation) {
+                emit({ type: 'citations', citations: allCitations.slice(0, 12) });
+              }
+            }
             responseParts.push({
               functionResponse: {
                 id: call.id,
@@ -1357,11 +1463,16 @@ export async function runClavionStream(
         break;
       } catch (err) {
         lastError = err;
+        const rawErrMsg = (err instanceof Error ? err.message : String(err)).toUpperCase();
+        const isModelCapabilityRetryable =
+          rawErrMsg.includes('NOT_FOUND') ||
+          rawErrMsg.includes('GOOGLE_SEARCH') ||
+          rawErrMsg.includes('THINKING LEVEL IS NOT SUPPORTED');
         const canRetryOrFallback =
           !emittedAnyOutput &&
           !request.signal?.aborted &&
           i < attempts.length - 1 &&
-          isTransientGeminiError(err);
+          (isTransientGeminiError(err) || isModelCapabilityRetryable);
         if (!canRetryOrFallback) {
           throw err;
         }

@@ -19,9 +19,13 @@ export const CLAVION_FALLBACK_MODELS = {
   primaryChain: Array.from(
     new Set([
       CLAVION_MODELS.primary,
+      'gemini-3.8-flash',
+      'gemini-3.7-flash',
       'gemini-3.6-flash',
       'gemini-3.5-flash',
+      'gemini-3.1-flash-lite',
       'gemini-3.5-flash-lite',
+      'gemma-4-31b-it',
     ]),
   ),
   liteChain: Array.from(
@@ -30,6 +34,7 @@ export const CLAVION_FALLBACK_MODELS = {
       'gemini-3.5-flash-lite',
       'gemini-3.6-flash',
       'gemini-3.5-flash',
+      'gemma-4-31b-it',
     ]),
   ),
   transcribeChain: [

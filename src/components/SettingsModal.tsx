@@ -1,6 +1,7 @@
 import { Check, Monitor, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { IntelligenceMode, ThemePreference, VoiceCatalogItem } from '../types/clavion';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsModalProps {
   open: boolean;
@@ -358,6 +359,8 @@ export function SettingsModal({
               {draftInstructions.length} / 2000
             </div>
           </div>
+
+          <PWAInstallButton variant="settings" />
         </div>
 
         <div className="px-6 py-4 border-t border-[var(--clavion-border)] flex items-center justify-end gap-2">

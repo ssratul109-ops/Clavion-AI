@@ -14,6 +14,8 @@ import { ClavionLogo } from './components/ClavionLogo';
 import { Composer } from './components/Composer';
 import { EmptyState } from './components/EmptyState';
 import { MessageItem } from './components/MessageItem';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { Sidebar } from './components/Sidebar';
 import { ThreadSkeleton } from './components/SkeletonLoader';
 import { useAuth } from './hooks/useAuth';
@@ -236,6 +238,23 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
+  // Support PWA launcher shortcut query parameters (?mode=research, ?studio=1)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const shortcutMode = params.get('mode');
+    const openStudio = params.get('studio');
+    if (shortcutMode && shortcutMode in MODE_LABELS) {
+      setMode(shortcutMode as IntelligenceMode);
+    }
+    if (openStudio === '1') {
+      setLiveStudioOpen(true);
+    }
+    if (shortcutMode || openStudio) {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }, []);
+
   const initialPrefs = useMemo(() => loadInitialPrefs(), []);
 
   // Theme & preferences (hydrated from localStorage for guests, synced with Firestore when signed in)
@@ -384,6 +403,13 @@ export default function App() {
       const shouldBeGolden = themePref === 'golden';
       root.classList.toggle('dark', shouldBeDark);
       root.classList.toggle('golden', shouldBeGolden);
+      const metaTheme = document.querySelector('meta[name="theme-color"]');
+      if (metaTheme) {
+        metaTheme.setAttribute(
+          'content',
+          shouldBeDark ? '#000000' : shouldBeGolden ? '#F4E3B5' : '#FAF8F4',
+        );
+      }
     };
 
     applyTheme();
@@ -1342,7 +1368,7 @@ export default function App() {
   }
 
   return (
-    <div className="h-dvh w-full flex overflow-hidden bg-[var(--clavion-bg)] text-[var(--clavion-ink)]">
+    <div className="h-dvh w-full flex overflow-hidden bg-[var(--clavion-bg)] text-[var(--clavion-ink)] clavion-safe-shell">
       <Sidebar
         open={sidebarOpen}
         loadingConversations={loadingConversations}
@@ -1396,6 +1422,7 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton variant="header" />
             <div className="relative" ref={themeMenuRef}>
               <button
                 type="button"
@@ -1719,6 +1746,8 @@ export default function App() {
           />
         </Suspense>
       )}
+
+      <OfflineIndicator />
     </div>
   );
 }
