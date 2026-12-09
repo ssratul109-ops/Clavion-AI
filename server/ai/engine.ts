@@ -7,6 +7,7 @@ import type {
   MemoryCategory,
   MemorySuggestion,
   PlaceCitationItem,
+  RecentThreadContext,
   StreamEvent,
   ToolPreset,
 } from '../../src/types/clavion.ts';
@@ -19,7 +20,10 @@ import {
   getAiClient,
   isTransientGeminiError,
 } from './config.ts';
-import { buildClavionFunctionDeclarations, executeClavionToolCall } from './tools.ts';
+import {
+  buildClavionFunctionDeclarations,
+  executeClavionToolCallAsync,
+} from './tools.ts';
 
 export interface HistoryTurn {
   role: 'user' | 'assistant';
@@ -50,6 +54,7 @@ export interface OrchestrationRequest {
   history: HistoryTurn[];
   attachments: AttachmentPayload[];
   memories: MemoryContextItem[];
+  recentThreads?: RecentThreadContext[];
   customInstructions: string;
   memoryEnabled: boolean;
   toolPreset?: ToolPreset;
@@ -214,6 +219,34 @@ export function selectRelevantMemories(
     .map((entry) => entry.mem);
 }
 
+export function selectRelevantPastThreads(
+  prompt: string,
+  recentThreads: RecentThreadContext[] | undefined,
+  maxThreads = 4,
+): RecentThreadContext[] {
+  if (!recentThreads || recentThreads.length === 0) return [];
+  const queryTerms = new Set(
+    prompt
+      .toLowerCase()
+      .split(/[^a-z0-9_\u0980-\u09FF]+/)
+      .filter((t) => t.length >= 2 && !STOP_WORDS.has(t)),
+  );
+  const scored = recentThreads
+    .filter((t) => t.title.trim().length > 0 || t.snippet.trim().length > 0)
+    .map((thread, idx) => {
+      const hay = `${thread.title} ${thread.snippet}`.toLowerCase();
+      let overlap = 0;
+      for (const term of queryTerms) {
+        if (hay.includes(term)) overlap += 1;
+      }
+      const recencyBoost = Math.max(0, 0.4 - idx * 0.03);
+      return { thread, overlap, score: overlap * 3 + recencyBoost };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  return scored.slice(0, maxThreads).map((s) => s.thread);
+}
+
 export function compactConversationHistory(history: HistoryTurn[]): HistoryTurn[] {
   const cleaned = history.filter((turn) => turn.content.trim().length > 0);
   if (cleaned.length <= 14) {
@@ -310,8 +343,11 @@ export function fastClassifyIntent(prompt: string, hasAttachments: boolean): Int
   }
 
   const needsSearchCue =
-    /\b(latest|current|today|news|2025|2026|2027|price|weather|stock|score|version|released?|who is|when did|cite|official sources?)\b/i.test(
+    /\b(latest|current|today|news|2025|2026|2027|price|weather|stock|score|version|released?|who is|when did|cite|official sources?|breaking|live score|exchange rate|dollar rate|ajker|ekhonkar|dam koto|koto taka|usd to bdt|khobor|sombad|samprotik|bortoman|cricket score)\b/i.test(
       lower,
+    ) ||
+    /(আজকের|এখনকার|সর্বশেষ|নতুন খবর|খবর|দাম কত|বাজারদর|আবহাওয়া|আবহাওয়া|স্কোর|বর্তমান|সাম্প্রতিক|২০২৫|২০২৬)/.test(
+      trimmed,
     );
   if (needsSearchCue) {
     return {
@@ -452,11 +488,13 @@ function buildSystemInstruction(params: {
   complexity: 'low' | 'medium' | 'high';
   includeBrief: boolean;
   memories: MemoryContextItem[];
+  pastThreads: RecentThreadContext[];
   customInstructions: string;
   hasSearch: boolean;
   hasUrls: boolean;
   hasMaps: boolean;
   hasPython: boolean;
+  allowMemoryTag: boolean;
 }): string {
   const profile = MODE_PROFILES[params.resolvedMode];
   const currentDate = new Date().toISOString().slice(0, 10);
@@ -499,12 +537,17 @@ function buildSystemInstruction(params: {
 
   if (params.hasUrls) {
     sections.push(
-      'URL Context Rule: Ground your answer in the retrieved webpage contents for the provided URL(s), and clearly state if any referenced page could not be retrieved or lacks the requested detail.',
+      'URL Context Rule: Ground your answer in retrieved webpage contents for the provided URL(s) via urlContext or the fetch_webpage tool, and clearly state if any referenced page could not be retrieved.',
     );
   }
 
   sections.push(
-    'Interactive Canvas & Deterministic Tool Rule: When asked to build any web page, UI, tool, calculator, game, dashboard, chart, or visual diagram, output ONE complete, polished, self-contained ```html``` or ```svg``` fenced code block (all CSS & JS inline, zero external dependencies) so Clavion Canvas renders it live immediately. Use ```csv``` for numeric datasets. Always prefer calling solve_finance_math, evaluate_math, analyze_dataset_stats, or validate_regex_and_diff over mental estimates.',
+    [
+      'Interactive Canvas & Deterministic Tool Rule:',
+      '- When asked to build any web page, UI, tool, calculator, 2D/3D game, simulation, dashboard, chart, or visual diagram, output ONE complete, polished, self-contained ```html``` or ```svg``` fenced code block so Clavion Canvas renders it live immediately.',
+      '- Native 3D WebGL & Charting Support: Clavion Canvas natively provides local ES modules for `"three"` (`import * as THREE from "three"`) and `"three/addons/"` (e.g. `import { OrbitControls } from "three/addons/controls/OrbitControls.js"`) inside `<script type="module">` (prefer `performance.now()` / `requestAnimationFrame` delta or `THREE.Timer` instead of deprecated `THREE.Clock`), AND automatically loads global `Chart` (`new Chart(...)`) for interactive Chart.js visualizations. Never apologize for missing 3D/chart libraries—build full 3D WebGL scenes and interactive data charts directly!',
+      '- Use ```csv``` for numeric datasets. Always prefer calling fetch_webpage, solve_finance_math, evaluate_math, analyze_dataset_stats, or validate_regex_and_diff over guessing.',
+    ].join('\n'),
   );
 
   if (params.resolvedMode === 'deep_think' || params.resolvedMode === 'expert') {
@@ -528,10 +571,25 @@ function buildSystemInstruction(params: {
     'Single-Pass Next-Step Suggestions: For substantive answers (coding, analysis, writing, or research — skip for brief greetings), end your response with one compact tag: <clavion_next>["short next prompt 1","short next prompt 2","short next prompt 3"]</clavion_next> (valid JSON array of 3 crisp, natural follow-up prompts under 75 characters each matching the user’s language).',
   );
 
+  if (params.allowMemoryTag) {
+    sections.push(
+      'Single-Pass Memory Capture: If the user explicitly shared a durable personal preference, ongoing project, role, or preferred style not already in saved memory, you may append at the very end: <clavion_memory>{"content":"concise statement under 160 chars","category":"preference|fact|project|style"}</clavion_memory>. Skip for one-off questions.',
+    );
+  }
+
   if (params.memories.length > 0) {
     const memoryLines = params.memories.map((m) => `- [${m.category}] ${m.content}`);
     sections.push(
       `Relevant User Long-Term Memory (apply only where genuinely relevant to the user's request):\n${memoryLines.join('\n')}`,
+    );
+  }
+
+  if (params.pastThreads.length > 0) {
+    const threadLines = params.pastThreads.map(
+      (t) => `- **${t.title}**: ${t.snippet.slice(0, 220)}`,
+    );
+    sections.push(
+      `Cross-Conversation Context (earlier chats with this user — reference naturally when relevant or when asked about previous discussions):\n${threadLines.join('\n')}`,
     );
   }
 
@@ -756,89 +814,62 @@ export function extractPlacesFromChunk(chunk: unknown, seenPlaceUrls: Set<string
 }
 
 const MEMORY_SIGNAL_REGEX =
-  /\b(i am|i'm|i’m|i've|i’ve|my |we use|our |prefer|always|never|remember|don't use|do not use|call me|working on|building|my stack|my name|i live|i work)\b/i;
+  /\b(i am|i'm|i’m|i've|i’ve|my |we use|our |prefer|always|never|remember|don't use|do not use|call me|working on|building|my stack|my name|i live|i work|amar|ami |amra |mone rakh)\b/i;
 
-async function detectMemoryCandidate(
-  prompt: string,
-  assistantReply: string,
-  existingMemories: MemoryContextItem[],
-  parentSignal?: AbortSignal,
-): Promise<MemorySuggestion | undefined> {
-  if (
-    prompt.trim().length < 18 ||
-    parentSignal?.aborted ||
-    !MEMORY_SIGNAL_REGEX.test(prompt)
-  ) {
-    return undefined;
-  }
-  const ai = getAiClient();
-  const { signal, cleanup } = combineAbortSignals(parentSignal, 5000);
-  try {
-    const existingText = existingMemories.map((m) => m.content).join('\n');
-    const response = await generateContentWithModelFallback(
-      CLAVION_FALLBACK_MODELS.liteChain,
-      (model) =>
-        ai.models.generateContent({
-          model,
-          contents: [
-            'Analyze whether the user explicitly stated a durable personal preference, ongoing project context, formatting style, or important biographical fact worth remembering long-term.',
-            'Do NOT suggest transient questions, one-off tasks, or anything already covered by existing memories.',
-            `Existing memories:\n${existingText || '(none)'}`,
-            `User message:\n${prompt.slice(0, 1200)}`,
-            `Assistant reply snippet:\n${assistantReply.slice(0, 600)}`,
-          ].join('\n\n'),
-          config: {
-            abortSignal: signal,
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                shouldSuggest: { type: Type.BOOLEAN },
-                content: {
-                  type: Type.STRING,
-                  description: 'Concise third-person or imperative memory statement under 180 chars.',
-                },
-                category: {
-                  type: Type.STRING,
-                  enum: ['preference', 'fact', 'project', 'style'],
-                },
-              },
-              required: ['shouldSuggest', 'content', 'category'],
-            },
-          },
-        }),
-    );
+export function extractStreamMetadataTags(raw: string): {
+  visibleText: string;
+  followUps: string[];
+  memoryCandidate?: MemorySuggestion;
+} {
+  let cleaned = raw;
+  let followUps: string[] = [];
+  let memoryCandidate: MemorySuggestion | undefined;
 
-    const parsed = JSON.parse((response.text ?? '{}').trim()) as {
-      shouldSuggest?: boolean;
-      content?: string;
-      category?: MemoryCategory;
-    };
-    if (
-      parsed.shouldSuggest &&
-      typeof parsed.content === 'string' &&
-      parsed.content.trim().length >= 8 &&
-      (parsed.category === 'preference' ||
-        parsed.category === 'fact' ||
-        parsed.category === 'project' ||
-        parsed.category === 'style')
-    ) {
-      const candidate = parsed.content.trim().slice(0, 400);
-      const duplicate = existingMemories.some(
-        (m) => m.content.trim().toLowerCase() === candidate.toLowerCase(),
-      );
-      if (duplicate) return undefined;
-      return {
-        content: candidate,
-        category: parsed.category,
-      };
+  cleaned = cleaned.replace(/<clavion_next>([\s\S]*?)(?:<\/clavion_next>|$)/gi, (_full, inner) => {
+    try {
+      const parsed = JSON.parse(String(inner || '').trim()) as unknown;
+      if (Array.isArray(parsed)) {
+        followUps = parsed
+          .filter((x): x is string => typeof x === 'string' && x.trim().length >= 4)
+          .map((x) => x.trim().slice(0, 95))
+          .slice(0, 3);
+      }
+    } catch {
+      // Ignore malformed follow-up JSON
     }
-  } catch {
-    // Non-critical background enhancement
-  } finally {
-    cleanup();
-  }
-  return undefined;
+    return '';
+  });
+
+  cleaned = cleaned.replace(/<clavion_memory>([\s\S]*?)(?:<\/clavion_memory>|$)/gi, (_full, inner) => {
+    try {
+      const parsed = JSON.parse(String(inner || '').trim()) as {
+        content?: unknown;
+        category?: unknown;
+      };
+      if (
+        typeof parsed.content === 'string' &&
+        parsed.content.trim().length >= 8 &&
+        (parsed.category === 'preference' ||
+          parsed.category === 'fact' ||
+          parsed.category === 'project' ||
+          parsed.category === 'style')
+      ) {
+        memoryCandidate = {
+          content: parsed.content.trim().slice(0, 400),
+          category: parsed.category,
+        };
+      }
+    } catch {
+      // Ignore malformed memory JSON
+    }
+    return '';
+  });
+
+  return {
+    visibleText: cleaned.trimEnd(),
+    followUps,
+    memoryCandidate,
+  };
 }
 
 function mapThinkingLevel(
@@ -995,6 +1026,10 @@ export async function runClavionStream(
   const relevantMemories = request.memoryEnabled
     ? selectRelevantMemories(request.prompt, request.history, request.memories)
     : [];
+  const relevantPastThreads = selectRelevantPastThreads(request.prompt, request.recentThreads);
+  const allowMemoryTag =
+    Boolean(request.memoryEnabled) &&
+    (MEMORY_SIGNAL_REGEX.test(request.prompt) || /(আমার|আমি|মনে রাখ)/.test(request.prompt));
 
   const systemInstruction = buildSystemInstruction({
     resolvedMode,
@@ -1002,11 +1037,13 @@ export async function runClavionStream(
     complexity,
     includeBrief,
     memories: relevantMemories,
+    pastThreads: relevantPastThreads,
     customInstructions: request.customInstructions,
     hasSearch: enableSearch,
     hasUrls,
     hasMaps,
     hasPython,
+    allowMemoryTag,
   });
 
   const baseContents = buildContents(request.history, request.prompt, request.attachments);
@@ -1026,7 +1063,8 @@ export async function runClavionStream(
   const OPEN_TAG = '<clavion_brief>';
   const CLOSE_TAG = '</clavion_brief>';
   const NEXT_OPEN_TAG = '<clavion_next>';
-  const NEXT_CLOSE_TAG = '</clavion_next>';
+  const MEM_OPEN_TAG = '<clavion_memory>';
+  const MAX_META_TAG_PREFIX = Math.max(NEXT_OPEN_TAG.length, MEM_OPEN_TAG.length) - 1;
 
   const emitVisibleAnswerChunk = (chunkText: string) => {
     if (!chunkText) return;
@@ -1035,7 +1073,10 @@ export async function runClavionStream(
       return;
     }
     nextBuffer += chunkText;
-    const tagIdx = nextBuffer.indexOf(NEXT_OPEN_TAG);
+    const nextIdx = nextBuffer.indexOf(NEXT_OPEN_TAG);
+    const memIdx = nextBuffer.indexOf(MEM_OPEN_TAG);
+    const tagIdx =
+      nextIdx === -1 ? memIdx : memIdx === -1 ? nextIdx : Math.min(nextIdx, memIdx);
     if (tagIdx !== -1) {
       const before = nextBuffer.slice(0, tagIdx);
       if (before) {
@@ -1046,11 +1087,11 @@ export async function runClavionStream(
       insideNextTag = true;
       return;
     }
-    // Check if nextBuffer ends with a partial prefix of NEXT_OPEN_TAG (e.g. "<clav")
     let holdLen = 0;
-    const maxCheck = Math.min(nextBuffer.length, NEXT_OPEN_TAG.length - 1);
+    const maxCheck = Math.min(nextBuffer.length, MAX_META_TAG_PREFIX);
     for (let len = maxCheck; len >= 1; len--) {
-      if (NEXT_OPEN_TAG.startsWith(nextBuffer.slice(-len))) {
+      const tail = nextBuffer.slice(-len);
+      if (NEXT_OPEN_TAG.startsWith(tail) || MEM_OPEN_TAG.startsWith(tail)) {
         holdLen = len;
         break;
       }
@@ -1292,7 +1333,7 @@ export async function runClavionStream(
           const responseParts: Part[] = [];
           for (const call of roundFunctionCalls) {
             emit({ type: 'stage', stage: `Running tool: ${call.name}` });
-            const outcome = executeClavionToolCall(call.name, call.args, request.memories);
+            const outcome = await executeClavionToolCallAsync(call.name, call.args, request.memories);
             emit({
               type: 'tool_call',
               toolCall: { name: call.name, summary: outcome.summary },
@@ -1347,36 +1388,17 @@ export async function runClavionStream(
       }
     }
 
-    // Flush trailing follow-up buffer or strip <clavion_next>...</clavion_next>
+    // Flush trailing follow-up & memory buffers cleanly with zero extra Gemini calls
     let extractedFollowUps: string[] = [];
+    let extractedMemory: MemorySuggestion | undefined;
     if (nextBuffer) {
-      const openIdx = nextBuffer.indexOf(NEXT_OPEN_TAG);
-      if (openIdx !== -1) {
-        const before = nextBuffer.slice(0, openIdx).trimEnd();
-        if (before) {
-          fullAnswer += before;
-          emit({ type: 'token', text: before });
-        }
-        const closeIdx = nextBuffer.indexOf(NEXT_CLOSE_TAG, openIdx);
-        const jsonRaw =
-          closeIdx !== -1
-            ? nextBuffer.slice(openIdx + NEXT_OPEN_TAG.length, closeIdx).trim()
-            : nextBuffer.slice(openIdx + NEXT_OPEN_TAG.length).trim();
-        try {
-          const parsed = JSON.parse(jsonRaw) as unknown;
-          if (Array.isArray(parsed)) {
-            extractedFollowUps = parsed
-              .filter((x): x is string => typeof x === 'string' && x.trim().length >= 4)
-              .map((x) => x.trim().slice(0, 95))
-              .slice(0, 3);
-          }
-        } catch {
-          // Ignore malformed follow-up JSON
-        }
-      } else {
-        fullAnswer += nextBuffer;
-        emit({ type: 'token', text: nextBuffer });
+      const parsedMeta = extractStreamMetadataTags(nextBuffer);
+      if (parsedMeta.visibleText) {
+        fullAnswer += parsedMeta.visibleText;
+        emit({ type: 'token', text: parsedMeta.visibleText });
       }
+      extractedFollowUps = parsedMeta.followUps;
+      extractedMemory = parsedMeta.memoryCandidate;
       nextBuffer = '';
     }
 
@@ -1393,15 +1415,12 @@ export async function runClavionStream(
       emit({ type: 'followups', followUps: extractedFollowUps });
     }
 
-    if (request.memoryEnabled && fullAnswer.length > 0) {
-      const suggestion = await detectMemoryCandidate(
-        request.prompt,
-        fullAnswer,
-        request.memories,
-        request.signal,
+    if (request.memoryEnabled && extractedMemory && !request.signal?.aborted) {
+      const isDuplicate = request.memories.some(
+        (m) => m.content.trim().toLowerCase() === extractedMemory!.content.trim().toLowerCase(),
       );
-      if (suggestion && !request.signal?.aborted) {
-        emit({ type: 'memory_suggestion', memorySuggestion: suggestion });
+      if (!isDuplicate) {
+        emit({ type: 'memory_suggestion', memorySuggestion: extractedMemory });
       }
     }
 

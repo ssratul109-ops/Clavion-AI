@@ -122,6 +122,12 @@ export interface MemorySuggestion {
   category: MemoryCategory;
 }
 
+export interface RecentThreadContext {
+  title: string;
+  snippet: string;
+  updatedAtMs?: number;
+}
+
 export interface StreamEvent {
   type:
     | 'stage'

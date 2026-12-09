@@ -5,6 +5,7 @@ import type {
   AttachmentPayload,
   DecisionAuditResult,
   IntelligenceMode,
+  RecentThreadContext,
   StreamEvent,
   ToolPreset,
   VoiceCatalogItem,
@@ -402,6 +403,7 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
     history?: unknown;
     attachments?: unknown;
     memories?: unknown;
+    recentThreads?: unknown;
     customInstructions?: unknown;
     memoryEnabled?: unknown;
     toolPreset?: unknown;
@@ -488,6 +490,26 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
     typeof body.customInstructions === 'string' ? body.customInstructions.slice(0, 2000) : '';
   const memoryEnabled = body.memoryEnabled !== false;
 
+  const recentThreads: RecentThreadContext[] = Array.isArray(body.recentThreads)
+    ? body.recentThreads
+        .filter(
+          (item): item is RecentThreadContext =>
+            Boolean(item) &&
+            typeof item === 'object' &&
+            typeof (item as RecentThreadContext).title === 'string' &&
+            typeof (item as RecentThreadContext).snippet === 'string',
+        )
+        .map((item) => ({
+          title: item.title.trim().slice(0, 140),
+          snippet: item.snippet.trim().slice(0, 400),
+          updatedAtMs:
+            typeof item.updatedAtMs === 'number' && Number.isFinite(item.updatedAtMs)
+              ? item.updatedAtMs
+              : undefined,
+        }))
+        .slice(0, 16)
+    : [];
+
   const exec = await prepareAiExecution(req, CLAVION_MODELS.primary, mode);
   if (!exec.allowed) {
     res.status(exec.statusCode).json({ error: exec.error });
@@ -537,6 +559,7 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
         history,
         attachments,
         memories,
+        recentThreads,
         customInstructions,
         memoryEnabled,
         toolPreset,

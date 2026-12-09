@@ -95,10 +95,6 @@ export function MessageItem({
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
-    setDraft(message.content);
-  }, [message.content]);
-
-  useEffect(() => {
     const stopOwnAudio = () => {
       if (audioRef.current) {
         audioRef.current.pause();
@@ -328,7 +324,10 @@ export function MessageItem({
             {onEditUserMessage && (
               <button
                 type="button"
-                onClick={() => setEditing(true)}
+                onClick={() => {
+                  setDraft(message.content);
+                  setEditing(true);
+                }}
                 className="p-1.5 text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] rounded-lg transition-colors cursor-pointer"
                 aria-label="Edit message"
                 title="Edit and resend"

@@ -6,6 +6,100 @@ export interface ToolMemoryItem {
   category: MemoryCategory;
 }
 
+export function isSafePublicHttpUrl(rawUrl: string): { ok: true; url: URL } | { ok: false; error: string } {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { ok: false, error: 'Only http:// and https:// URLs are supported.' };
+    }
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (
+      !host ||
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      host === '::1' ||
+      host === '0.0.0.0' ||
+      /^127\./.test(host) ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^169\.254\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+      /^fc00:|^fd00:|^fe80:/i.test(host)
+    ) {
+      return { ok: false, error: 'Private, loopback, and link-local hosts are blocked.' };
+    }
+    return { ok: true, url: parsed };
+  } catch {
+    return { ok: false, error: 'Invalid URL format.' };
+  }
+}
+
+export async function fetchWebpageContent(rawUrl: string): Promise<{
+  ok: boolean;
+  summary: string;
+  payload: Record<string, unknown>;
+}> {
+  const check = isSafePublicHttpUrl(rawUrl);
+  if (!check.ok) {
+    return { ok: false, summary: `Blocked URL: ${check.error}`, payload: { error: check.error } };
+  }
+  try {
+    const res = await fetch(check.url.toString(), {
+      method: 'GET',
+      redirect: 'follow',
+      signal: AbortSignal.timeout(5000),
+      headers: {
+        'User-Agent': 'ClavionAI-WebReader/1.0',
+        Accept: 'text/html,application/json,text/plain;q=0.9,*/*;q=0.5',
+      },
+    });
+    const contentType = res.headers.get('content-type') || 'text/plain';
+    const rawBody = (await res.text()).slice(0, 150_000);
+    if (!res.ok) {
+      return {
+        ok: false,
+        summary: `HTTP ${res.status} from ${check.url.hostname}`,
+        payload: { url: check.url.toString(), status: res.status, error: `HTTP ${res.status}` },
+      };
+    }
+
+    const titleMatch = rawBody.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const title = titleMatch?.[1]?.replace(/\s+/g, ' ').trim().slice(0, 180) || check.url.hostname;
+
+    const cleanText = contentType.includes('html')
+      ? rawBody
+          .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+          .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+          .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/&nbsp;/gi, ' ')
+          .replace(/&amp;/gi, '&')
+          .replace(/&lt;/gi, '<')
+          .replace(/&gt;/gi, '>')
+          .replace(/\s+/g, ' ')
+          .trim()
+      : rawBody.replace(/\s+/g, ' ').trim();
+
+    const excerpt = cleanText.slice(0, 6000);
+    return {
+      ok: true,
+      summary: `Fetched ${check.url.hostname} (${excerpt.length} chars)`,
+      payload: {
+        url: check.url.toString(),
+        status: res.status,
+        title,
+        contentType,
+        text: excerpt,
+      },
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to fetch webpage.';
+    return { ok: false, summary: `Fetch failed: ${msg}`, payload: { url: check.url.toString(), error: msg } };
+  }
+}
+
 // Safe recursive-descent arithmetic parser (NO eval / Function constructor)
 export function evaluateSafeMathExpression(rawExpression: string): {
   ok: boolean;
@@ -653,6 +747,22 @@ export function buildClavionFunctionDeclarations(options?: {
         required: ['mode'],
       },
     },
+    {
+      name: 'fetch_webpage',
+      description:
+        'Fetches and extracts readable text from a public HTTP/HTTPS webpage, documentation link, or JSON endpoint directly.',
+      ...behaviorProp,
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          url: {
+            type: Type.STRING,
+            description: 'Public http:// or https:// URL to fetch and read.',
+          },
+        },
+        required: ['url'],
+      },
+    },
   ];
 }
 
@@ -875,4 +985,17 @@ export function executeClavionToolCall(
     summary: `Unknown tool: ${name}`,
     payload: { error: `Tool '${name}' is not supported.` },
   };
+}
+
+export async function executeClavionToolCallAsync(
+  name: string,
+  args: Record<string, unknown> | undefined,
+  memories: ToolMemoryItem[],
+): Promise<{ summary: string; payload: Record<string, unknown> }> {
+  if (name === 'fetch_webpage') {
+    const url = typeof args?.url === 'string' ? args.url : '';
+    const res = await fetchWebpageContent(url);
+    return { summary: res.summary, payload: res.payload };
+  }
+  return executeClavionToolCall(name, args, memories);
 }

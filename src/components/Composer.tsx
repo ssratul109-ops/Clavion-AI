@@ -99,6 +99,14 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
     template: 'Build a complete interactive web app in one HTML file for: ',
   },
   {
+    cmd: '/3d',
+    label: '3D WebGL Scene',
+    hint: 'Build an interactive 3D Three.js scene with OrbitControls',
+    mode: 'expert',
+    template:
+      'Build an interactive 3D WebGL scene using Three.js (import * as THREE from "three" and OrbitControls from "three/addons/controls/OrbitControls.js") in one HTML file for: ',
+  },
+  {
     cmd: '/deep',
     label: 'Deep Think',
     hint: 'Switch to extended multi-step reasoning',
@@ -264,7 +272,7 @@ export function Composer({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const lastAppendIdRef = useRef<number>(0);
 
-  const isSlashQuery = /^\/[a-z]*$/i.test(text) && !isStreaming && !transcribing;
+  const isSlashQuery = /^\/[a-z0-9]*$/i.test(text) && !isStreaming && !transcribing;
   const filteredSlashCommands = isSlashQuery
     ? SLASH_COMMANDS.filter((c) => c.cmd.startsWith(text.toLowerCase()))
     : [];

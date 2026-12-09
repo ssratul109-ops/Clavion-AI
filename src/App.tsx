@@ -84,12 +84,18 @@ interface RetryContext {
 }
 
 function extractPrimaryCanvasArtifact(markdown: string, msgId: string): ArtifactItem | null {
-  const regex = /```(html|htm|svg)\s*\r?\n([\s\S]*?)```/gi;
+  const regex = /```(html|htm|svg)[^\r\n]*\r?\n([\s\S]*?)(?:```|$)/gi;
   let best: { kind: 'html' | 'svg'; code: string } | null = null;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(markdown)) !== null) {
     const lang = match[1].toLowerCase();
-    const code = match[2].trim();
+    let code = match[2].trim();
+    if (!match[0].endsWith('```') && lang !== 'svg') {
+      const htmlEnd = code.toLowerCase().lastIndexOf('</html>');
+      if (htmlEnd !== -1) {
+        code = code.slice(0, htmlEnd + 7).trim();
+      }
+    }
     if (code.length < 120) continue;
     if (!best || code.length > best.code.length) {
       best = { kind: lang === 'svg' ? 'svg' : 'html', code };
@@ -540,7 +546,10 @@ export default function App() {
 
   useEffect(() => {
     if (displayedMessages.length > 0) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      messagesEndRef.current?.scrollIntoView({
+        behavior: streamingMessage ? 'auto' : 'smooth',
+        block: 'end',
+      });
     }
   }, [displayedMessages.length, streamingMessage?.content]);
 
@@ -711,6 +720,43 @@ export default function App() {
       };
       setStreamingMessage(initialStreamingMsg);
 
+      let canvasPreloadTriggered = false;
+      let streamDirty = false;
+      let rafScheduledId: number | null = null;
+
+      const flushStreamingMessage = () => {
+        if (rafScheduledId !== null) {
+          window.cancelAnimationFrame(rafScheduledId);
+          rafScheduledId = null;
+        }
+        if (!streamDirty) return;
+        streamDirty = false;
+        setStreamingMessage((prev) =>
+          prev
+            ? {
+                ...prev,
+                content: accumulatedText,
+                reasoningSummary: briefText,
+                mode: resolvedMode,
+                detectedIntent: resolvedIntent,
+                citations,
+                places,
+                codeExecutions,
+                toolSteps,
+              }
+            : prev,
+        );
+      };
+
+      const scheduleStreamingFlush = () => {
+        streamDirty = true;
+        if (rafScheduledId !== null) return;
+        rafScheduledId = window.requestAnimationFrame(() => {
+          rafScheduledId = null;
+          flushStreamingMessage();
+        });
+      };
+
       const processSseBlock = (block: string) => {
         const dataLine = block
           .split(/\r?\n/)
@@ -728,35 +774,26 @@ export default function App() {
           if (event.stage) appendStage(event.stage);
           if (event.intent) resolvedIntent = event.intent;
           if (event.resolvedMode) resolvedMode = event.resolvedMode;
-          setStreamingMessage((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  mode: resolvedMode,
-                  detectedIntent: resolvedIntent,
-                }
-              : prev,
-          );
+          scheduleStreamingFlush();
         } else if (event.type === 'brief' && event.text) {
           briefText = event.text;
-          setStreamingMessage((prev) =>
-            prev ? { ...prev, reasoningSummary: briefText } : prev,
-          );
+          scheduleStreamingFlush();
         } else if (event.type === 'token' && event.text) {
           accumulatedText += event.text;
-          setStreamingMessage((prev) =>
-            prev ? { ...prev, content: accumulatedText } : prev,
-          );
+          if (
+            !canvasPreloadTriggered &&
+            (accumulatedText.includes('```html') || accumulatedText.includes('```svg'))
+          ) {
+            canvasPreloadTriggered = true;
+            void import('./components/ArtifactDrawer');
+          }
+          scheduleStreamingFlush();
         } else if (event.type === 'citations' && event.citations) {
           citations = event.citations;
-          setStreamingMessage((prev) =>
-            prev ? { ...prev, citations } : prev,
-          );
+          scheduleStreamingFlush();
         } else if (event.type === 'places' && event.places) {
           places = event.places;
-          setStreamingMessage((prev) =>
-            prev ? { ...prev, places } : prev,
-          );
+          scheduleStreamingFlush();
         } else if (event.type === 'code_exec' && event.codeExec) {
           const incoming = event.codeExec;
           const last = codeExecutions[codeExecutions.length - 1];
@@ -772,14 +809,10 @@ export default function App() {
           } else {
             codeExecutions = [...codeExecutions, incoming];
           }
-          setStreamingMessage((prev) =>
-            prev ? { ...prev, codeExecutions } : prev,
-          );
+          scheduleStreamingFlush();
         } else if (event.type === 'tool_call' && event.toolCall) {
           toolSteps = [...toolSteps, event.toolCall];
-          setStreamingMessage((prev) =>
-            prev ? { ...prev, toolSteps } : prev,
-          );
+          scheduleStreamingFlush();
         } else if (event.type === 'memory_suggestion' && event.memorySuggestion) {
           setMemorySuggestion(event.memorySuggestion);
         } else if (event.type === 'followups' && event.followUps && event.followUps.length > 0) {
@@ -792,6 +825,7 @@ export default function App() {
           if (event.resolvedMode) resolvedMode = event.resolvedMode;
           if (event.citations) citations = event.citations;
           if (event.places) places = event.places;
+          flushStreamingMessage();
         } else if (event.type === 'error') {
           throw new Error(event.error || 'Streaming error occurred.');
         }
@@ -803,6 +837,21 @@ export default function App() {
               .filter((m) => m.active)
               .map((m) => ({ content: m.content, category: m.category }))
           : [];
+
+        const recentThreads = conversations
+          .filter((c) => c.id !== params.convId && (c.title.trim() || c.lastMessagePreview.trim()))
+          .slice(0, 12)
+          .map((c) => {
+            const cached = (user ? pendingCloudMessages[c.id] : localMessagesByConv[c.id]) || [];
+            const userFirst = cached.find((m) => m.role === 'user')?.content.slice(0, 140) || '';
+            const lastPreview = c.lastMessagePreview.trim() || '';
+            const snippet = [userFirst, lastPreview].filter(Boolean).join(' -> ').slice(0, 320);
+            return {
+              title: c.title,
+              snippet: snippet || c.title,
+              updatedAtMs: c.updatedAtMs,
+            };
+          });
 
         const response = await authFetch('/api/chat/stream', {
           method: 'POST',
@@ -825,6 +874,7 @@ export default function App() {
               textContent: a.textContent,
             })),
             memories: activeMemories,
+            recentThreads,
             customInstructions,
             memoryEnabled,
           }),
@@ -858,6 +908,7 @@ export default function App() {
             if (block.trim()) processSseBlock(block);
           }
         }
+        flushStreamingMessage();
 
         setLastRetryContext(null);
 
@@ -939,13 +990,28 @@ export default function App() {
           setStreamError(err instanceof Error ? err.message : 'Unable to complete response.');
         }
       } finally {
+        if (rafScheduledId !== null) {
+          window.cancelAnimationFrame(rafScheduledId);
+          rafScheduledId = null;
+        }
         abortControllerRef.current = null;
         setStreamingMessage(null);
         setStreamingStage('');
         setStreamingStages([]);
       }
     },
-    [user, memoryEnabled, memories, customInstructions, toolPreset, userLocation, persistCompletedTurn],
+    [
+      user,
+      memoryEnabled,
+      memories,
+      conversations,
+      pendingCloudMessages,
+      localMessagesByConv,
+      customInstructions,
+      toolPreset,
+      userLocation,
+      persistCompletedTurn,
+    ],
   );
 
   const handleSend = async (

@@ -35,6 +35,19 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
       },
     }),
   );
+  const setVendorCors = (res: Response) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+  };
+  const threeDir = path.resolve(__dirname, 'node_modules/three');
+  if (fs.existsSync(threeDir)) {
+    app.use('/vendor/three', express.static(threeDir, { setHeaders: setVendorCors }));
+  }
+  const chartDir = path.resolve(__dirname, 'node_modules/chart.js/dist');
+  if (fs.existsSync(chartDir)) {
+    app.use('/vendor/chartjs', express.static(chartDir, { setHeaders: setVendorCors }));
+  }
+
   app.use('/api/admin', adminRouter);
   app.use('/api/payments', paymentsRouter);
   app.use('/api', apiRouter);

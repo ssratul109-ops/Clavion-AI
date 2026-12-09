@@ -14,10 +14,12 @@ import {
   compactConversationHistory,
   extractCitationsFromChunk,
   extractPlacesFromChunk,
+  extractStreamMetadataTags,
   extractUrls,
   fastClassifyIntent,
   isCreatorInquiryPrompt,
   selectRelevantMemories,
+  selectRelevantPastThreads,
   type HistoryTurn,
   type MemoryContextItem,
 } from '../server/ai/engine.ts';
@@ -26,6 +28,7 @@ import {
   cosineSimilarity,
   evaluateSafeMathExpression,
   executeClavionToolCall,
+  isSafePublicHttpUrl,
   solveFinanceMath,
   validateRegexAndDiff,
 } from '../server/ai/tools.ts';
@@ -328,5 +331,51 @@ describe('Clavion AI Intelligence Engine Helpers', () => {
     );
     assert.ok(longArch);
     assert.equal(longArch.recommendedMode, 'deep_think');
+  });
+
+  it('fastClassifyIntent routes Bengali and Banglish live queries to live research search automatically', () => {
+    const bn = fastClassifyIntent('আজকের ডলারের দাম কত?', false);
+    assert.ok(bn);
+    assert.equal(bn.needsWebSearch, true);
+    assert.equal(bn.recommendedMode, 'research');
+
+    const banglish = fastClassifyIntent('ajker weather kemon dhaka te?', false);
+    assert.ok(banglish);
+    assert.equal(banglish.needsWebSearch, true);
+  });
+
+  it('isSafePublicHttpUrl allows HTTPS public URLs and blocks loopback/private metadata endpoints', () => {
+    assert.equal(isSafePublicHttpUrl('https://react.dev/reference/react').ok, true);
+    assert.equal(isSafePublicHttpUrl('http://127.0.0.1:3000/api').ok, false);
+    assert.equal(isSafePublicHttpUrl('http://169.254.169.254/latest/meta-data').ok, false);
+    assert.equal(isSafePublicHttpUrl('http://localhost:8080').ok, false);
+    assert.equal(isSafePublicHttpUrl('file:///etc/passwd').ok, false);
+  });
+
+  it('selectRelevantPastThreads matches relevant prior conversations by keyword overlap', () => {
+    const threads = [
+      { title: 'Lunch recipes', snippet: 'Quick chicken biryani steps', updatedAtMs: 300 },
+      {
+        title: 'Clavion Billing Architecture',
+        snippet: 'PostgreSQL ledger idempotency and Stripe webhook retries',
+        updatedAtMs: 200,
+      },
+      { title: 'Travel itinerary', snippet: 'Cox Bazar hotel options', updatedAtMs: 100 },
+    ];
+    const picked = selectRelevantPastThreads('Continue the Stripe billing ledger review', threads, 2);
+    assert.equal(picked.length, 2);
+    assert.equal(picked[0].title, 'Clavion Billing Architecture');
+  });
+
+  it('extractStreamMetadataTags strips followups and memory tags cleanly without leaking markup', () => {
+    const sample =
+      'Here is your complete TypeScript helper.\n<clavion_next>["Add unit tests","Optimize speed"]</clavion_next><clavion_memory>{"content":"Uses TypeScript strict mode","category":"preference"}</clavion_memory>';
+    const parsed = extractStreamMetadataTags(sample);
+    assert.equal(parsed.visibleText, 'Here is your complete TypeScript helper.');
+    assert.deepEqual(parsed.followUps, ['Add unit tests', 'Optimize speed']);
+    assert.deepEqual(parsed.memoryCandidate, {
+      content: 'Uses TypeScript strict mode',
+      category: 'preference',
+    });
   });
 });
