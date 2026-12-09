@@ -1,12 +1,14 @@
 import hljs from 'highlight.js/lib/common';
-import { Check, Copy } from 'lucide-react';
+import { Check, Copy, PanelRightOpen } from 'lucide-react';
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import type { ArtifactItem, ArtifactKind } from '../types/clavion';
 import { CodeSandboxPanel, isSandboxSupported, SandboxTriggerButton } from './CodeSandbox';
 
 interface MarkdownRendererProps {
   content: string;
+  onOpenArtifact?: (artifact: ArtifactItem) => void;
 }
 
 function decodeHtmlEntities(text: string): string {
@@ -71,10 +73,29 @@ function renderHighlightedNodes(html: string): ReactNode[] {
   return nodes;
 }
 
-function CodeBlock({ language, code }: { language: string; code: string }) {
+function resolveArtifactKind(language: string, sandboxKind: 'html' | 'svg' | 'js' | 'csv' | null): ArtifactKind {
+  if (sandboxKind) return sandboxKind;
+  const lang = language.trim().toLowerCase();
+  if (lang === 'json') return 'json';
+  if (lang === 'md' || lang === 'markdown') return 'markdown';
+  return 'code';
+}
+
+function CodeBlock({
+  language,
+  code,
+  onOpenArtifact,
+}: {
+  language: string;
+  code: string;
+  onOpenArtifact?: (artifact: ArtifactItem) => void;
+}) {
   const [copied, setCopied] = useState(false);
   const [sandboxOpen, setSandboxOpen] = useState(false);
   const sandboxKind = useMemo(() => isSandboxSupported(language, code), [language, code]);
+  const showCanvasBtn = Boolean(
+    onOpenArtifact && (sandboxKind || language.trim().toLowerCase() === 'json' || code.includes('\n')),
+  );
 
   const highlightedNodes = useMemo(() => {
     try {
@@ -111,6 +132,25 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
               active={sandboxOpen}
               onToggle={() => setSandboxOpen((prev) => !prev)}
             />
+          )}
+          {showCanvasBtn && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenArtifact?.({
+                  id: `art_${code.length}_${language || 'code'}`,
+                  title: `${(language || 'Code').toUpperCase()} Canvas`,
+                  kind: resolveArtifactKind(language, sandboxKind),
+                  content: code,
+                  language: language || undefined,
+                })
+              }
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-accent-ink)] transition-colors whitespace-nowrap cursor-pointer"
+              aria-label="Open in Canvas"
+            >
+              <PanelRightOpen className="w-3.5 h-3.5" />
+              <span>Canvas</span>
+            </button>
           )}
           <button
             type="button"
@@ -169,7 +209,7 @@ function isSafeImageSrc(src?: string): boolean {
   }
 }
 
-export function MarkdownRenderer({ content }: MarkdownRendererProps) {
+export function MarkdownRenderer({ content, onOpenArtifact }: MarkdownRendererProps) {
   return (
     <div className="text-[15.5px] leading-[1.74] text-[var(--clavion-ink)] dark:tracking-[0.008em] space-y-4 break-words">
       <ReactMarkdown
@@ -278,7 +318,13 @@ export function MarkdownRenderer({ content }: MarkdownRendererProps) {
             const text = String(children).replace(/\n$/, '');
             const isBlock = Boolean(match) || text.includes('\n');
             if (isBlock) {
-              return <CodeBlock language={match?.[1] || ''} code={text} />;
+              return (
+                <CodeBlock
+                  language={match?.[1] || ''}
+                  code={text}
+                  onOpenArtifact={onOpenArtifact}
+                />
+              );
             }
             return (
               <code className="px-1.5 py-0.5 rounded-md bg-[var(--clavion-surface-subtle)] border border-[var(--clavion-border)] text-[13.5px] font-mono-code text-[var(--clavion-ink)]">

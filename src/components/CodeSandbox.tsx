@@ -1,7 +1,7 @@
 import { BarChart3, Play, Terminal, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
-function parseCsvRows(raw: string): string[][] {
+export function parseCsvRows(raw: string): string[][] {
   const lines = raw
     .trim()
     .split(/\r?\n/)
@@ -33,16 +33,27 @@ function parseCsvRows(raw: string): string[][] {
   });
 }
 
-function buildHtmlPreviewDoc(code: string, isSvg: boolean): string {
+export function buildHtmlPreviewDoc(code: string, isSvg: boolean, previewId?: string): string {
+  const safeId = JSON.stringify(previewId || 'preview');
+  const errorBridge = `<script>(function(){var pid=${safeId};function sendErr(msg){try{parent.postMessage({source:'clavion-preview-error',previewId:pid,message:String(msg||'Runtime error')},'*');}catch(_){}}window.addEventListener('error',function(e){sendErr((e.message||'Script error')+(e.lineno?' (line '+e.lineno+')':''));});window.addEventListener('unhandledrejection',function(e){var r=e.reason;sendErr(r&&r.message?r.message:String(r||'Unhandled promise rejection'));});})();</script>`;
+
   if (isSvg) {
-    return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:16px;background:#ffffff;color:#0f172a;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100%;}svg{max-width:100%;height:auto;}</style></head><body>${code}</body></html>`;
+    return `<!doctype html><html><head><meta charset="utf-8">${errorBridge}<style>html,body{margin:0;padding:16px;background:#ffffff;color:#0f172a;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100%;}svg{max-width:100%;height:auto;}</style></head><body>${code}</body></html>`;
   }
   const hasHtmlShell = /<html[\s>]/i.test(code) || /<!doctype/i.test(code);
-  if (hasHtmlShell) return code;
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;padding:16px;font-family:system-ui,-apple-system,sans-serif;background:#ffffff;color:#0f172a;line-height:1.5;}</style></head><body>${code}</body></html>`;
+  if (hasHtmlShell) {
+    if (/<head[^>]*>/i.test(code)) {
+      return code.replace(/<head([^>]*)>/i, `<head$1>${errorBridge}`);
+    }
+    if (/<body[^>]*>/i.test(code)) {
+      return code.replace(/<body([^>]*)>/i, `<body$1>${errorBridge}`);
+    }
+    return `${errorBridge}${code}`;
+  }
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${errorBridge}<style>body{margin:0;padding:16px;font-family:system-ui,-apple-system,sans-serif;background:#ffffff;color:#0f172a;line-height:1.5;}</style></head><body>${code}</body></html>`;
 }
 
-function buildJsRunnerDoc(code: string, runId: string): string {
+export function buildJsRunnerDoc(code: string, runId: string): string {
   const safeRunId = JSON.stringify(runId);
   const safeCode = JSON.stringify(code);
   return `<!doctype html><html><head><meta charset="utf-8"></head><body><script>

@@ -1,6 +1,7 @@
 import {
   Bot,
   Check,
+  Compass,
   Copy,
   Download,
   ExternalLink,
@@ -8,16 +9,17 @@ import {
   Headphones,
   Image as ImageIcon,
   Loader2,
+  PanelRightOpen,
   Scale,
   Table2,
   X,
 } from 'lucide-react';
 import { useEffect, useState, type ChangeEvent } from 'react';
 import { authFetch } from '../lib/adminApi';
-import type { CitationItem, StreamEvent } from '../types/clavion';
+import type { ArtifactItem, CitationItem, StreamEvent } from '../types/clavion';
 import { CodeSandboxPanel } from './CodeSandbox';
 
-type LabTab = 'structured' | 'decision' | 'podcast' | 'agents' | 'vision_ui';
+type LabTab = 'deep_research' | 'structured' | 'decision' | 'podcast' | 'agents' | 'vision_ui';
 type StructuredPreset = 'action_plan' | 'decision_matrix' | 'data_table' | 'code_audit';
 type DecisionQuestionType = 'noul' | 'choice' | 'score';
 
@@ -25,14 +27,26 @@ interface WorkbenchModalProps {
   open: boolean;
   initialTab?: LabTab;
   onClose: () => void;
+  onOpenArtifact?: (artifact: ArtifactItem) => void;
 }
 
 export function WorkbenchModal({
   open,
-  initialTab = 'structured',
+  initialTab = 'deep_research',
   onClose,
+  onOpenArtifact,
 }: WorkbenchModalProps) {
   const [tab, setTab] = useState<LabTab>(initialTab);
+
+  // Deep Research Report Pipeline state
+  const [researchTopic, setResearchTopic] = useState('');
+  const [researchRunning, setResearchRunning] = useState(false);
+  const [researchStage, setResearchStage] = useState('');
+  const [researchPlan, setResearchPlan] = useState<Array<{ angle: string; query: string }>>([]);
+  const [researchFindings, setResearchFindings] = useState<Array<{ angle: string; summary: string }>>([]);
+  const [researchReport, setResearchReport] = useState('');
+  const [researchCitations, setResearchCitations] = useState<CitationItem[]>([]);
+  const [researchCopied, setResearchCopied] = useState(false);
 
   // Structured Extractor state
   const [structPreset, setStructPreset] = useState<StructuredPreset>('action_plan');
@@ -187,6 +201,88 @@ export function WorkbenchModal({
       setError(err instanceof Error ? err.message : 'Podcast generation failed.');
     } finally {
       setPodLoading(false);
+    }
+  };
+
+  const runDeepResearch = async () => {
+    if (!researchTopic.trim() || researchRunning) return;
+    setError(null);
+    setResearchRunning(true);
+    setResearchStage('Planning parallel research waves…');
+    setResearchPlan([]);
+    setResearchFindings([]);
+    setResearchReport('');
+    setResearchCitations([]);
+
+    try {
+      const res = await authFetch('/api/research/deep', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ topic: researchTopic.trim() }),
+      });
+      if (!res.ok || !res.body) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || 'Deep research pipeline failed.');
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      const processBlock = (block: string) => {
+        const line = block.split(/\r?\n/).find((l) => l.startsWith('data: '));
+        if (!line) return;
+        const ev = JSON.parse(line.slice(6)) as {
+          type?: string;
+          stage?: string;
+          queries?: Array<{ angle: string; query: string }>;
+          angle?: string;
+          summary?: string;
+          citations?: CitationItem[];
+          reportMarkdown?: string;
+          error?: string;
+        };
+        if (ev.type === 'research_stage' && ev.stage) {
+          setResearchStage(ev.stage);
+        } else if (ev.type === 'research_plan' && ev.queries) {
+          setResearchPlan(ev.queries);
+        } else if (ev.type === 'research_finding' && ev.angle && ev.summary) {
+          setResearchFindings((prev) => [...prev, { angle: ev.angle!, summary: ev.summary! }]);
+          if (ev.citations && ev.citations.length > 0) {
+            setResearchCitations((prev) => {
+              const seen = new Set(prev.map((c) => c.url));
+              const merged = [...prev];
+              for (const c of ev.citations!) {
+                if (!seen.has(c.url)) {
+                  seen.add(c.url);
+                  merged.push(c);
+                }
+              }
+              return merged;
+            });
+          }
+        } else if (ev.type === 'research_done') {
+          setResearchReport(ev.reportMarkdown || '');
+          if (ev.citations && ev.citations.length > 0) setResearchCitations(ev.citations);
+          setResearchStage('');
+        } else if (ev.type === 'research_error') {
+          throw new Error(ev.error || 'Deep research error.');
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const parts = buf.split(/\r?\n\r?\n/);
+        buf = parts.pop() || '';
+        for (const p of parts) processBlock(p);
+      }
+      if (buf.trim()) processBlock(buf);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Deep research pipeline failed.');
+      setResearchStage('');
+    } finally {
+      setResearchRunning(false);
     }
   };
 
@@ -389,10 +485,11 @@ export function WorkbenchModal({
         <div className="px-6 pt-3 pb-2 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)] flex items-center gap-1.5 overflow-x-auto">
           {(
             [
-              { id: 'structured', label: 'Structured Extractor', icon: <Table2 className="w-3.5 h-3.5" /> },
-              { id: 'decision', label: 'Decision Calibrator', icon: <Scale className="w-3.5 h-3.5" /> },
+              { id: 'deep_research', label: 'Deep Research', icon: <Compass className="w-3.5 h-3.5" /> },
               { id: 'agents', label: 'Multi-Agent Team', icon: <Bot className="w-3.5 h-3.5" /> },
               { id: 'vision_ui', label: 'UI-to-Code Vision', icon: <ImageIcon className="w-3.5 h-3.5" /> },
+              { id: 'structured', label: 'Structured Extractor', icon: <Table2 className="w-3.5 h-3.5" /> },
+              { id: 'decision', label: 'Decision Calibrator', icon: <Scale className="w-3.5 h-3.5" /> },
               { id: 'podcast', label: 'Audio Overview', icon: <Headphones className="w-3.5 h-3.5" /> },
             ] as const
           ).map((item) => {
@@ -422,6 +519,131 @@ export function WorkbenchModal({
           {error && (
             <div className="rounded-xl border border-[var(--clavion-error-border)] bg-[var(--clavion-error-bg)] px-3.5 py-2.5 text-xs text-[var(--clavion-error-ink)]">
               {error}
+            </div>
+          )}
+
+          {tab === 'deep_research' && (
+            <div className="space-y-3">
+              <textarea
+                value={researchTopic}
+                onChange={(e) => setResearchTopic(e.target.value)}
+                rows={3}
+                placeholder="Enter any deep research topic (e.g. 'Compare PostgreSQL vs Firestore cost & latency at 10M MAU in 2026' or Bengali research questions)..."
+                className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-3 text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
+              />
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={researchRunning || !researchTopic.trim()}
+                  onClick={() => void runDeepResearch()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:opacity-50 text-[var(--clavion-accent-contrast)] text-xs font-medium cursor-pointer"
+                >
+                  {researchRunning && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>
+                    {researchRunning
+                      ? researchStage || 'Researching across waves…'
+                      : 'Launch 3-Wave Deep Research'}
+                  </span>
+                </button>
+              </div>
+
+              {researchPlan.length > 0 && (
+                <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-3.5 space-y-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--clavion-ink-subtle)]">
+                    Planned Investigation Tracks
+                  </div>
+                  <div className="space-y-1.5">
+                    {researchPlan.map((item, idx) => (
+                      <div key={idx} className="text-xs text-[var(--clavion-ink-muted)]">
+                        <span className="font-medium text-[var(--clavion-ink)]">{item.angle}:</span>{' '}
+                        <span>{item.query}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {researchFindings.length > 0 && (
+                <div className="space-y-2">
+                  {researchFindings.map((f, i) => (
+                    <details
+                      key={i}
+                      className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)]"
+                    >
+                      <summary className="px-3.5 py-2 text-xs font-medium text-[var(--clavion-ink)] cursor-pointer">
+                        Track Complete: {f.angle}
+                      </summary>
+                      <p className="px-3.5 pb-3 pt-1 border-t border-[var(--clavion-border)] text-xs text-[var(--clavion-ink-muted)] whitespace-pre-wrap">
+                        {f.summary}
+                      </p>
+                    </details>
+                  ))}
+                </div>
+              )}
+
+              {researchReport && (
+                <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[var(--clavion-ink)]">
+                      Synthesized Research Report
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(researchReport);
+                          setResearchCopied(true);
+                          setTimeout(() => setResearchCopied(false), 1600);
+                        }}
+                        className="inline-flex items-center gap-1 text-xs text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] cursor-pointer"
+                      >
+                        {researchCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{researchCopied ? 'Copied' : 'Copy'}</span>
+                      </button>
+
+                      {onOpenArtifact && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onOpenArtifact({
+                              id: `research_${Date.now()}`,
+                              title: 'Deep Research Report',
+                              kind: 'markdown',
+                              content: researchReport,
+                              language: 'markdown',
+                            });
+                            onClose();
+                          }}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-[var(--clavion-accent-ink)] hover:underline cursor-pointer"
+                        >
+                          <PanelRightOpen className="w-3.5 h-3.5" />
+                          <span>Open in Canvas</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="text-xs whitespace-pre-wrap leading-relaxed text-[var(--clavion-ink-muted)] max-h-64 overflow-y-auto">
+                    {researchReport}
+                  </div>
+                  {researchCitations.length > 0 && (
+                    <div className="pt-2 border-t border-[var(--clavion-border)] flex flex-wrap gap-2">
+                      {researchCitations.map((c, idx) => (
+                        <a
+                          key={idx}
+                          href={c.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] text-[var(--clavion-accent-ink)] hover:underline"
+                        >
+                          <span>{c.title}</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -710,8 +932,29 @@ export function WorkbenchModal({
 
               {agentFinalOutput && (
                 <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-2.5">
-                  <div className="text-xs font-semibold text-[var(--clavion-ink)]">
-                    Synthesizer Final Verified Deliverable
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-[var(--clavion-ink)]">
+                      Synthesizer Final Verified Deliverable
+                    </div>
+                    {onOpenArtifact && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onOpenArtifact({
+                            id: `agent_${Date.now()}`,
+                            title: 'Multi-Agent Deliverable',
+                            kind: 'markdown',
+                            content: agentFinalOutput,
+                            language: 'markdown',
+                          });
+                          onClose();
+                        }}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-[var(--clavion-accent-ink)] hover:underline cursor-pointer"
+                      >
+                        <PanelRightOpen className="w-3.5 h-3.5" />
+                        <span>Open in Canvas</span>
+                      </button>
+                    )}
                   </div>
                   <div className="text-xs whitespace-pre-wrap leading-relaxed text-[var(--clavion-ink-muted)]">
                     {agentFinalOutput}
@@ -774,7 +1017,27 @@ export function WorkbenchModal({
                 className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
               />
 
-              <div className="flex justify-end">
+              <div className="flex flex-wrap justify-end gap-2">
+                {visionHtml && onOpenArtifact && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenArtifact({
+                        id: `vision_${Date.now()}`,
+                        title: 'UI-to-Code Canvas',
+                        kind: 'html',
+                        content: visionHtml,
+                        language: 'html',
+                      });
+                      onClose();
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)] cursor-pointer"
+                  >
+                    <PanelRightOpen className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
+                    <span>Open in Canvas</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   disabled={!visionImage || visionLoading}

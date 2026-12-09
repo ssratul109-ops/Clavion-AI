@@ -1,4 +1,5 @@
 import {
+  ArrowRight,
   Check,
   ChevronDown,
   ChevronRight,
@@ -8,6 +9,7 @@ import {
   Headphones,
   Image as ImageIcon,
   MapPin,
+  PanelRightOpen,
   Pencil,
   RotateCcw,
   ShieldCheck,
@@ -19,6 +21,7 @@ import {
 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type {
+  ArtifactItem,
   ChatMessageRecord,
   DecisionAuditResult,
   IntelligenceMode,
@@ -60,6 +63,9 @@ interface MessageItemProps {
   voiceName: string;
   onEditUserMessage?: (messageId: string, updatedContent: string) => void;
   onRegenerateAssistant?: (messageId: string) => void;
+  onOpenArtifact?: (artifact: ArtifactItem) => void;
+  followUps?: string[];
+  onSelectFollowUp?: (prompt: string) => void;
 }
 
 export function MessageItem({
@@ -71,6 +77,9 @@ export function MessageItem({
   voiceName,
   onEditUserMessage,
   onRegenerateAssistant,
+  onOpenArtifact,
+  followUps,
+  onSelectFollowUp,
 }: MessageItemProps) {
   const [copied, setCopied] = useState(false);
   const [briefOpen, setBriefOpen] = useState(false);
@@ -457,7 +466,7 @@ export function MessageItem({
         {message.content ? (
           <div className="space-y-1">
             <Suspense fallback={markdownFallback}>
-              <LazyMarkdownRenderer content={message.content} />
+              <LazyMarkdownRenderer content={message.content} onOpenArtifact={onOpenArtifact} />
             </Suspense>
             {isStreaming && (
               <span
@@ -632,6 +641,26 @@ export function MessageItem({
               <span>{auditLoading ? 'Auditing…' : auditResult ? 'Hide verify' : 'Verify'}</span>
             </button>
 
+            {onOpenArtifact && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenArtifact({
+                    id: `doc_${message.id}`,
+                    title: 'Writing & Document Canvas',
+                    kind: 'markdown',
+                    content: message.content,
+                    language: 'markdown',
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
+                title="Open full response in interactive Canvas to edit or download"
+              >
+                <PanelRightOpen className="w-3.5 h-3.5" />
+                <span>Canvas</span>
+              </button>
+            )}
+
             {onRegenerateAssistant && (
               <button
                 type="button"
@@ -646,6 +675,27 @@ export function MessageItem({
             {audioError && (
               <span className="text-[var(--clavion-error-accent)] px-2">{audioError}</span>
             )}
+          </div>
+        )}
+
+        {!isStreaming && followUps && followUps.length > 0 && onSelectFollowUp && (
+          <div className="pt-2 border-t border-[var(--clavion-border)] space-y-1">
+            <div className="text-[11px] font-medium text-[var(--clavion-ink-subtle)]">
+              Suggested next steps
+            </div>
+            <div className="divide-y divide-[var(--clavion-border)] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] overflow-hidden">
+              {followUps.map((q, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => onSelectFollowUp(q)}
+                  className="w-full flex items-center justify-between gap-2.5 px-3.5 py-2 text-left text-xs text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] transition-colors cursor-pointer"
+                >
+                  <span className="truncate">{q}</span>
+                  <ArrowRight className="w-3.5 h-3.5 shrink-0 text-[var(--clavion-ink-subtle)]" />
+                </button>
+              ))}
+            </div>
           </div>
         )}
       </div>

@@ -5,15 +5,18 @@ import {
   FileText,
   FlaskConical,
   Globe,
+  Loader2,
   MapPin,
   Mic,
   Paperclip,
   Radio,
+  RotateCcw,
   SlidersHorizontal,
   Sparkles,
   Square,
   Terminal,
   Upload,
+  Wand2,
   X,
 } from 'lucide-react';
 import {
@@ -75,6 +78,62 @@ const TOOL_OPTIONS: Array<{
     shortLabel: 'Maps',
     hint: 'Places, routes, and local details',
     icon: MapPin,
+  },
+];
+
+interface SlashCommandOption {
+  cmd: string;
+  label: string;
+  hint: string;
+  mode?: IntelligenceMode;
+  tool?: ToolPreset;
+  template: string;
+}
+
+const SLASH_COMMANDS: SlashCommandOption[] = [
+  {
+    cmd: '/webapp',
+    label: 'Interactive Web App',
+    hint: 'Build a live HTML/CSS/JS app right in Canvas',
+    mode: 'expert',
+    template: 'Build a complete interactive web app in one HTML file for: ',
+  },
+  {
+    cmd: '/deep',
+    label: 'Deep Think',
+    hint: 'Switch to extended multi-step reasoning',
+    mode: 'deep_think',
+    template: '',
+  },
+  {
+    cmd: '/research',
+    label: 'Web Research',
+    hint: 'Switch to Research with live Google Search citations',
+    mode: 'research',
+    tool: 'search',
+    template: '',
+  },
+  {
+    cmd: '/python',
+    label: 'Python Sandbox',
+    hint: 'Enable live Python compute & verification',
+    mode: 'auto',
+    tool: 'python',
+    template: '',
+  },
+  {
+    cmd: '/write',
+    label: 'Editorial Writing',
+    hint: 'Switch to Creative mode without AI clichés',
+    mode: 'creative',
+    template: '',
+  },
+  {
+    cmd: '/bangla',
+    label: 'বাংলা মোড',
+    hint: 'Respond naturally in fluent Bengali (বাংলা)',
+    mode: 'auto',
+    template: 'বাংলায় স্পষ্ট ও সুন্দরভাবে উত্তর দাও: ',
   },
 ];
 
@@ -193,6 +252,10 @@ export function Composer({
 
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
+  const [enhancing, setEnhancing] = useState(false);
+  const [enhancedUndoText, setEnhancedUndoText] = useState<string | null>(null);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [slashDismissed, setSlashDismissed] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -200,6 +263,47 @@ export function Composer({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const lastAppendIdRef = useRef<number>(0);
+
+  const isSlashQuery = /^\/[a-z]*$/i.test(text) && !isStreaming && !transcribing;
+  const filteredSlashCommands = isSlashQuery
+    ? SLASH_COMMANDS.filter((c) => c.cmd.startsWith(text.toLowerCase()))
+    : [];
+  const slashMenuOpen = isSlashQuery && !slashDismissed && filteredSlashCommands.length > 0;
+
+  const applySlashCommand = (item: SlashCommandOption) => {
+    if (item.mode) onModeChange(item.mode);
+    if (item.tool) onToolPresetChange(item.tool);
+    setText(item.template);
+    setSlashDismissed(false);
+    setSlashIndex(0);
+    textareaRef.current?.focus();
+  };
+
+  const handleEnhancePrompt = async () => {
+    const trimmed = text.trim();
+    if (trimmed.length < 8 || enhancing || isStreaming) return;
+    setEnhancing(true);
+    setAttachError(null);
+    const previousText = text;
+    try {
+      const res = await authFetch('/api/prompt/enhance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: trimmed, mode }),
+      });
+      const data = (await res.json()) as { enhancedPrompt?: string; error?: string };
+      if (!res.ok || !data.enhancedPrompt) {
+        throw new Error(data.error || 'Unable to enhance prompt.');
+      }
+      setEnhancedUndoText(previousText);
+      setText(data.enhancedPrompt);
+      textareaRef.current?.focus();
+    } catch (err) {
+      setAttachError(err instanceof Error ? err.message : 'Unable to enhance prompt.');
+    } finally {
+      setEnhancing(false);
+    }
+  };
 
   useEffect(() => {
     if (externalAppendText && externalAppendText.id !== lastAppendIdRef.current) {
@@ -334,11 +438,36 @@ export function Composer({
     const finalPrompt = trimmed || 'Analyze the attached file(s) thoroughly.';
     onSend(finalPrompt, attachments);
     setText('');
+    setEnhancedUndoText(null);
     setAttachments([]);
     setAttachError(null);
   };
 
   const handleKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (slashMenuOpen) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSlashIndex((i) => (i + 1) % filteredSlashCommands.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSlashIndex((i) => (i - 1 + filteredSlashCommands.length) % filteredSlashCommands.length);
+        return;
+      }
+      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+        e.preventDefault();
+        const chosen = filteredSlashCommands[slashIndex] || filteredSlashCommands[0];
+        if (chosen) applySlashCommand(chosen);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setSlashDismissed(true);
+        return;
+      }
+    }
+
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSubmit();
@@ -485,11 +614,53 @@ export function Composer({
             </div>
           )}
 
+          {slashMenuOpen && (
+            <div
+              role="listbox"
+              aria-label="Slash commands"
+              style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
+              className="absolute left-3 right-3 sm:right-auto sm:w-80 bottom-full mb-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] p-1.5 z-40 space-y-0.5"
+            >
+              {filteredSlashCommands.map((item, idx) => {
+                const active = idx === slashIndex;
+                return (
+                  <button
+                    key={item.cmd}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    onMouseEnter={() => setSlashIndex(idx)}
+                    onClick={() => applySlashCommand(item)}
+                    className={`w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                        : 'text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium leading-tight">{item.label}</div>
+                      <div className="text-[11px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
+                        {item.hint}
+                      </div>
+                    </div>
+                    <span className="text-[11px] font-mono-code text-[var(--clavion-ink-subtle)] shrink-0">
+                      {item.cmd}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <div className="px-3.5 sm:px-4 pt-3 pb-1.5">
             <textarea
               ref={textareaRef}
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => {
+                setText(e.target.value);
+                setSlashDismissed(false);
+                setSlashIndex(0);
+              }}
               onKeyDown={handleKeyDown}
               placeholder={
                 transcribing
@@ -498,7 +669,7 @@ export function Composer({
                     ? 'Ask Clavion to compute or verify with Python…'
                     : toolPreset === 'maps'
                       ? 'Ask about places, routes, or local spots…'
-                      : 'Ask Clavion anything, or drop files…'
+                      : 'Ask Clavion anything, type / for commands, or drop files…'
               }
               rows={1}
               disabled={transcribing}
@@ -695,8 +866,42 @@ export function Composer({
               </div>
             </div>
 
-            {/* Right controls: Live Studio + Voice Dictation + Send */}
+            {/* Right controls: Enhance + Live Studio + Voice Dictation + Send */}
             <div className="flex items-center gap-1 shrink-0">
+              {enhancedUndoText !== null && !enhancing && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setText(enhancedUndoText);
+                    setEnhancedUndoText(null);
+                  }}
+                  className="inline-flex items-center gap-1 px-2 min-w-[34px] min-h-[34px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  aria-label="Undo prompt enhancement"
+                  title="Restore original prompt"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden md:inline">Undo</span>
+                </button>
+              )}
+
+              {text.trim().length >= 8 && !isStreaming && !recording && (
+                <button
+                  type="button"
+                  onClick={() => void handleEnhancePrompt()}
+                  disabled={enhancing || transcribing}
+                  className="inline-flex items-center gap-1 px-2 min-w-[34px] min-h-[34px] rounded-xl text-xs font-medium text-[var(--clavion-accent-ink)] hover:bg-[var(--clavion-accent-soft)] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                  aria-label="Enhance prompt with AI"
+                  title="Upgrade prompt clarity & structure"
+                >
+                  {enhancing ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <Wand2 className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span className="hidden md:inline">{enhancing ? 'Enhancing…' : 'Enhance'}</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={onOpenLiveStudio}

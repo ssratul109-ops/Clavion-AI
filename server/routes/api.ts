@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import express, { type Request, type Response } from 'express';
-import { Type } from '@google/genai';
+import { ThinkingLevel, Type } from '@google/genai';
 import type {
   AttachmentPayload,
   DecisionAuditResult,
@@ -1851,5 +1851,407 @@ function extractCitationsFromUrls(response: unknown): Array<{ title: string; url
   }
   return out.slice(0, 8);
 }
+
+// 9. Prompt Enhancer (100% free-tier gemini-3.1-flash-lite)
+router.post('/prompt/enhance', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 30, 60_000)) {
+    res.status(429).json({ error: 'Too many prompt enhancement requests.' });
+    return;
+  }
+
+  const { prompt, mode } = (req.body || {}) as { prompt?: unknown; mode?: unknown };
+  if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 4000) {
+    res.status(400).json({ error: 'Provide a prompt between 1 and 4000 characters.' });
+    return;
+  }
+
+  const cleanPrompt = prompt.trim();
+  const targetMode =
+    typeof mode === 'string' && ALLOWED_MODES.has(mode as IntelligenceMode) ? mode : 'auto';
+
+  const exec = await prepareAiExecution(req, CLAVION_MODELS.lite, 'prompt_enhance');
+  if (!exec.allowed) {
+    res.status(exec.statusCode).json({ error: exec.error });
+    return;
+  }
+
+  const startedAtMs = Date.now();
+  let modelUsed: string = CLAVION_MODELS.lite;
+  try {
+    const ai = getAiClient();
+    const response = await generateContentWithModelFallback(
+      CLAVION_FALLBACK_MODELS.liteChain,
+      (model) =>
+        ai.models.generateContent({
+          model,
+          contents: [
+            `Selected Intelligence Mode: ${targetMode}`,
+            `Original User Prompt:\n${cleanPrompt}`,
+            'Rewrite and upgrade this prompt so it produces the highest quality, clearest, most actionable AI output possible. Preserve the exact language of the user (if Bengali or Banglish, keep Bengali/Banglish or clarify cleanly in that same style; if English, keep English). Do NOT invent new requirements unrelated to the user intent. Return ONLY the upgraded prompt text without quotes or commentary.',
+          ].join('\n\n'),
+          config: {
+            systemInstruction:
+              'You are a Prompt Engineering Specialist. Transform rough prompts into sharp, well-scoped, context-rich prompts while staying faithful to user intent and language.',
+          },
+        }),
+      (m) => {
+        modelUsed = m;
+      },
+    );
+
+    const enhancedPrompt = (response.text ?? '').trim() || cleanPrompt;
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/prompt/enhance',
+      model: modelUsed,
+      mode: 'prompt_enhance',
+      ...extractUsageMeta(response),
+      status: 'success',
+      durationMs: Date.now() - startedAtMs,
+    });
+    res.json({ enhancedPrompt });
+  } catch (error) {
+    const formatted = formatGeminiError(error);
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/prompt/enhance',
+      model: modelUsed,
+      mode: 'prompt_enhance',
+      status: 'failed',
+      inputTokens: null,
+      outputTokens: null,
+      usageAvailable: false,
+      durationMs: Date.now() - startedAtMs,
+      errorCategory: `http_${formatted.status}`,
+      errorMessage: formatted.message,
+    });
+    res.status(formatted.status).json({ error: formatted.message });
+  }
+});
+
+// 10. Smart Follow-Up Suggestions (free-tier gemini-3.1-flash-lite structured output)
+router.post('/chat/followups', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 40, 60_000)) {
+    res.status(429).json({ error: 'Too many follow-up generation requests.' });
+    return;
+  }
+
+  const { prompt, reply } = (req.body || {}) as { prompt?: unknown; reply?: unknown };
+  if (typeof prompt !== 'string' || !prompt.trim() || typeof reply !== 'string' || !reply.trim()) {
+    res.status(400).json({ error: 'Both prompt and reply strings are required.' });
+    return;
+  }
+
+  const exec = await prepareAiExecution(req, CLAVION_MODELS.lite, 'chat_followups');
+  if (!exec.allowed) {
+    res.status(exec.statusCode).json({ error: exec.error });
+    return;
+  }
+
+  const startedAtMs = Date.now();
+  let modelUsed: string = CLAVION_MODELS.lite;
+  try {
+    const ai = getAiClient();
+    const response = await generateContentWithModelFallback(
+      CLAVION_FALLBACK_MODELS.liteChain,
+      (model) =>
+        ai.models.generateContent({
+          model,
+          contents: [
+            `User Prompt: ${prompt.trim().slice(0, 1200)}`,
+            `Assistant Answer Snippet: ${reply.trim().slice(0, 2200)}`,
+            'Generate 3 crisp, high-value, non-redundant follow-up prompts the user would naturally ask next (matching the user language). Keep each under 85 characters.',
+          ].join('\n\n'),
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                followUps: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+              },
+              required: ['followUps'],
+            },
+          },
+        }),
+      (m) => {
+        modelUsed = m;
+      },
+    );
+
+    const parsed = JSON.parse((response.text ?? '{}').trim()) as { followUps?: unknown };
+    const followUps = Array.isArray(parsed.followUps)
+      ? parsed.followUps
+          .filter((item): item is string => typeof item === 'string' && item.trim().length >= 4)
+          .map((item) => item.trim().slice(0, 100))
+          .slice(0, 3)
+      : [];
+
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/chat/followups',
+      model: modelUsed,
+      mode: 'chat_followups',
+      ...extractUsageMeta(response),
+      status: 'success',
+      durationMs: Date.now() - startedAtMs,
+    });
+    res.json({ followUps });
+  } catch (error) {
+    const formatted = formatGeminiError(error);
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/chat/followups',
+      model: modelUsed,
+      mode: 'chat_followups',
+      status: 'failed',
+      inputTokens: null,
+      outputTokens: null,
+      usageAvailable: false,
+      durationMs: Date.now() - startedAtMs,
+      errorCategory: `http_${formatted.status}`,
+      errorMessage: formatted.message,
+    });
+    res.status(formatted.status).json({ error: formatted.message });
+  }
+});
+
+// 11. Multi-Wave Deep Research Report Pipeline (100% Free-Tier Parallel Web Search + High Thinking Synthesis)
+router.post('/research/deep', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 8, 60_000)) {
+    res.status(429).json({ error: 'Too many deep research requests. Please wait briefly.' });
+    return;
+  }
+
+  const { topic } = (req.body || {}) as { topic?: unknown };
+  if (typeof topic !== 'string' || !topic.trim() || topic.length > 3000) {
+    res.status(400).json({ error: 'Provide a research topic between 1 and 3000 characters.' });
+    return;
+  }
+
+  const cleanTopic = topic.trim();
+  const exec = await prepareAiExecution(req, CLAVION_MODELS.primary, 'deep_research');
+  if (!exec.allowed) {
+    res.status(exec.statusCode).json({ error: exec.error });
+    return;
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  const sendSse = (payload: Record<string, unknown>) => {
+    if (!res.writableEnded) {
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    }
+  };
+
+  const controller = new AbortController();
+  const startedAtMs = Date.now();
+  let clientClosed = false;
+  req.on('close', () => {
+    if (!res.writableEnded) {
+      clientClosed = true;
+      controller.abort(new Error('Client disconnected'));
+    }
+  });
+
+  const ai = getAiClient();
+  let totalIn = 0;
+  let totalOut = 0;
+  let hasUsage = false;
+  let modelUsed: string = CLAVION_MODELS.primary;
+
+  const trackMeta = (resp: unknown) => {
+    const meta = extractUsageMeta(resp);
+    if (meta.usageAvailable) {
+      hasUsage = true;
+      totalIn += meta.inputTokens ?? 0;
+      totalOut += meta.outputTokens ?? 0;
+    }
+  };
+
+  try {
+    // Wave 1: Query Decomposition Planner
+    sendSse({ type: 'research_stage', stage: 'Planning 3 parallel research angles…' });
+    const planResp = await generateContentWithModelFallback(
+      CLAVION_FALLBACK_MODELS.liteChain,
+      (model) =>
+        ai.models.generateContent({
+          model,
+          contents: `Research Topic: "${cleanTopic}"\n\nBreak this into 3 distinct, specific web-search sub-queries (covering core facts/state of art, empirical data/benchmarks/costs, and risks/alternatives). Keep each query concise.`,
+          config: {
+            abortSignal: controller.signal,
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                queries: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      angle: { type: Type.STRING },
+                      query: { type: Type.STRING },
+                    },
+                    required: ['angle', 'query'],
+                  },
+                },
+              },
+              required: ['queries'],
+            },
+          },
+        }),
+    );
+    trackMeta(planResp);
+
+    const parsedPlan = JSON.parse((planResp.text ?? '{}').trim()) as {
+      queries?: Array<{ angle?: string; query?: string }>;
+    };
+    const queries = (parsedPlan.queries ?? [])
+      .filter((q) => typeof q?.query === 'string' && q.query.trim())
+      .slice(0, 3)
+      .map((q, idx) => ({
+        angle: (q.angle || `Angle ${idx + 1}`).trim().slice(0, 80),
+        query: q.query!.trim().slice(0, 220),
+      }));
+
+    if (queries.length === 0) {
+      queries.push({ angle: 'Primary Research', query: cleanTopic.slice(0, 220) });
+    }
+
+    sendSse({ type: 'research_plan', queries });
+    if (clientClosed) return;
+
+    // Wave 2: Parallel Google Search Grounded Investigation
+    sendSse({ type: 'research_stage', stage: `Searching live sources across ${queries.length} tracks…` });
+    const searchResults = await Promise.allSettled(
+      queries.map(async (item) => {
+        const resp = await generateContentWithModelFallback(
+          CLAVION_FALLBACK_MODELS.primaryChain,
+          (model) =>
+            ai.models.generateContent({
+              model,
+              contents: `Investigate thoroughly using live Google Search for the following research angle.\nTopic: ${cleanTopic}\nAngle: ${item.angle}\nSearch Focus: ${item.query}\n\nSummarize verified findings, numbers, dates, and source facts clearly.`,
+              config: {
+                abortSignal: controller.signal,
+                tools: [{ googleSearch: {} }],
+              },
+            }),
+          (m) => {
+            modelUsed = m;
+          },
+        );
+        trackMeta(resp);
+        const text = (resp.text ?? '').trim();
+        const cites = extractCitationsFromUrls(resp);
+        sendSse({
+          type: 'research_finding',
+          angle: item.angle,
+          summary: text.slice(0, 600),
+          citations: cites,
+        });
+        return { angle: item.angle, text, citations: cites };
+      }),
+    );
+
+    if (clientClosed) return;
+
+    const mergedFindings: string[] = [];
+    const seenCites = new Set<string>();
+    const allCitations: Array<{ title: string; url: string }> = [];
+
+    for (const outcome of searchResults) {
+      if (outcome.status === 'fulfilled') {
+        mergedFindings.push(`### ${outcome.value.angle}\n${outcome.value.text}`);
+        for (const c of outcome.value.citations) {
+          if (!seenCites.has(c.url)) {
+            seenCites.add(c.url);
+            allCitations.push(c);
+          }
+        }
+      }
+    }
+
+    // Wave 3: Executive Research Synthesis
+    sendSse({ type: 'research_stage', stage: 'Synthesizing executive Markdown report…' });
+    const synthResp = await generateContentWithModelFallback(
+      CLAVION_FALLBACK_MODELS.primaryChain,
+      (model) =>
+        ai.models.generateContent({
+          model,
+          contents: [
+            `Research Topic: ${cleanTopic}`,
+            `Collected Multi-Angle Research:\n${mergedFindings.join('\n\n').slice(0, 18_000)}`,
+            'Synthesize an authoritative, publication-grade Markdown research report with: (1) Executive Summary, (2) Key Verified Findings & Comparison Table, (3) Risks, Contradictions & Knowledge Gaps, and (4) Concrete Actionable Recommendations. Match the language of the research topic.',
+          ].join('\n\n'),
+          config: {
+            abortSignal: controller.signal,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+          },
+        }),
+      (m) => {
+        modelUsed = m;
+      },
+    );
+    trackMeta(synthResp);
+    const reportMarkdown = (synthResp.text ?? '').trim();
+
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/research/deep',
+      model: modelUsed,
+      mode: 'deep_research',
+      status: 'success',
+      inputTokens: hasUsage ? totalIn : null,
+      outputTokens: hasUsage ? totalOut : null,
+      usageAvailable: hasUsage,
+      durationMs: Date.now() - startedAtMs,
+    });
+
+    sendSse({
+      type: 'research_done',
+      reportMarkdown,
+      citations: allCitations.slice(0, 12),
+      usage: hasUsage ? { inputTokens: totalIn, outputTokens: totalOut } : null,
+    });
+  } catch (error) {
+    const formatted = formatGeminiError(error);
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/research/deep',
+      model: modelUsed,
+      mode: 'deep_research',
+      status: clientClosed ? 'cancelled' : 'failed',
+      inputTokens: hasUsage ? totalIn : null,
+      outputTokens: hasUsage ? totalOut : null,
+      usageAvailable: hasUsage,
+      durationMs: Date.now() - startedAtMs,
+      errorCategory: clientClosed ? 'client_aborted' : `http_${formatted.status}`,
+      errorMessage: formatted.message,
+    });
+    if (!clientClosed) {
+      sendSse({ type: 'research_error', error: formatted.message });
+    }
+  } finally {
+    res.end();
+  }
+});
 
 export default router;

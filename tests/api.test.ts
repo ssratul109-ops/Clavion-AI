@@ -238,4 +238,34 @@ describe('Clavion API Security & Input Validation Integration Tests', () => {
     });
     assert.equal(emptyPod.status, 400);
   });
+
+  it('validates /api/prompt/enhance, /api/chat/followups, and /api/research/deep inputs with 400', async () => {
+    const emptyEnhance = await fetch(`${baseUrl}/api/prompt/enhance`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: '   ' }),
+    });
+    assert.equal(emptyEnhance.status, 400);
+
+    const tooLongEnhance = await fetch(`${baseUrl}/api/prompt/enhance`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'x'.repeat(4005) }),
+    });
+    assert.equal(tooLongEnhance.status, 400);
+
+    const emptyFollowups = await fetch(`${baseUrl}/api/chat/followups`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'hi', reply: '' }),
+    });
+    assert.equal(emptyFollowups.status, 400);
+
+    const emptyDeepResearch = await fetch(`${baseUrl}/api/research/deep`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ topic: '' }),
+    });
+    assert.equal(emptyDeepResearch.status, 400);
+  });
 });

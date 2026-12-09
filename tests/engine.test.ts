@@ -10,10 +10,12 @@ import {
 import {
   CLAVION_CREATOR_IMAGE_PATH,
   buildContents,
+  buildRelevantDocumentExcerpt,
   compactConversationHistory,
   extractCitationsFromChunk,
   extractPlacesFromChunk,
   extractUrls,
+  fastClassifyIntent,
   isCreatorInquiryPrompt,
   selectRelevantMemories,
   type HistoryTurn,
@@ -24,6 +26,8 @@ import {
   cosineSimilarity,
   evaluateSafeMathExpression,
   executeClavionToolCall,
+  solveFinanceMath,
+  validateRegexAndDiff,
 } from '../server/ai/tools.ts';
 
 describe('Clavion AI Intelligence Engine Helpers', () => {
@@ -233,5 +237,96 @@ describe('Clavion AI Intelligence Engine Helpers', () => {
     assert.equal(isCreatorInquiryPrompt('Who created Clavion AI?'), true);
     assert.equal(isCreatorInquiryPrompt('Write a React navbar component'), false);
     assert.equal(CLAVION_CREATOR_IMAGE_PATH, '/assets/aistudio/1778423399229_d4ce1609.png');
+  });
+
+  it('solveFinanceMath computes compound interest, loan EMI, CAGR, and SaaS LTV/CAC accurately', () => {
+    const ci = solveFinanceMath({
+      operation: 'compound_interest',
+      principal: 1000,
+      annualRatePercent: 10,
+      years: 2,
+      compoundsPerYear: 1,
+    });
+    assert.equal(ci.ok, true);
+    assert.equal(ci.result?.finalBalance, 1210);
+
+    const emi = solveFinanceMath({
+      operation: 'loan_emi',
+      principal: 120000,
+      annualRatePercent: 0,
+      years: 1,
+    });
+    assert.equal(emi.ok, true);
+    assert.equal(emi.result?.monthlyPayment, 10000);
+
+    const cagr = solveFinanceMath({
+      operation: 'cagr',
+      startValue: 100,
+      endValue: 400,
+      years: 2,
+    });
+    assert.equal(cagr.ok, true);
+    assert.equal(cagr.result?.cagrPercent, 100);
+
+    const saas = solveFinanceMath({
+      operation: 'saas_unit_economics',
+      arpaMonthly: 100,
+      grossMarginPercent: 80,
+      monthlyChurnPercent: 5,
+      cac: 400,
+    });
+    assert.equal(saas.ok, true);
+    assert.equal(saas.result?.ltv, 1600);
+    assert.equal(saas.result?.ltvCacRatio, 4);
+    assert.equal(saas.result?.paybackMonths, 5);
+  });
+
+  it('validateRegexAndDiff evaluates regex safely, rejects catastrophic nesting, and counts diffs', () => {
+    const okRegex = validateRegexAndDiff({
+      mode: 'regex',
+      pattern: 'user_(\\d+)',
+      sampleText: 'id=user_42 and user_99',
+    });
+    assert.equal(okRegex.ok, true);
+    assert.equal(okRegex.payload.matchCount, 2);
+
+    const unsafeRegex = validateRegexAndDiff({
+      mode: 'regex',
+      pattern: '(a+)+',
+      sampleText: 'aaaaaaaa',
+    });
+    assert.equal(unsafeRegex.ok, false);
+
+    const diff = validateRegexAndDiff({
+      mode: 'diff',
+      textA: 'alpha\nbeta\ngamma',
+      textB: 'alpha\ndelta\ngamma',
+    });
+    assert.equal(diff.ok, true);
+    assert.equal(diff.payload.addedCount, 1);
+    assert.equal(diff.payload.removedCount, 1);
+    assert.equal(diff.payload.unchangedCount, 2);
+  });
+
+  it('buildRelevantDocumentExcerpt retrieves query-relevant chunks inside large documents', () => {
+    const filler = 'Standard documentation paragraph about baseline configuration and setup.\n'.repeat(180);
+    const needle = 'UNIQUE_TOKEN_DHAKA_LATENCY_42MS: Regional edge routing reduces p95 latency to 42ms.\n';
+    const bigDoc = `${filler}\n${needle}\n${filler}`;
+    const excerpt = buildRelevantDocumentExcerpt(bigDoc, 'What is the UNIQUE_TOKEN_DHAKA_LATENCY_42MS metric?');
+    assert.ok(excerpt.includes('UNIQUE_TOKEN_DHAKA_LATENCY_42MS'));
+    assert.ok(excerpt.length <= 18_000);
+  });
+
+  it('fastClassifyIntent keeps short comparisons snappy while routing long architectural prompts to deep_think', () => {
+    const shortCompare = fastClassifyIntent('Compare React vs Vue', false);
+    assert.ok(shortCompare);
+    assert.equal(shortCompare.recommendedMode, 'auto');
+
+    const longArch = fastClassifyIntent(
+      'Design and compare an event-sourced multi-region distributed architecture for a financial ledger with strict idempotency, backpressure, dead-letter queues, and failover recovery guarantees.',
+      false,
+    );
+    assert.ok(longArch);
+    assert.equal(longArch.recommendedMode, 'deep_think');
   });
 });

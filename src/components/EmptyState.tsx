@@ -40,10 +40,10 @@ const STARTER_PROMPTS: StarterPrompt[] = [
   },
   {
     category: 'coding',
-    title: 'Zero-allocation streaming ring buffer',
-    description: 'Implement low-latency audio buffering with boundary edge cases.',
+    title: 'Interactive Pomodoro Canvas app',
+    description: 'Build a live keyboard-driven focus timer and task queue in Canvas.',
     prompt:
-      'Explain how to design a zero-allocation ring buffer in TypeScript or Rust for streaming audio chunks, including edge cases and concrete code.',
+      'Build a complete interactive Pomodoro focus timer and lightweight task queue in a single self-contained HTML file with keyboard shortcuts and clean visual feedback.',
     mode: 'expert',
   },
   {
@@ -124,7 +124,7 @@ export function EmptyState({
           </h1>
 
           <p className="clavion-home-subtitle text-[var(--clavion-ink-muted)] max-w-lg mx-auto">
-            Research, deep analysis, coding, and live voice in one calm workspace.
+            Research, deep analysis, interactive Canvas, and live voice in one calm workspace.
           </p>
 
           {activeMemoryCount > 0 && (

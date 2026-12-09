@@ -2,6 +2,7 @@ import {
   Brain,
   Check,
   ChevronDown,
+  Download,
   Menu,
   Monitor,
   Plus,
@@ -34,6 +35,7 @@ import {
   updateMemoryItem,
 } from './lib/clavionStore';
 import type {
+  ArtifactItem,
   AttachmentPayload,
   ChatMessageRecord,
   CitationItem,
@@ -49,6 +51,10 @@ import type {
   ToolExecutionStep,
   ToolPreset,
 } from './types/clavion';
+
+const LazyArtifactDrawer = lazy(() =>
+  import('./components/ArtifactDrawer').then((mod) => ({ default: mod.ArtifactDrawer })),
+);
 
 const LazyMemoryModal = lazy(() =>
   import('./components/MemoryModal').then((mod) => ({ default: mod.MemoryModal })),
@@ -75,6 +81,30 @@ interface RetryContext {
   existingAssistantId?: string;
   isNewConversation: boolean;
   currentMessageCount: number;
+}
+
+function extractPrimaryCanvasArtifact(markdown: string, msgId: string): ArtifactItem | null {
+  const regex = /```(html|htm|svg)\s*\r?\n([\s\S]*?)```/gi;
+  let best: { kind: 'html' | 'svg'; code: string } | null = null;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(markdown)) !== null) {
+    const lang = match[1].toLowerCase();
+    const code = match[2].trim();
+    if (code.length < 120) continue;
+    if (!best || code.length > best.code.length) {
+      best = { kind: lang === 'svg' ? 'svg' : 'html', code };
+    }
+  }
+  if (!best) return null;
+  const titleMatch =
+    best.kind === 'html' ? best.code.match(/<title[^>]*>([^<]{2,60})<\/title>/i) : null;
+  return {
+    id: `auto_${msgId}_${best.kind}`,
+    title: titleMatch?.[1]?.trim() || (best.kind === 'svg' ? 'Vector Graphic' : 'Live App Preview'),
+    kind: best.kind,
+    language: best.kind,
+    content: best.code,
+  };
 }
 
 interface LocalPrefs {
@@ -215,6 +245,8 @@ export default function App() {
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [liveStudioOpen, setLiveStudioOpen] = useState(false);
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
+  const [activeArtifact, setActiveArtifact] = useState<ArtifactItem | null>(null);
+  const [followUpsByMsgId, setFollowUpsByMsgId] = useState<Record<string, string[]>>({});
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const themeMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -750,6 +782,11 @@ export default function App() {
           );
         } else if (event.type === 'memory_suggestion' && event.memorySuggestion) {
           setMemorySuggestion(event.memorySuggestion);
+        } else if (event.type === 'followups' && event.followUps && event.followUps.length > 0) {
+          setFollowUpsByMsgId((prev) => ({
+            ...prev,
+            [assistantId]: event.followUps!,
+          }));
         } else if (event.type === 'done') {
           if (event.intent) resolvedIntent = event.intent;
           if (event.resolvedMode) resolvedMode = event.resolvedMode;
@@ -848,7 +885,11 @@ export default function App() {
         };
 
         let generatedTitle: string | undefined;
-        if (params.isNewConversation && accumulatedText) {
+        if (
+          params.isNewConversation &&
+          accumulatedText &&
+          params.userPrompt.trim().length > 72
+        ) {
           try {
             const titleRes = await authFetch('/api/chat/title', {
               method: 'POST',
@@ -866,6 +907,11 @@ export default function App() {
         }
 
         await persistCompletedTurn(params, finalAssistantRecord, generatedTitle);
+
+        const autoCanvas = extractPrimaryCanvasArtifact(accumulatedText, assistantId);
+        if (autoCanvas && typeof window !== 'undefined' && window.innerWidth >= 1024) {
+          setActiveArtifact(autoCanvas);
+        }
       } catch (err) {
         if ((err as { name?: string })?.name === 'AbortError') {
           setLastRetryContext(null);
@@ -1355,6 +1401,39 @@ export default function App() {
               )}
             </div>
 
+            {displayedMessages.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const title = activeConversation?.title || 'Clavion Conversation';
+                  const md = [
+                    `# ${title}`,
+                    '',
+                    ...displayedMessages.flatMap((m) => [
+                      `### ${m.role === 'user' ? 'User' : 'Clavion AI'}`,
+                      m.content,
+                      '',
+                    ]),
+                  ].join('\n');
+                  const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) || 'clavion-chat'}.md`;
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                  URL.revokeObjectURL(url);
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[38px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                aria-label="Export conversation as Markdown"
+                title="Export conversation (.md)"
+              >
+                <Download className="w-3.5 h-3.5 text-[var(--clavion-ink-muted)]" />
+                <span className="hidden md:inline">Export</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleNewChat}
@@ -1366,136 +1445,160 @@ export default function App() {
           </div>
         </header>
 
-        {/* Main Conversation / Home Viewport */}
-        <main className="flex-1 min-h-0 overflow-y-auto">
-          {authError && (
-            <div className="max-w-[760px] mx-auto px-4 pt-4">
-              <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border border-[var(--clavion-warning-border)] bg-[var(--clavion-warning-bg)] text-xs text-[var(--clavion-warning-ink)]">
-                <span>Sign-in notice: {authError}</span>
-              </div>
-            </div>
-          )}
+        {/* Main Conversation + Optional Side-by-Side Interactive Canvas */}
+        <div className="flex-1 min-h-0 flex overflow-hidden">
+          <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+            <main className="flex-1 min-h-0 overflow-y-auto">
+              {authError && (
+                <div className="max-w-[760px] mx-auto px-4 pt-4">
+                  <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border border-[var(--clavion-warning-border)] bg-[var(--clavion-warning-bg)] text-xs text-[var(--clavion-warning-ink)]">
+                    <span>Sign-in notice: {authError}</span>
+                  </div>
+                </div>
+              )}
 
-          {loadingMessages && displayedMessages.length === 0 ? (
-            <ThreadSkeleton />
-          ) : displayedMessages.length === 0 ? (
-            <EmptyState
-              userName={user?.displayName || undefined}
-              activeMode={mode}
-              activeMemoryCount={memoryEnabled ? activeMemoryCount : 0}
-              onSelectStarter={(starterPrompt, starterMode) => {
-                setMode(starterMode);
-                void handleSend(starterPrompt, [], starterMode);
-              }}
-            />
-          ) : (
-            <div className="max-w-[760px] mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-8">
-              {displayedMessages.map((msg) => (
-                <MessageItem
-                  key={msg.id}
-                  message={msg}
-                  isStreaming={streamingMessage?.id === msg.id}
-                  streamingStage={streamingMessage?.id === msg.id ? streamingStage : ''}
-                  streamingStages={streamingMessage?.id === msg.id ? streamingStages : []}
-                  streamingStartedAtMs={
-                    streamingMessage?.id === msg.id ? streamingStartedAtMs : undefined
-                  }
-                  voiceName={voiceName}
-                  onEditUserMessage={
-                    msg.role === 'user' ? (id, text) => void handleEditUserMessage(id, text) : undefined
-                  }
-                  onRegenerateAssistant={
-                    msg.role === 'assistant'
-                      ? (id) => void handleRegenerateAssistant(id)
-                      : undefined
-                  }
+              {loadingMessages && displayedMessages.length === 0 ? (
+                <ThreadSkeleton />
+              ) : displayedMessages.length === 0 ? (
+                <EmptyState
+                  userName={user?.displayName || undefined}
+                  activeMode={mode}
+                  activeMemoryCount={memoryEnabled ? activeMemoryCount : 0}
+                  onSelectStarter={(starterPrompt, starterMode) => {
+                    setMode(starterMode);
+                    void handleSend(starterPrompt, [], starterMode);
+                  }}
                 />
-              ))}
+              ) : (
+                <div className="max-w-[760px] mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-8">
+                  {displayedMessages.map((msg, msgIndex) => (
+                    <MessageItem
+                      key={msg.id}
+                      message={msg}
+                      isStreaming={streamingMessage?.id === msg.id}
+                      streamingStage={streamingMessage?.id === msg.id ? streamingStage : ''}
+                      streamingStages={streamingMessage?.id === msg.id ? streamingStages : []}
+                      streamingStartedAtMs={
+                        streamingMessage?.id === msg.id ? streamingStartedAtMs : undefined
+                      }
+                      voiceName={voiceName}
+                      onEditUserMessage={
+                        msg.role === 'user' ? (id, text) => void handleEditUserMessage(id, text) : undefined
+                      }
+                      onRegenerateAssistant={
+                        msg.role === 'assistant'
+                          ? (id) => void handleRegenerateAssistant(id)
+                          : undefined
+                      }
+                      onOpenArtifact={(artifact) => setActiveArtifact(artifact)}
+                      followUps={
+                        msg.role === 'assistant' && msgIndex === displayedMessages.length - 1
+                          ? followUpsByMsgId[msg.id]
+                          : undefined
+                      }
+                      onSelectFollowUp={(q) => void handleSend(q, [])}
+                    />
+                  ))}
 
-              {streamError && (
-                <div
-                  role="alert"
-                  className="rounded-xl border border-[var(--clavion-error-border)] bg-[var(--clavion-error-bg)] px-4 py-3 text-sm text-[var(--clavion-error-ink)] flex flex-wrap items-center justify-between gap-3"
-                >
-                  <span className="flex-1 min-w-[200px]">{streamError}</span>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {lastRetryContext && (
-                      <button
-                        type="button"
-                        onClick={() => void streamAssistantTurn(lastRetryContext)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--clavion-error)] hover:opacity-90 text-[var(--clavion-accent-contrast)] transition-opacity whitespace-nowrap cursor-pointer"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        <span>Retry</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setStreamError(null)}
-                      className="p-1.5 rounded-lg hover:bg-[var(--clavion-surface-hover)] cursor-pointer"
-                      aria-label="Dismiss error"
+                  {streamError && (
+                    <div
+                      role="alert"
+                      className="rounded-xl border border-[var(--clavion-error-border)] bg-[var(--clavion-error-bg)] px-4 py-3 text-sm text-[var(--clavion-error-ink)] flex flex-wrap items-center justify-between gap-3"
                     >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {memorySuggestion && (
-                <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex items-start gap-2.5 text-xs text-[var(--clavion-ink-muted)]">
-                    <Brain className="w-4 h-4 text-[var(--clavion-accent-ink)] shrink-0 mt-0.5" />
-                    <div>
-                      <span className="font-medium text-[var(--clavion-ink)]">
-                        Save to memory?
-                      </span>{' '}
-                      <span>{memorySuggestion.content}</span>
+                      <span className="flex-1 min-w-[200px]">{streamError}</span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {lastRetryContext && (
+                          <button
+                            type="button"
+                            onClick={() => void streamAssistantTurn(lastRetryContext)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--clavion-error)] hover:opacity-90 text-[var(--clavion-accent-contrast)] transition-opacity whitespace-nowrap cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Retry</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setStreamError(null)}
+                          className="p-1.5 rounded-lg hover:bg-[var(--clavion-surface-hover)] cursor-pointer"
+                          aria-label="Dismiss error"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setMemorySuggestion(null)}
-                      className="px-3 py-1.5 rounded-lg text-xs font-medium text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] whitespace-nowrap cursor-pointer"
-                    >
-                      Dismiss
-                    </button>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const pending = memorySuggestion;
-                        setMemorySuggestion(null);
-                        await handleAddMemory(pending.content, pending.category);
-                      }}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] whitespace-nowrap cursor-pointer"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      <span>Save</span>
-                    </button>
-                  </div>
+                  )}
+
+                  {memorySuggestion && (
+                    <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-start gap-2.5 text-xs text-[var(--clavion-ink-muted)]">
+                        <Brain className="w-4 h-4 text-[var(--clavion-accent-ink)] shrink-0 mt-0.5" />
+                        <div>
+                          <span className="font-medium text-[var(--clavion-ink)]">
+                            Save to memory?
+                          </span>{' '}
+                          <span>{memorySuggestion.content}</span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setMemorySuggestion(null)}
+                          className="px-3 py-1.5 rounded-lg text-xs font-medium text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] whitespace-nowrap cursor-pointer"
+                        >
+                          Dismiss
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const pending = memorySuggestion;
+                            setMemorySuggestion(null);
+                            await handleAddMemory(pending.content, pending.category);
+                          }}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] whitespace-nowrap cursor-pointer"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Save</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div ref={messagesEndRef} />
                 </div>
               )}
+            </main>
 
-              <div ref={messagesEndRef} />
-            </div>
+            <Composer
+              mode={mode}
+              onModeChange={setMode}
+              toolPreset={toolPreset}
+              onToolPresetChange={setToolPreset}
+              onLocationResolved={setUserLocation}
+              onOpenLiveStudio={() => setLiveStudioOpen(true)}
+              onOpenWorkbench={() => setWorkbenchOpen(true)}
+              externalAppendText={externalDraft}
+              isStreaming={Boolean(streamingMessage)}
+              onStopStreaming={() => {
+                abortControllerRef.current?.abort();
+              }}
+              onSend={(prompt, attachments) => void handleSend(prompt, attachments)}
+            />
+          </div>
+
+          {activeArtifact && (
+            <Suspense fallback={null}>
+              <LazyArtifactDrawer
+                artifact={activeArtifact}
+                onClose={() => setActiveArtifact(null)}
+                onChangeContent={(updated) =>
+                  setActiveArtifact((prev) => (prev ? { ...prev, content: updated } : prev))
+                }
+                onRefineArtifact={(instruction) => void handleSend(instruction, [])}
+              />
+            </Suspense>
           )}
-        </main>
-
-        <Composer
-          mode={mode}
-          onModeChange={setMode}
-          toolPreset={toolPreset}
-          onToolPresetChange={setToolPreset}
-          onLocationResolved={setUserLocation}
-          onOpenLiveStudio={() => setLiveStudioOpen(true)}
-          onOpenWorkbench={() => setWorkbenchOpen(true)}
-          externalAppendText={externalDraft}
-          isStreaming={Boolean(streamingMessage)}
-          onStopStreaming={() => {
-            abortControllerRef.current?.abort();
-          }}
-          onSend={(prompt, attachments) => void handleSend(prompt, attachments)}
-        />
+        </div>
       </div>
 
       {memoryModalOpen && (
@@ -1546,6 +1649,7 @@ export default function App() {
           <LazyWorkbenchModal
             open={workbenchOpen}
             onClose={() => setWorkbenchOpen(false)}
+            onOpenArtifact={(artifact) => setActiveArtifact(artifact)}
           />
         </Suspense>
       )}

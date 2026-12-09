@@ -132,6 +132,7 @@ export interface StreamEvent {
     | 'code_exec'
     | 'tool_call'
     | 'memory_suggestion'
+    | 'followups'
     | 'done'
     | 'error';
   stage?: string;
@@ -143,5 +144,17 @@ export interface StreamEvent {
   codeExec?: CodeExecutionBlock;
   toolCall?: ToolExecutionStep;
   memorySuggestion?: MemorySuggestion;
+  followUps?: string[];
   error?: string;
 }
+
+export type ArtifactKind = 'html' | 'svg' | 'js' | 'csv' | 'json' | 'markdown' | 'code';
+
+export interface ArtifactItem {
+  id: string;
+  title: string;
+  kind: ArtifactKind;
+  content: string;
+  language?: string;
+}
+
