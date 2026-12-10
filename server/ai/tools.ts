@@ -82,7 +82,6 @@ export async function fetchWebpageContent(rawUrl: string): Promise<{
     }
 
     const contentType = res.headers.get('content-type') || 'text/plain';
-    const rawBody = (await res.text()).slice(0, 220_000);
     if (!res.ok) {
       return {
         ok: false,
@@ -90,6 +89,25 @@ export async function fetchWebpageContent(rawUrl: string): Promise<{
         payload: { url: currentUrl.toString(), status: res.status, error: `HTTP ${res.status}` },
       };
     }
+
+    let rawBody = '';
+    if (res.body) {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder('utf-8', { fatal: false });
+      let receivedBytes = 0;
+      const MAX_BYTES = 260_000;
+      while (receivedBytes < MAX_BYTES) {
+        const { done, value } = await reader.read();
+        if (done || !value) break;
+        receivedBytes += value.byteLength;
+        rawBody += decoder.decode(value, { stream: true });
+      }
+      rawBody += decoder.decode();
+      await reader.cancel().catch(() => undefined);
+    } else {
+      rawBody = (await res.text()).slice(0, 260_000);
+    }
+    rawBody = rawBody.slice(0, 220_000);
 
     const titleMatch = rawBody.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
     const title = titleMatch?.[1]?.replace(/\s+/g, ' ').trim().slice(0, 180) || currentUrl.hostname;
@@ -299,20 +317,21 @@ export async function searchWebSources(
     }
   }
 
-  // 4) Wikipedia Live Search (English + Bengali when appropriate)
+  // 4) Wikipedia Live Search (English + Bengali) + full intro extract on top hit
   const wikiHosts = hasBengali ? ['bn.wikipedia.org', 'en.wikipedia.org'] : ['en.wikipedia.org'];
   for (const host of wikiHosts) {
     tasks.push(
       (async () => {
         const res = await fetch(
           `https://${host}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&srlimit=3&utf8=1&format=json`,
-          { signal: AbortSignal.timeout(4000), headers: { 'User-Agent': 'ClavionAI-WebReader/1.0' } },
+          { signal: AbortSignal.timeout(4500), headers: { 'User-Agent': 'ClavionAI-WebReader/1.0' } },
         );
         if (!res.ok) return;
         const data = (await res.json()) as {
           query?: { search?: Array<{ title: string; snippet: string }> };
         };
-        for (const item of data.query?.search ?? []) {
+        const hits = data.query?.search ?? [];
+        for (const item of hits) {
           const cleanSnippet = item.snippet.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
           const pageUrl = `https://${host}/wiki/${encodeURIComponent(item.title.replace(/ /g, '_'))}`;
           pushCite(`${item.title} — Wikipedia`, pageUrl);
@@ -322,6 +341,31 @@ export async function searchWebSources(
             snippet: cleanSnippet,
             source: host,
           });
+        }
+        if (hits[0]?.title) {
+          try {
+            const extRes = await fetch(
+              `https://${host}/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&exchars=1400&titles=${encodeURIComponent(hits[0].title)}&format=json`,
+              { signal: AbortSignal.timeout(3500), headers: { 'User-Agent': 'ClavionAI-WebReader/1.0' } },
+            );
+            if (extRes.ok) {
+              const extJson = (await extRes.json()) as {
+                query?: { pages?: Record<string, { title?: string; extract?: string }> };
+              };
+              const pageObj = extJson.query?.pages ? Object.values(extJson.query.pages)[0] : undefined;
+              if (pageObj?.extract && pageObj.extract.trim().length > 80) {
+                const topUrl = `https://${host}/wiki/${encodeURIComponent((pageObj.title || hits[0].title).replace(/ /g, '_'))}`;
+                results.unshift({
+                  title: `${pageObj.title || hits[0].title} (Full Summary)`,
+                  url: topUrl,
+                  snippet: pageObj.extract.trim().slice(0, 1400),
+                  source: host,
+                });
+              }
+            }
+          } catch {
+            // Keep search snippets
+          }
         }
       })().catch(() => undefined),
     );
@@ -346,7 +390,7 @@ export async function searchWebSources(
         results.push({
           title: ddg.Heading || query,
           url: ddg.AbstractURL,
-          snippet: ddg.AbstractText.slice(0, 600),
+          snippet: ddg.AbstractText.slice(0, 700),
           source: 'duckduckgo.com',
         });
       }
@@ -364,6 +408,161 @@ export async function searchWebSources(
     })().catch(() => undefined),
   );
 
+  // 6) Verified Quotations (Wikiquote) when quote/sayings are requested
+  if (/\b(quote|quotes|said|saying|proverb|ukti|bani)\b/i.test(lower) || /(উক্তি|বাণী|বলেছেন)/.test(query)) {
+    tasks.push(
+      (async () => {
+        const res = await fetch(
+          `https://en.wikiquote.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&srlimit=3&utf8=1&format=json`,
+          { signal: AbortSignal.timeout(4000), headers: { 'User-Agent': 'ClavionAI-WebReader/1.0' } },
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as { query?: { search?: Array<{ title: string; snippet: string }> } };
+        for (const item of data.query?.search ?? []) {
+          const url = `https://en.wikiquote.org/wiki/${encodeURIComponent(item.title.replace(/ /g, '_'))}`;
+          pushCite(`${item.title} — Wikiquote`, url);
+          results.push({
+            title: `${item.title} (Wikiquote)`,
+            url,
+            snippet: item.snippet.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim(),
+            source: 'en.wikiquote.org',
+          });
+        }
+      })().catch(() => undefined),
+    );
+  }
+
+  // 7) Verified Peer-Reviewed Research (Crossref) for policy, history, economics, science, or academic queries
+  if (
+    /\b(study|research|paper|journal|evidence|policy|geopolitics|economics|treaty|philosophy|history|politics|theology|climate|medical|clinical)\b/i.test(
+      lower,
+    ) ||
+    /(গবেষণা|ইতিহাস|রাজনীতি|অর্থনীতি|দর্শন|প্রবন্ধ)/.test(query)
+  ) {
+    tasks.push(
+      (async () => {
+        const res = await fetch(
+          `https://api.crossref.org/works?query=${encodeURIComponent(query)}&rows=2&select=DOI,title,author,published-print,URL`,
+          { signal: AbortSignal.timeout(4500), headers: { 'User-Agent': 'ClavionAI-WebReader/1.0' } },
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          message?: {
+            items?: Array<{
+              DOI?: string;
+              URL?: string;
+              title?: string[];
+              author?: Array<{ given?: string; family?: string }>;
+              'published-print'?: { 'date-parts'?: number[][] };
+            }>;
+          };
+        };
+        for (const item of data.message?.items ?? []) {
+          const title = item.title?.[0];
+          const url = item.URL || (item.DOI ? `https://doi.org/${item.DOI}` : '');
+          if (!title || !url) continue;
+          const authors = (item.author ?? [])
+            .slice(0, 2)
+            .map((a) => `${a.given || ''} ${a.family || ''}`.trim())
+            .filter(Boolean)
+            .join(', ');
+          const year = item['published-print']?.['date-parts']?.[0]?.[0];
+          pushCite(`${title.slice(0, 120)} (Crossref)`, url);
+          results.push({
+            title,
+            url,
+            snippet: `Academic source${authors ? ` by ${authors}` : ''}${year ? ` (${year})` : ''} — DOI: ${item.DOI || url}`,
+            source: 'api.crossref.org',
+          });
+        }
+      })().catch(() => undefined),
+    );
+  }
+
+  // 8) Verified Spiritual / Scriptural Open APIs (AlQuran Cloud & Bhagavad Gita)
+  if (/\b(quran|surah|ayah|ayat|hadith)\b/i.test(lower) || /(কুরআন|কোরআন|সূরা|আয়াত|আয়াত)/.test(query)) {
+    tasks.push(
+      (async () => {
+        const refMatch = query.match(/\b(\d{1,3}):(\d{1,3})\b/);
+        if (refMatch) {
+          const res = await fetch(
+            `https://api.alquran.cloud/v1/ayah/${refMatch[1]}:${refMatch[2]}/en.asad`,
+            { signal: AbortSignal.timeout(4000), headers: { 'User-Agent': 'ClavionAI-WebReader/1.0' } },
+          );
+          if (res.ok) {
+            const json = (await res.json()) as {
+              data?: { text?: string; surah?: { englishName?: string; number?: number }; numberInSurah?: number };
+            };
+            if (json.data?.text) {
+              const citeUrl = `https://quran.com/${refMatch[1]}/${refMatch[2]}`;
+              pushCite(`Quran ${refMatch[1]}:${refMatch[2]} (${json.data.surah?.englishName || 'Surah'})`, citeUrl);
+              results.push({
+                title: `Quran ${refMatch[1]}:${refMatch[2]} — ${json.data.surah?.englishName || ''}`,
+                url: citeUrl,
+                snippet: json.data.text,
+                source: 'api.alquran.cloud',
+              });
+            }
+          }
+        } else {
+          const cleanKeyword = query.replace(/quran|surah|ayah|কুরআন|কোরআন|সূরা|আয়াত/gi, '').trim() || 'mercy';
+          const res = await fetch(
+            `https://api.alquran.cloud/v1/search/${encodeURIComponent(cleanKeyword.slice(0, 60))}/all/en.asad`,
+            { signal: AbortSignal.timeout(4500), headers: { 'User-Agent': 'ClavionAI-WebReader/1.0' } },
+          );
+          if (res.ok) {
+            const json = (await res.json()) as {
+              data?: { matches?: Array<{ text?: string; surah?: { englishName?: string; number?: number }; numberInSurah?: number }> };
+            };
+            for (const m of (json.data?.matches ?? []).slice(0, 2)) {
+              if (!m.text || !m.surah?.number || !m.numberInSurah) continue;
+              const citeUrl = `https://quran.com/${m.surah.number}/${m.numberInSurah}`;
+              pushCite(`Quran ${m.surah.number}:${m.numberInSurah}`, citeUrl);
+              results.push({
+                title: `Quran ${m.surah.number}:${m.numberInSurah} (${m.surah.englishName || ''})`,
+                url: citeUrl,
+                snippet: m.text.slice(0, 500),
+                source: 'api.alquran.cloud',
+              });
+            }
+          }
+        }
+      })().catch(() => undefined),
+    );
+  }
+
+  if (/\b(gita|bhagavad|slok|shloka)\b/i.test(lower) || /(গীতা|ভগবদ্গীতা|শ্লোক)/.test(query)) {
+    tasks.push(
+      (async () => {
+        const gMatch = query.match(/\b(\d{1,2})[:.](\d{1,2})\b/);
+        const ch = gMatch ? Number(gMatch[1]) : 2;
+        const vr = gMatch ? Number(gMatch[2]) : 47;
+        const res = await fetch(`https://vedicscriptures.github.io/slok/${ch}/${vr}`, {
+          signal: AbortSignal.timeout(4000),
+          headers: { 'User-Agent': 'ClavionAI-WebReader/1.0' },
+        });
+        if (res.ok) {
+          const slok = (await res.json()) as {
+            slok?: string;
+            siva?: { et?: string };
+            purohit?: { et?: string };
+          };
+          const trans = slok.siva?.et || slok.purohit?.et || slok.slok;
+          if (trans) {
+            const url = `https://vedicscriptures.github.io/slok/${ch}/${vr}`;
+            pushCite(`Bhagavad Gita ${ch}.${vr}`, url);
+            results.push({
+              title: `Bhagavad Gita ${ch}:${vr}`,
+              url,
+              snippet: trans.slice(0, 600),
+              source: 'vedicscriptures.github.io',
+            });
+          }
+        }
+      })().catch(() => undefined),
+    );
+  }
+
   await Promise.allSettled(tasks);
 
   return {
@@ -373,11 +572,515 @@ export async function searchWebSources(
       query,
       fetchedAtUtc: new Date().toISOString(),
       ...(Object.keys(liveData).length > 0 ? { liveData } : {}),
-      results: results.slice(0, 8),
-      citations: citations.slice(0, 8),
+      results: results.slice(0, 10),
+      citations: citations.slice(0, 10),
     },
-    citations: citations.slice(0, 8),
+    citations: citations.slice(0, 10),
   };
+}
+
+export async function searchFreeBooks(
+  rawQuery: string,
+  category?: string,
+): Promise<{
+  ok: boolean;
+  summary: string;
+  payload: Record<string, unknown>;
+  citations: Array<{ title: string; url: string }>;
+}> {
+  const query = rawQuery.trim().slice(0, 240);
+  if (!query) {
+    return { ok: false, summary: 'Empty book query', payload: { error: 'Query is required.' }, citations: [] };
+  }
+
+  const hasBengali = /[\u0980-\u09FF]/.test(query);
+  const effectiveQuery = category && category !== 'all' ? `${query} ${category}` : query;
+  const queryTerms = effectiveQuery
+    .replace(/[^\p{L}\p{N}\s'-]/gu, ' ')
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2);
+  // Split multi-book/multi-topic queries cleanly so Lucene/OpenLibrary doesn't require all books inside one record
+  const archiveQuery =
+    queryTerms.length > 3
+      ? `mediatype:texts AND ((${queryTerms[0]} AND ${queryTerms[1]}) OR (${queryTerms[2]} AND ${queryTerms[3] ?? queryTerms[2]}))`
+      : `mediatype:texts AND (${effectiveQuery.replace(/[()]/g, ' ')})`;
+  const catalogSubQueries =
+    queryTerms.length > 3
+      ? [queryTerms.slice(0, 2).join(' '), queryTerms.slice(2, 4).join(' ')]
+      : [effectiveQuery];
+
+  const books: Array<{
+    title: string;
+    author: string;
+    year?: string | number;
+    url: string;
+    fullTextUrl?: string;
+    summary: string;
+    library: string;
+  }> = [];
+  const seenUrls = new Set<string>();
+  const citations: Array<{ title: string; url: string }> = [];
+
+  const pushCite = (title: string, url: string) => {
+    if (!url || seenUrls.has(url)) return;
+    seenUrls.add(url);
+    citations.push({ title: title.slice(0, 200), url: url.slice(0, 500) });
+  };
+
+  const tasks: Array<Promise<void>> = [];
+
+  // 1) Internet Archive (free published public books across politics, history, philosophy, theology & spirituality)
+  tasks.push(
+    (async () => {
+      const url = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(archiveQuery)}&fl[]=identifier,title,creator,year,subject,description&rows=6&output=json${queryTerms.length <= 3 ? '&sort[]=downloads+desc' : ''}`;
+      const res = await fetch(url, {
+        signal: AbortSignal.timeout(5500),
+        headers: { 'User-Agent': 'ClavionAI-BookLibrarian/1.0' },
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        response?: {
+          docs?: Array<{
+            identifier?: string;
+            title?: string;
+            creator?: string | string[];
+            year?: string | number;
+            subject?: string | string[];
+            description?: string | string[];
+          }>;
+        };
+      };
+      for (const doc of data.response?.docs ?? []) {
+        if (!doc.identifier || !doc.title) continue;
+        const pageUrl = `https://archive.org/details/${encodeURIComponent(doc.identifier)}`;
+        const creator = Array.isArray(doc.creator) ? doc.creator.join(', ') : doc.creator || 'Unknown author';
+        const rawDesc = Array.isArray(doc.description) ? doc.description[0] : doc.description || '';
+        const rawSubj = Array.isArray(doc.subject) ? doc.subject.slice(0, 5).join(', ') : doc.subject || '';
+        const cleanDesc = String(rawDesc).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+        pushCite(`${doc.title} — Internet Archive`, pageUrl);
+        books.push({
+          title: doc.title,
+          author: creator,
+          year: doc.year,
+          url: pageUrl,
+          fullTextUrl: `https://archive.org/stream/${encodeURIComponent(doc.identifier)}/${encodeURIComponent(doc.identifier)}_djvu.txt`,
+          summary: cleanDesc.slice(0, 500) || (rawSubj ? `Subjects: ${rawSubj}` : 'Publicly published text on Internet Archive.'),
+          library: 'Internet Archive',
+        });
+      }
+    })().catch(() => undefined),
+  );
+
+  // 2) Open Library Free Catalog Search
+  for (const subQ of catalogSubQueries) {
+    tasks.push(
+      (async () => {
+        const url = `https://openlibrary.org/search.json?q=${encodeURIComponent(subQ)}&limit=3&fields=key,title,author_name,first_publish_year,subject,ia`;
+        const res = await fetch(url, {
+          signal: AbortSignal.timeout(6500),
+          headers: { 'User-Agent': 'ClavionAI-BookLibrarian/1.0' },
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          docs?: Array<{
+            key?: string;
+            title?: string;
+            author_name?: string[];
+            first_publish_year?: number;
+            subject?: string[];
+            ia?: string[];
+          }>;
+        };
+        for (const doc of data.docs ?? []) {
+          if (!doc.title || !doc.key) continue;
+          const pageUrl = `https://openlibrary.org${doc.key}`;
+          const iaId = doc.ia?.[0];
+          pushCite(`${doc.title} — Open Library`, pageUrl);
+          books.push({
+            title: doc.title,
+            author: doc.author_name?.slice(0, 3).join(', ') || 'Unknown author',
+            year: doc.first_publish_year,
+            url: pageUrl,
+            ...(iaId ? { fullTextUrl: `https://archive.org/details/${encodeURIComponent(iaId)}` } : {}),
+            summary: doc.subject?.slice(0, 6).join(', ') || 'Cataloged on Open Library.',
+            library: 'Open Library',
+          });
+        }
+      })().catch(() => undefined),
+    );
+  }
+
+  // 3) Wikisource (English + Bengali) full published historical, political & spiritual texts
+  const wsHosts = hasBengali ? ['bn.wikisource.org', 'en.wikisource.org'] : ['en.wikisource.org'];
+  for (const host of wsHosts) {
+    for (const subQ of catalogSubQueries) {
+      tasks.push(
+        (async () => {
+          const res = await fetch(
+            `https://${host}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(subQ)}&srlimit=2&utf8=1&format=json`,
+            { signal: AbortSignal.timeout(4500), headers: { 'User-Agent': 'ClavionAI-BookLibrarian/1.0' } },
+          );
+          if (!res.ok) return;
+          const data = (await res.json()) as {
+            query?: { search?: Array<{ title: string; snippet: string }> };
+          };
+          for (const item of data.query?.search ?? []) {
+            const pageUrl = `https://${host}/wiki/${encodeURIComponent(item.title.replace(/ /g, '_'))}`;
+            pushCite(`${item.title} — Wikisource`, pageUrl);
+            books.push({
+              title: item.title,
+              author: 'Published Source Text',
+              url: pageUrl,
+              fullTextUrl: pageUrl,
+              summary: item.snippet.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim(),
+              library: host,
+            });
+          }
+        })().catch(() => undefined),
+      );
+    }
+  }
+
+  await Promise.allSettled(tasks);
+
+  return {
+    ok: books.length > 0,
+    summary: `Found ${books.length} free published book/text source(s)`,
+    payload: {
+      query,
+      category: category || 'all',
+      fetchedAtUtc: new Date().toISOString(),
+      books: books.slice(0, 10),
+      note: 'Use fetch_webpage on any fullTextUrl or Wikisource URL above to read exact chapters/excerpts before quoting.',
+    },
+    citations: citations.slice(0, 10),
+  };
+}
+
+function decodeXmlEntities(raw: string): string {
+  return raw
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;|&#x27;/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export async function inspectChannelOrBusiness(rawUrl: string): Promise<{
+  ok: boolean;
+  summary: string;
+  payload: Record<string, unknown>;
+  citations: Array<{ title: string; url: string }>;
+}> {
+  const urlCheck = isSafePublicHttpUrl(rawUrl);
+  if (!urlCheck.ok) {
+    return {
+      ok: false,
+      summary: `Blocked URL: ${urlCheck.error}`,
+      payload: { error: urlCheck.error },
+      citations: [],
+    };
+  }
+
+  let currentUrl = urlCheck.url;
+  const hostLower = currentUrl.hostname.toLowerCase();
+  const isYouTube = /(^|\.)(youtube\.com|youtu\.be)$/.test(hostLower);
+  const isFacebook = /(^|\.)(facebook\.com|fb\.com|m\.facebook\.com)$/.test(hostLower);
+  const citations: Array<{ title: string; url: string }> = [];
+  const seenUrls = new Set<string>();
+  const pushCite = (title: string, url: string) => {
+    if (!url || seenUrls.has(url)) return;
+    seenUrls.add(url);
+    citations.push({ title: title.slice(0, 200), url: url.slice(0, 500) });
+  };
+
+  try {
+    let res: Response | null = null;
+    for (let hop = 0; hop < 4; hop++) {
+      res = await fetch(currentUrl.toString(), {
+        method: 'GET',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(7000),
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9,bn;q=0.8',
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          ...(isYouTube ? { Cookie: 'CONSENT=YES+cb.20210328-17-p0.en+FX+678;' } : {}),
+        },
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get('location');
+        if (!loc) break;
+        const nextUrl = new URL(loc, currentUrl).toString();
+        const hopCheck = isSafePublicHttpUrl(nextUrl);
+        if (!hopCheck.ok) break;
+        currentUrl = hopCheck.url;
+        continue;
+      }
+      break;
+    }
+
+    const html = res ? (await res.text()).slice(0, isYouTube ? 1_800_000 : 900_000) : '';
+    const httpStatus = res?.status ?? 0;
+
+    if (isYouTube) {
+      let channelId: string | undefined;
+      const pathChannelMatch = currentUrl.pathname.match(/\/channel\/(UC[a-zA-Z0-9_-]{18,})/);
+      if (pathChannelMatch) channelId = pathChannelMatch[1];
+
+      if (!channelId) {
+        const htmlCidMatch =
+          html.match(/https:\/\/www\.youtube\.com\/feeds\/videos\.xml\?channel_id=(UC[a-zA-Z0-9_-]{18,})/) ||
+          html.match(/"browseId"\s*:\s*"(UC[a-zA-Z0-9_-]{18,})"/) ||
+          html.match(/"channelId"\s*:\s*"(UC[a-zA-Z0-9_-]{18,})"/) ||
+          html.match(/"externalId"\s*:\s*"(UC[a-zA-Z0-9_-]{18,})"/) ||
+          html.match(/channel_id=(UC[a-zA-Z0-9_-]{18,})/);
+        if (htmlCidMatch) channelId = htmlCidMatch[1];
+      }
+
+      const ogTitleMatch = html.match(/property=["']og:title["'][^>]*content=["']([^"']+)["']/i);
+      const titleTagMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      const metaDescMatch =
+        html.match(/property=["']og:description["'][^>]*content=["']([^"']*)["']/i) ||
+        html.match(/name=["']description["'][^>]*content=["']([^"']*)["']/i);
+      const keywordsMatch = html.match(/name=["']keywords["'][^>]*content=["']([^"']*)["']/i);
+
+      let oembedInfo: Record<string, unknown> | undefined;
+      if (currentUrl.pathname.includes('/watch') || hostLower.includes('youtu.be')) {
+        try {
+          const oeRes = await fetch(
+            `https://www.youtube.com/oembed?url=${encodeURIComponent(currentUrl.toString())}&format=json`,
+            { signal: AbortSignal.timeout(4000) },
+          );
+          if (oeRes.ok) {
+            const oe = (await oeRes.json()) as { title?: string; author_name?: string; author_url?: string };
+            oembedInfo = oe;
+            if (!channelId && oe.author_url) {
+              const chHtmlRes = await fetch(oe.author_url, {
+                signal: AbortSignal.timeout(5000),
+                headers: { 'User-Agent': 'Mozilla/5.0' },
+              });
+              if (chHtmlRes.ok) {
+                const chHtml = (await chHtmlRes.text()).slice(0, 600_000);
+                const m =
+                  chHtml.match(/"externalId":"(UC[a-zA-Z0-9_-]{18,})"/) ||
+                  chHtml.match(/"channelId":"(UC[a-zA-Z0-9_-]{18,})"/) ||
+                  chHtml.match(/channel_id=(UC[a-zA-Z0-9_-]{18,})/);
+                if (m) channelId = m[1];
+              }
+            }
+          }
+        } catch {
+          // Ignore oEmbed failure
+        }
+      }
+
+      const videos: Array<{
+        title: string;
+        videoId: string;
+        url: string;
+        publishedAt: string;
+        views: number | null;
+        descriptionExcerpt: string;
+      }> = [];
+      let feedChannelName: string | undefined;
+
+      if (channelId) {
+        const rssUrl = `https://www.youtube.com/feeds/videos.xml?channel_id=${channelId}`;
+        try {
+          const rssRes = await fetch(rssUrl, { signal: AbortSignal.timeout(5000) });
+          if (rssRes.ok) {
+            const xml = await rssRes.text();
+            const authorMatch = xml.match(/<author>\s*<name>([\s\S]*?)<\/name>/i);
+            feedChannelName = authorMatch ? decodeXmlEntities(authorMatch[1]) : undefined;
+
+            const entryRegex = /<entry>([\s\S]*?)<\/entry>/gi;
+            let m: RegExpExecArray | null;
+            while ((m = entryRegex.exec(xml)) !== null && videos.length < 15) {
+              const block = m[1];
+              const vid = block.match(/<yt:videoId>([^<]+)<\/yt:videoId>/i)?.[1]?.trim() || '';
+              const titleRaw = block.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || '';
+              const pub = block.match(/<published>([^<]+)<\/published>/i)?.[1]?.trim() || '';
+              const viewsStr = block.match(/<media:statistics[^>]*views=["'](\d+)["']/i)?.[1];
+              const descRaw = block.match(/<media:description>([\s\S]*?)<\/media:description>/i)?.[1] || '';
+              const linkUrl = vid ? `https://www.youtube.com/watch?v=${vid}` : '';
+              const cleanTitle = decodeXmlEntities(titleRaw);
+              if (cleanTitle && linkUrl) {
+                videos.push({
+                  title: cleanTitle,
+                  videoId: vid,
+                  url: linkUrl,
+                  publishedAt: pub,
+                  views: viewsStr ? Number(viewsStr) : null,
+                  descriptionExcerpt: decodeXmlEntities(descRaw).slice(0, 260),
+                });
+                pushCite(cleanTitle, linkUrl);
+              }
+            }
+          }
+        } catch {
+          // Keep HTML extracted profile
+        }
+      }
+
+      const channelTitle =
+        feedChannelName ||
+        (ogTitleMatch?.[1] ? decodeXmlEntities(ogTitleMatch[1]) : undefined) ||
+        (oembedInfo?.author_name as string | undefined) ||
+        (titleTagMatch?.[1] ? decodeXmlEntities(titleTagMatch[1]).replace(/\s*-\s*YouTube$/i, '') : undefined) ||
+        currentUrl.pathname;
+
+      pushCite(`${channelTitle} — YouTube`, currentUrl.toString());
+
+      const validViews = videos.map((v) => v.views).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+      const sortedByViews = [...videos]
+        .filter((v) => typeof v.views === 'number')
+        .sort((a, b) => (b.views ?? 0) - (a.views ?? 0));
+      const avgViews = validViews.length > 0 ? Math.round(validViews.reduce((s, x) => s + x, 0) / validViews.length) : null;
+      const sortedNums = [...validViews].sort((a, b) => a - b);
+      const medianViews =
+        sortedNums.length > 0 ? sortedNums[Math.floor(sortedNums.length / 2)] : null;
+
+      let avgUploadIntervalDays: number | null = null;
+      if (videos.length >= 2) {
+        const timestamps = videos
+          .map((v) => Date.parse(v.publishedAt))
+          .filter((ms) => Number.isFinite(ms))
+          .sort((a, b) => b - a);
+        if (timestamps.length >= 2) {
+          const spanDays = (timestamps[0] - timestamps[timestamps.length - 1]) / (1000 * 60 * 60 * 24);
+          avgUploadIntervalDays = Number((spanDays / (timestamps.length - 1)).toFixed(1));
+        }
+      }
+
+      return {
+        ok: Boolean(channelId || videos.length > 0 || oembedInfo || httpStatus === 200),
+        summary: `Inspected YouTube ${channelTitle} (${videos.length} recent uploads retrieved)`,
+        payload: {
+          platform: 'youtube',
+          url: currentUrl.toString(),
+          httpStatus,
+          channelId: channelId || null,
+          channelTitle,
+          description: metaDescMatch?.[1] ? decodeXmlEntities(metaDescMatch[1]).slice(0, 600) : '',
+          keywords: keywordsMatch?.[1] ? decodeXmlEntities(keywordsMatch[1]).slice(0, 350) : '',
+          ...(oembedInfo ? { videoOEmbed: oembedInfo } : {}),
+          recentPerformanceObserved: {
+            videosAnalyzed: videos.length,
+            avgViewsRecentUploads: avgViews,
+            medianViewsRecentUploads: medianViews,
+            avgUploadIntervalDays,
+            topPerformingRecent: sortedByViews.slice(0, 4).map((v) => ({
+              title: v.title,
+              views: v.views,
+              publishedAt: v.publishedAt,
+              url: v.url,
+            })),
+            lowestPerformingRecent: sortedByViews.slice(-3).map((v) => ({
+              title: v.title,
+              views: v.views,
+              publishedAt: v.publishedAt,
+              url: v.url,
+            })),
+          },
+          recentVideos: videos.slice(0, 12),
+          privateStudioMetricsNotPublic: [
+            'Click-Through Rate (CTR)',
+            'Average View Duration & Audience Retention Curve',
+            'Traffic Sources, Search Terms & Revenue (RPM/CPM)',
+          ],
+        },
+        citations: citations.slice(0, 10),
+      };
+    }
+
+    // Facebook Page or Business / Product Website deep extraction
+    const title = decodeXmlEntities(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || currentUrl.hostname);
+    const ogTitle = decodeXmlEntities(html.match(/property=["']og:title["'][^>]*content=["']([^"']*)["']/i)?.[1] || '');
+    const ogDesc = decodeXmlEntities(
+      html.match(/property=["']og:description["'][^>]*content=["']([^"']*)["']/i)?.[1] ||
+        html.match(/name=["']description["'][^>]*content=["']([^"']*)["']/i)?.[1] ||
+        '',
+    );
+    const headings = Array.from(html.matchAll(/<h[12][^>]*>([\s\S]*?)<\/h[12]>/gi))
+      .map((m) => decodeXmlEntities(m[1].replace(/<[^>]+>/g, '')))
+      .filter((h) => h.length >= 3)
+      .slice(0, 12);
+
+    const jsonLdBlocks: unknown[] = [];
+    for (const m of html.matchAll(/<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+      try {
+        jsonLdBlocks.push(JSON.parse(m[1]));
+      } catch {
+        // Ignore invalid JSON-LD
+      }
+      if (jsonLdBlocks.length >= 4) break;
+    }
+
+    const bodyExcerpt = decodeXmlEntities(
+      html
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+        .replace(/<[^>]+>/g, ' '),
+    ).slice(0, 4500);
+
+    const loginWallDetected =
+      isFacebook &&
+      (httpStatus >= 400 ||
+        /log in|login|sign up|create new account/i.test(title) ||
+        bodyExcerpt.length < 220);
+
+    let brandSearchFallback: Array<{ title: string; url: string; snippet: string }> = [];
+    if (loginWallDetected || bodyExcerpt.length < 300) {
+      const slugGuess = currentUrl.pathname
+        .replace(/^\/+/, '')
+        .split('/')[0]
+        ?.replace(/[._-]+/g, ' ')
+        .trim();
+      const lookupName = ogTitle && !/facebook/i.test(ogTitle) ? ogTitle : slugGuess || currentUrl.hostname;
+      if (lookupName) {
+        const searchRes = await searchWebSources(lookupName);
+        brandSearchFallback = ((searchRes.payload.results as Array<{ title: string; url: string; snippet: string }>) ?? []).slice(0, 4);
+        for (const c of searchRes.citations) pushCite(c.title, c.url);
+      }
+    }
+
+    pushCite(ogTitle || title, currentUrl.toString());
+
+    return {
+      ok: httpStatus > 0 && httpStatus < 500,
+      summary: `Inspected ${isFacebook ? 'Facebook Page' : 'Business Website'}: ${ogTitle || title}`,
+      payload: {
+        platform: isFacebook ? 'facebook' : 'business_website',
+        url: currentUrl.toString(),
+        httpStatus,
+        title: ogTitle || title,
+        metaDescription: ogDesc,
+        headings,
+        structuredData: jsonLdBlocks,
+        bodyExcerpt,
+        accessLimitations: loginWallDetected
+          ? 'Facebook blocked unauthenticated scraping (login wall / anti-bot). Only public metadata and cross-web brand search were retrieved; ask user for page insights, recent post captions, or niche context for private metrics.'
+          : undefined,
+        ...(brandSearchFallback.length > 0 ? { publicBrandReferences: brandSearchFallback } : {}),
+      },
+      citations: citations.slice(0, 10),
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to inspect URL.';
+    return {
+      ok: false,
+      summary: `Inspection failed: ${msg}`,
+      payload: { url: rawUrl, error: msg },
+      citations: [],
+    };
+  }
 }
 
 // Safe recursive-descent arithmetic parser (NO eval / Function constructor)
@@ -1046,7 +1749,7 @@ export function buildClavionFunctionDeclarations(options?: {
     {
       name: 'search_web_sources',
       description:
-        'Searches live public web sources directly (live USD/BDT/currency FX rates, Open-Meteo weather, npm latest versions, Wikipedia EN/BN, and DuckDuckGo knowledge) and returns verified snippets with clickable URLs.',
+        'Searches live public web sources directly (live currency FX rates, Open-Meteo weather, npm latest versions, Wikipedia EN/BN full summaries, Wikiquote, Crossref academic papers, AlQuran/Bhagavad Gita scriptures, and DuckDuckGo knowledge) and returns verified snippets with clickable URLs.',
       ...behaviorProp,
       parameters: {
         type: Type.OBJECT,
@@ -1061,6 +1764,43 @@ export function buildClavionFunctionDeclarations(options?: {
           },
         },
         required: ['query'],
+      },
+    },
+    {
+      name: 'search_free_books',
+      description:
+        'Searches free published public-domain & open books across Internet Archive, Open Library, and Wikisource (EN/BN) covering politics, history, philosophy, theology, spiritual classics, and world literature, returning authors, summaries, and full-text URLs.',
+      ...behaviorProp,
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          query: {
+            type: Type.STRING,
+            description: 'Book title, author, or topic in politics, history, philosophy, or spirituality.',
+          },
+          category: {
+            type: Type.STRING,
+            enum: ['all', 'politics', 'history', 'philosophy', 'spiritual', 'economics'],
+            description: 'Optional domain focus.',
+          },
+        },
+        required: ['query'],
+      },
+    },
+    {
+      name: 'inspect_channel_or_business',
+      description:
+        'Deeply inspects a YouTube channel/video URL (extracting channelId, description, official RSS latest 15 videos, exact view counts, upload cadence, top/weak titles), Facebook Page URL, or Business Website URL for data-backed growth auditing.',
+      ...behaviorProp,
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          url: {
+            type: Type.STRING,
+            description: 'Public https:// URL of a YouTube channel/video, Facebook page, or business website.',
+          },
+        },
+        required: ['url'],
       },
     },
   ];
@@ -1311,6 +2051,25 @@ export async function executeClavionToolCallAsync(
     const query = typeof args?.query === 'string' ? args.query : '';
     const locationHint = typeof args?.locationHint === 'string' ? args.locationHint : undefined;
     const res = await searchWebSources(query, locationHint);
+    return {
+      summary: res.summary,
+      payload: res.payload,
+      citations: res.citations,
+    };
+  }
+  if (name === 'search_free_books') {
+    const query = typeof args?.query === 'string' ? args.query : '';
+    const category = typeof args?.category === 'string' ? args.category : undefined;
+    const res = await searchFreeBooks(query, category);
+    return {
+      summary: res.summary,
+      payload: res.payload,
+      citations: res.citations,
+    };
+  }
+  if (name === 'inspect_channel_or_business') {
+    const url = typeof args?.url === 'string' ? args.url : '';
+    const res = await inspectChannelOrBusiness(url);
     return {
       summary: res.summary,
       payload: res.payload,

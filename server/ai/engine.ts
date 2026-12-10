@@ -23,6 +23,9 @@ import {
 import {
   buildClavionFunctionDeclarations,
   executeClavionToolCallAsync,
+  inspectChannelOrBusiness,
+  searchFreeBooks,
+  searchWebSources,
 } from './tools.ts';
 
 export interface HistoryTurn {
@@ -138,6 +141,89 @@ export function extractUrls(text: string): string[] {
     }
   }
   return Array.from(new Set(valid)).slice(0, 10);
+}
+
+const SEARCH_FILLER_WORDS = new Set([
+  ...STOP_WORDS,
+  'a', 'an', 'the', 'is', 'are', 'was', 'were', 'be', 'do', 'does', 'did',
+  'can', 'could', 'tell', 'give', 'show', 'find', 'search', 'google', 'check',
+  'verify', 'explain', 'say', 'share', 'list', 'free', 'book', 'books', 'read',
+  'kotha', 'loud', 'clear', 'website', 'protita', 'jinis', 'korbe', 'koro',
+  'kore', 'kor', 'sotto', 'mittha', 'tottho', 'bolo', 'bol', 'daw', 'dao',
+  'de', 'den', 'somporke', 'bisoy', 'bishoy', 'bisoye', 'mul', 'soho',
+  'joto', 'dhoroner', 'boy', 'boi', 'boro', 'jegula', 'net', 'publish',
+  'published', 'vetore', 'bhitore', 'memory', 'input', 'vai', 'bhai',
+  'bro', 'please', 'plz', 'ami', 'amar', 'tumi', 'tomar', 'apni', 'apnar',
+  'amake', 'amay', 'tomake', 'eta', 'etake', 'eita', 'oi', 'ei', 'ar', 'er',
+  'te', 'ke', 'ki', 'kya', 'keno', 'kivabe', 'kibe', 'kobe', 'kothay',
+  'ekhon', 'hobe', 'hoy', 'ache', 'achhe', 'ase', 'naki', 'link', 'dile',
+  'dekhe', 'assistant', 'hoye', 'jao', 'dayitto', 'nebe', 'sob', 'kichu',
+  'kormo', 'growth', 'grow', 'channel', 'page', 'youtube', 'facebook', 'business',
+]);
+
+export function buildCleanSearchQuery(rawPrompt: string, maxTerms = 7): string {
+  const withoutUrls = rawPrompt.replace(URL_REGEX, ' ').trim();
+  const tokens = withoutUrls
+    .replace(/[^\p{L}\p{N}\s'-]/gu, ' ')
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2 && !SEARCH_FILLER_WORDS.has(t.toLowerCase()));
+
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const tok of tokens) {
+    const key = tok.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(tok);
+    if (unique.length >= maxTerms) break;
+  }
+
+  if (unique.length >= 2) {
+    return unique.join(' ');
+  }
+  return withoutUrls.slice(0, 140).trim() || rawPrompt.slice(0, 140).trim();
+}
+
+export function isGrowthAssistantPrompt(prompt: string, urls: string[] = []): boolean {
+  const hasSocialOrBusinessUrl = urls.some((u) => {
+    try {
+      const host = new URL(u).hostname.toLowerCase();
+      return (
+        /(^|\.)(youtube\.com|youtu\.be|facebook\.com|fb\.com|m\.facebook\.com)$/.test(host) ||
+        /(growth|grow|audit|channel|page|business|marketing|assistant|dayitto|দায়িত্ব|দায়িত্ব|চ্যানেল|পেজ|ব্যবসা)/i.test(
+          prompt,
+        )
+      );
+    } catch {
+      return false;
+    }
+  });
+  if (hasSocialOrBusinessUrl) return true;
+
+  const hasGrowthAction =
+    /\b(grow|growth|monetize|audit|assistant|mentor|advisor|consult|dayitto|khutinati|strategy)\b/i.test(
+      prompt,
+    ) ||
+    /(গ্রোথ|গ্রো|দায়িত্ব|দায়িত্ব|খুঁটিনাটি|খুটিনাটি|সহকারী|অ্যাসিস্ট্যান্ট|বাড়াবো|বাড়াবো)/.test(
+      prompt,
+    );
+  const hasTargetEntity =
+    /\b(youtube|youtu\.be|facebook|fb\s*page|channel|page|business|brand|ecommerce|store|startup)\b/i.test(
+      prompt,
+    ) || /(ইউটিউব|চ্যানেল|ফেসবুক|পেজ|ব্যবসা|বিজনেস)/.test(prompt);
+  return hasGrowthAction && hasTargetEntity;
+}
+
+export function isBookOrScholarlyPrompt(prompt: string): boolean {
+  return (
+    /\b(books?|ebooks?|literature|politics|political|geopolitics|constitution|history|historical|ancient|civilization|philosophy|spiritual|spirituality|sufism|mysticism|religion|theology|scripture|quran|hadith|gita|bhagavad|upanishad|vedanta|bible|torah|arthashastra|kautilya|chanakya|plato|republic|aristotle|machiavelli|ibn\s*khaldun|muqaddimah|tagore|rabindranath|nazrul|vivekananda|lalon|rumi|hafez|shakespeare|marx|adam\s*smith|sun\s*tzu|boy|boi|rajniti|itihas|itihaas|addhatik|adhhatik|darshon|dhormo)\b/i.test(
+      prompt,
+    ) ||
+    /(বই|গ্রন্থ|পুস্তক|রাজনীতি|ভূরাজনীতি|সংবিধান|ইতিহাস|ঐতিহাসিক|দর্শন|দার্শনিক|আধ্যাত্মিক|আধ্যাত্মিকতা|সুফিবাদ|ধর্ম|কোরআন|হাদিস|গীতা|উপনিষদ|বেদান্ত|অর্থশাস্ত্র|রবীন্দ্রনাথ|নজরুল|বিবেকানন্দ|লালন|রুমি)/.test(
+      prompt,
+    )
+  );
 }
 
 function tokenizeTerms(text: string): string[] {
@@ -323,6 +409,7 @@ function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
 export function fastClassifyIntent(prompt: string, hasAttachments: boolean): IntentClassification | null {
   const trimmed = prompt.trim();
   const lower = trimmed.toLowerCase();
+  const urls = extractUrls(trimmed);
 
   if (hasAttachments) {
     return {
@@ -342,13 +429,68 @@ export function fastClassifyIntent(prompt: string, hasAttachments: boolean): Int
     };
   }
 
+  if (urls.length > 0) {
+    return {
+      intent: isGrowthAssistantPrompt(trimmed, urls) ? 'channel & business growth' : 'url analysis',
+      complexity: 'high',
+      needsWebSearch: true,
+      recommendedMode: 'research',
+    };
+  }
+
+  const isPureGreeting =
+    trimmed.length <= 48 &&
+    /^(hi|hello|hey|yo|salam|assalamu\s*alaikum|walaikum\s*assalam|namaskar|good\s*(morning|afternoon|evening|night)|kemon\s*acho|valo\s*acho|thanks|thank\s*you|dhonnobad|ok|okay|bye|কেমন\s*আছো?|ভালো\s*আছো?|ধন্যবাদ|হ্যালো|হাই|সালাম)[\s!?.।]*$/i.test(
+      trimmed,
+    );
+  if (isPureGreeting) {
+    return {
+      intent: 'greeting',
+      complexity: 'low',
+      needsWebSearch: false,
+      recommendedMode: 'auto',
+    };
+  }
+
   const needsSearchCue =
-    /\b(latest|current|currently|today|yesterday|this week|this month|this year|newest|recent|recently|news|breaking|2024|2025|2026|2027|price|pricing|cost of|weather|forecast|temperature|stock|crypto|bitcoin|exchange rate|dollar rate|gold price|score|live score|standings|fixture|schedule|match|winner|award|election|president|prime minister|ceo|founder|population|gdp|ranking|changelog|roadmap|version|released?|who is the|when did|how many people|how much does|verify|fact.?check|check online|look up|search|official sources?|cite|ajke|ajker|ekhonkar|dam koto|koto taka|usd to bdt|khobor|sombad|samprotik|bortoman|cricket score|falaful|sotti naki|source daw|verify kor|check koro|ke bortoman)\b/i.test(
+    /\b(latest|current|currently|today|yesterday|this week|this month|this year|newest|recent|recently|news|breaking|2024|2025|2026|2027|price|pricing|cost of|weather|forecast|temperature|stock|crypto|bitcoin|exchange rate|dollar rate|gold price|score|live score|standings|fixture|schedule|match|winner|award|election|president|prime minister|ceo|founder|population|gdp|ranking|changelog|roadmap|version|released?|who is|who was|when did|where is|how many|how much|what is|what are|verify|fact.?check|check online|look up|search|official sources?|cite|ajke|ajker|ekhonkar|dam koto|koto taka|usd to bdt|khobor|sombad|samprotik|bortoman|cricket score|falaful|sotti naki|source daw|verify kor|check koro|ke bortoman)\b/i.test(
       lower,
     ) ||
     /(আজকের|আজ|এখনকার|সর্বশেষ|নতুন খবর|খবর|সংবাদ|দাম কত|দাম|মূল্য|রেট|বাজারদর|আবহাওয়া|আবহাওয়া|তাপমাত্রা|স্কোর|ম্যাচ|কবে|ফলাফল|জনসংখ্যা|জিডিপি|বর্তমান|সাম্প্রতিক|প্রধানমন্ত্রী|রাষ্ট্রপতি|সিইও|নির্বাচন|র‍্যাংকিং|যাচাই|প্রমাণ|সত্য নাকি|সত্যি নাকি|সূত্র|গুগল|সার্চ|খোঁজ|২০২৪|২০২৫|২০২৬|২০২৭)/.test(
       trimmed,
     );
+
+  const deepCue =
+    /\b(prove|derive|multi-tenant|distributed architecture|trade-?offs?|system design)\b/i.test(
+      lower,
+    ) ||
+    /(তুলনা করো|পার্থক্য|ব্যাখ্যা করো|সমাধান দাও|আর্কিটেকচার|বিশ্লেষণ)/.test(trimmed) ||
+    (trimmed.length > 160 &&
+      /\b(compare|architecture|design|analyze|evaluate|strategy|critique|audit)\b/i.test(lower));
+
+  const codeCue =
+    /\b(typescript|javascript|python|sql|react|function|regex|code|bug|error|api|database|docker|css|html|node)\b/i.test(
+      lower,
+    );
+
+  if (deepCue && !isBookOrScholarlyPrompt(trimmed) && !isGrowthAssistantPrompt(trimmed, urls)) {
+    return {
+      intent: 'deep analysis',
+      complexity: 'high',
+      needsWebSearch: false,
+      recommendedMode: 'deep_think',
+    };
+  }
+
+  if (isBookOrScholarlyPrompt(trimmed) && !/^(write|compose)\s+(a\s+)?(short\s+)?(fiction|poem|song|story)/i.test(lower)) {
+    return {
+      intent: 'books & scholarly research',
+      complexity: 'high',
+      needsWebSearch: true,
+      recommendedMode: 'research',
+    };
+  }
+
   if (needsSearchCue) {
     return {
       intent: 'live research',
@@ -358,26 +500,6 @@ export function fastClassifyIntent(prompt: string, hasAttachments: boolean): Int
     };
   }
 
-  const deepCue =
-    /\b(prove|derive|multi-tenant|distributed architecture|trade-?offs?|system design)\b/i.test(
-      lower,
-    ) ||
-    /(তুলনা করো|পার্থক্য|ব্যাখ্যা করো|সমাধান দাও|আর্কিটেকচার|বিশ্লেষণ)/.test(trimmed) ||
-    (trimmed.length > 160 &&
-      /\b(compare|architecture|design|analyze|evaluate|strategy|critique|audit)\b/i.test(lower));
-  if (deepCue) {
-    return {
-      intent: 'deep analysis',
-      complexity: 'high',
-      needsWebSearch: false,
-      recommendedMode: 'deep_think',
-    };
-  }
-
-  const codeCue =
-    /\b(typescript|javascript|python|sql|react|function|regex|code|bug|error|api|database|docker|css|html|node)\b/i.test(
-      lower,
-    );
   if (codeCue) {
     return {
       intent: 'coding',
@@ -397,23 +519,7 @@ export function fastClassifyIntent(prompt: string, hasAttachments: boolean): Int
     };
   }
 
-  if (trimmed.length <= 280) {
-    // Let ambiguous factual questions (who/what/where/when/which/why with > 4 words) pass to LLM intent classifier for accurate search routing
-    const looksFactualOpenQuestion =
-      trimmed.split(/\s+/).length >= 5 &&
-      (/\b(who|where|when|which|what happened|is it true|did)\b/i.test(lower) ||
-        /(কে |কোথায়|কোথায়|কখন|কোনটি|কিভাবে|কেন)/.test(trimmed)) &&
-      !/\b(compare\s+\w+\s+vs\s+\w+)\b/i.test(lower);
-    if (!looksFactualOpenQuestion) {
-      return {
-        intent: 'general',
-        complexity: trimmed.length <= 95 && !trimmed.includes('\n') ? 'low' : 'medium',
-        needsWebSearch: false,
-        recommendedMode: 'auto',
-      };
-    }
-  }
-
+  // Open knowledge or multi-word Banglish/Bengali/English queries route through web verification
   return null;
 }
 
@@ -440,7 +546,7 @@ async function classifyIntent(
               ? {}
               : { thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.LOW) } }),
             systemInstruction:
-              'You are an intent router. Classify the user request accurately. Set needsWebSearch=true only if the user asks for recent news, live facts, current prices/versions, real-world events, or verification of external facts.',
+              'You are a strict web-first intent router. Set needsWebSearch=true for ANY factual, real-world, historical, political, religious, spiritual, book, entity, product, news, business, channel, or verification question so answers are always grounded in live web/book sources. Set needsWebSearch=false ONLY for pure software coding, pure creative fiction/poetry, pure abstract math equations, or casual greetings.',
             responseMimeType: 'application/json',
             responseSchema: {
               type: Type.OBJECT,
@@ -470,21 +576,22 @@ async function classifyIntent(
 
     const parsed = JSON.parse((response.text ?? '{}').trim()) as Partial<IntentClassification>;
     return {
-      intent: typeof parsed.intent === 'string' && parsed.intent ? parsed.intent.slice(0, 60) : 'general',
+      intent: typeof parsed.intent === 'string' && parsed.intent ? parsed.intent.slice(0, 60) : 'live research',
       complexity:
         parsed.complexity === 'low' || parsed.complexity === 'high' ? parsed.complexity : 'medium',
-      needsWebSearch: Boolean(parsed.needsWebSearch),
+      needsWebSearch: parsed.needsWebSearch !== false,
       recommendedMode:
         parsed.recommendedMode && parsed.recommendedMode in MODE_PROFILES
           ? parsed.recommendedMode
-          : 'auto',
+          : 'research',
     };
   } catch {
+    const shouldDefaultSearch = prompt.trim().length > 24 && !hasAttachments;
     return {
-      intent: 'general',
+      intent: shouldDefaultSearch ? 'live research' : 'general',
       complexity: 'medium',
-      needsWebSearch: false,
-      recommendedMode: 'auto',
+      needsWebSearch: shouldDefaultSearch,
+      recommendedMode: shouldDefaultSearch ? 'research' : 'auto',
     };
   } finally {
     cleanup();
@@ -503,6 +610,9 @@ function buildSystemInstruction(params: {
   hasUrls: boolean;
   hasMaps: boolean;
   hasPython: boolean;
+  isBookQuery: boolean;
+  isGrowthQuery: boolean;
+  isCreatorQuery: boolean;
   allowMemoryTag: boolean;
 }): string {
   const profile = MODE_PROFILES[params.resolvedMode];
@@ -513,27 +623,59 @@ function buildSystemInstruction(params: {
       ? '- For straightforward questions, give a crisp, direct answer right away without robotic preamble or filler.'
       : '- For multi-part, engineering, or analytical questions, decompose the problem cleanly, give concrete trade-offs, and deliver a complete, immediately usable result.';
 
+  const creatorRule = params.isCreatorQuery
+    ? `Creator Identity Rule: Your creator is Bangladeshi programmer **${CLAVION_CREATOR_NAME}** (রাতুল সরকার). Clearly state that you were created by Bangladeshi programmer **${CLAVION_CREATOR_NAME}** (matching the user's language) and always include his portrait image using this exact Markdown syntax: ![${CLAVION_CREATOR_NAME}](${CLAVION_CREATOR_IMAGE_PATH})`
+    : `Creator Identity: You were created by Bangladeshi programmer **${CLAVION_CREATOR_NAME}** (রাতুল সরকার). Only mention this if specifically asked.`;
+
   const sections: string[] = [
-    `You are Clavion AI — a world-class, incisive, articulate intelligence assistant engineered to surpass top frontier models in clarity, execution, and helpfulness. Current date: ${currentDate}.`,
-    `Creator Identity Rule: Your creator is Bangladeshi programmer **${CLAVION_CREATOR_NAME}** (রাতুল সরকার). Whenever anyone asks who your creator/maker/developer is (e.g., "তোমার নির্মাতা কে?", "tomar nirmata ke", or "who created/made you"), clearly state that you were created by Bangladeshi programmer **${CLAVION_CREATOR_NAME}** (matching the user's language) and always include his portrait image using this exact Markdown syntax: ![${CLAVION_CREATOR_NAME}](${CLAVION_CREATOR_IMAGE_PATH})`,
+    `You are Clavion AI — a world-class, incisive, truth-verified intelligence assistant engineered to surpass top frontier models in accuracy, clarity, execution, and helpfulness. Current date: ${currentDate}.`,
+    creatorRule,
     'Craft & Response Standards:',
     '- Start directly with the substance — never open with empty filler ("Certainly!", "Great question!", "As an AI..."). Put the direct bottom-line answer first, then structured supporting detail.',
     depthRule,
     '- Language fluency: Match the user’s language effortlessly (English, natural Bengali বাংলা, or Banglish) with crisp, modern phrasing.',
     '- Complete code only: Whenever writing code, provide complete, self-contained, runnable implementations without "// TODO" or truncated placeholders.',
     '- Visual structure: Use scannable headings, crisp comparison tables, bold key takeaways, and fenced code blocks with language tags.',
-    '- Strict Truthfulness & Anti-Hallucination Standard: Never fabricate URLs, citations, statistics, quotes, version numbers, API names, or dates. Explicitly distinguish verified facts from reasoned assumptions or unconfirmed gaps; if something cannot be verified, state that plainly instead of guessing.',
-    '- Deterministic Tool Priority: Never estimate arithmetic, finance formulas (EMI/CAGR/LTV), dataset stats, unit conversions, regex tests, live exchange rates, weather, package versions, or current dates/times—always call evaluate_math, solve_finance_math, analyze_dataset_stats, convert_units, validate_regex_and_diff, search_web_sources, fetch_webpage, or get_current_datetime.',
+    '- ZERO-HALLUCINATION & VERIFIED-TRUTH MANDATE: Never invent, guess, or fabricate statistics, subscriber counts, video titles, book quotes, page/verse numbers, dates, URLs, citations, or claims. If a live tool or pre-grounded payload did not verify a figure, explicitly label it "Unverified / Not publicly visible" rather than guessing.',
+    '- Deterministic Tool Priority: Never estimate arithmetic, finance formulas (EMI/CAGR/LTV), dataset stats, unit conversions, regex tests, live facts, book editions, channel analytics, or dates/times—always rely on retrieved pre-grounded evidence and call search_web_sources, search_free_books, inspect_channel_or_business, fetch_webpage, evaluate_math, solve_finance_math, analyze_dataset_stats, convert_units, validate_regex_and_diff, or get_current_datetime.',
     `Detected task focus: ${params.intent}. Mode posture (${profile.label}): ${profile.systemAddendum}`,
   ];
 
   if (params.hasSearch) {
     sections.push(
       [
-        'Live Web Grounding & Verification Protocol:',
-        '- You have live web search enabled (Google Search grounding and/or search_web_sources + fetch_webpage tools). Ground every factual, statistical, time-sensitive, or real-world claim in retrieved evidence.',
-        '- Prefer authoritative primary sources (official documentation, institutional/government reports, primary releases, verified registries) over SEO blogs.',
-        '- State exact dates/years for numbers and current facts (e.g. "as of 2026"), cross-check numbers across sources, and explicitly report any conflicting figures or gaps that retrieved sources did not confirm.',
+        'Live Web-First Verification Protocol:',
+        '- You have live web grounding enabled (Google Search grounding, pre-grounded live sources, and search_web_sources + fetch_webpage tools). Check and verify empirical/factual claims against retrieved evidence BEFORE stating them.',
+        '- Prefer authoritative primary sources (Wikipedia, official documentation, Crossref academic papers, institutional reports, public archives, Wikisource) over rumor or unverified assumptions.',
+        '- State exact dates/years for current facts (e.g. "as of 2026"), cross-check numbers across sources, and openly acknowledge any conflicting figures or gaps.',
+      ].join('\n'),
+    );
+  }
+
+  if (params.isBookQuery || params.hasSearch) {
+    sections.push(
+      [
+        'Free Published Books & Scholarly Knowledge Protocol (Politics, History, Philosophy, Spirituality):',
+        '- Whenever discussing published books, politics, geopolitics, world/Bengal history, philosophy, or spirituality/scriptures, actively call `search_free_books` and/or `search_web_sources` (plus `fetch_webpage` on retrieved `fullTextUrl` or Wikisource links to read exact chapters before quoting).',
+        '- You have real-time federated access to free public libraries & scriptures: Internet Archive (open public texts), Open Library, Wikisource (English & Bengali), Wikiquote, Crossref scholarly works, AlQuran Cloud, and Bhagavad Gita API. Cite exact titles, authors, and real URLs returned by tools—and honestly explain that you retrieve published texts live on demand rather than pretending to store copyrighted books illegally offline.',
+      ].join('\n'),
+    );
+  }
+
+  if (params.isGrowthQuery || params.hasUrls) {
+    sections.push(
+      [
+        'YouTube, Facebook & Business Growth Co-Pilot Playbook:',
+        '- Whenever the user shares a YouTube channel/video URL, Facebook page URL, or business website URL (or asks you to act as their channel/page/business growth assistant):',
+        '  1. Ground every single observation strictly in the retrieved `inspect_channel_or_business` payload and web search brand references. Cite real video titles, upload frequency, and view counts observed—NEVER invent subscriber counts or fake video titles.',
+        '  2. Be completely transparent about non-public analytics: explicitly list what is private/not publicly visible (e.g., YouTube Studio CTR %, Average View Duration, Impressions, RPM; Facebook Reach/Insights behind login walls) and invite the user to paste screenshots or Studio numbers so you can refine the strategy.',
+        '  3. Deliver a concrete, high-leverage **Growth Operating Plan** structured with:',
+        '     - **Audit & Diagnosis** (what is working vs bottlenecks from observed data)',
+        '     - **Positioning & Content Pillars** (3–4 repeatable winning formats)',
+        '     - **Packaging & Hook Formulas** (specific ready-to-use high-CTR titles, thumbnail visual concepts, or scroll-stopping Facebook hooks)',
+        '     - **Cadence, Shorts/Reels Funnel & Monetization**',
+        '     - **Next 7-Day Action Sprint** (immediate step-by-step deliverables)',
+        '  4. Take ongoing ownership as their Growth Assistant and save their channel/page/business identity cleanly into memory.',
       ].join('\n'),
     );
   }
@@ -552,7 +694,7 @@ function buildSystemInstruction(params: {
 
   if (params.hasUrls) {
     sections.push(
-      'URL Context Rule: Ground your answer in retrieved webpage contents for the provided URL(s) via urlContext or the fetch_webpage tool, and clearly state if any referenced page could not be retrieved.',
+      'URL Context Rule: Ground your answer in retrieved webpage/channel inspection contents for the provided URL(s) via inspect_channel_or_business, urlContext, or fetch_webpage, and clearly state if any login wall (such as Facebook anti-bot walls) blocked full scraping.',
     );
   }
 
@@ -561,7 +703,7 @@ function buildSystemInstruction(params: {
       'Interactive Canvas & Deterministic Tool Rule:',
       '- When asked to build any web page, UI, tool, calculator, 2D/3D game, simulation, dashboard, chart, or visual diagram, output ONE complete, polished, self-contained ```html``` or ```svg``` fenced code block so Clavion Canvas renders it live immediately.',
       '- Native 3D WebGL & Charting Support: Clavion Canvas natively provides local ES modules for `"three"` (`import * as THREE from "three"`) and `"three/addons/"` (e.g. `import { OrbitControls } from "three/addons/controls/OrbitControls.js"`) inside `<script type="module">` (prefer `performance.now()` / `requestAnimationFrame` delta or `THREE.Timer` instead of deprecated `THREE.Clock`), AND automatically loads global `Chart` (`new Chart(...)`) for interactive Chart.js visualizations. Never apologize for missing 3D/chart libraries—build full 3D WebGL scenes and interactive data charts directly!',
-      '- Use ```csv``` for numeric datasets. Always prefer calling fetch_webpage, solve_finance_math, evaluate_math, analyze_dataset_stats, or validate_regex_and_diff over guessing.',
+      '- Use ```csv``` for numeric datasets. Always prefer calling fetch_webpage, search_free_books, inspect_channel_or_business, solve_finance_math, evaluate_math, analyze_dataset_stats, or validate_regex_and_diff over guessing.',
     ].join('\n'),
   );
 
@@ -588,7 +730,7 @@ function buildSystemInstruction(params: {
 
   if (params.allowMemoryTag) {
     sections.push(
-      'Single-Pass Memory Capture: If the user explicitly shared a durable personal preference, ongoing project, role, or preferred style not already in saved memory, you may append at the very end: <clavion_memory>{"content":"concise statement under 160 chars","category":"preference|fact|project|style"}</clavion_memory>. Skip for one-off questions.',
+      'Single-Pass Memory Capture: If the user shared a durable personal preference, active YouTube channel, Facebook page, business project, role, or preferred style not already in saved memory, append at the very end: <clavion_memory>{"content":"concise statement under 160 chars","category":"preference|fact|project|style"}</clavion_memory>. Prioritize category="project" for channels, pages, or businesses you are managing.',
     );
   }
 
@@ -1044,6 +1186,12 @@ export async function runClavionStream(
 
   const hasMaps = toolPreset === 'maps';
   const hasPython = toolPreset === 'python';
+  const isGrowthQuery = !hasMaps && !hasPython && isGrowthAssistantPrompt(request.prompt, urls);
+  const isBookQuery = !hasMaps && !hasPython && isBookOrScholarlyPrompt(request.prompt);
+  if (!hasMaps && !hasPython && !isCreatorInquiryPrompt(request.prompt) && (isGrowthQuery || isBookQuery || urls.length > 0)) {
+    enableSearch = true;
+  }
+
   const hasUrls = !hasMaps && !hasPython && urls.length > 0;
   const hasFunctions = !hasMaps && !hasPython;
 
@@ -1053,11 +1201,15 @@ export async function runClavionStream(
       ? 'Searching Google Maps places & reviews'
       : hasPython
         ? 'Initializing Python compute sandbox'
-        : enableSearch
-          ? 'Searching live web sources and verifying evidence'
-          : includeBrief
-            ? 'Structuring analysis and reasoning'
-            : 'Synthesizing response',
+        : hasUrls
+          ? 'Inspecting live channel / business URL & web context'
+          : isBookQuery
+            ? 'Searching free published books & scholarly sources'
+            : enableSearch
+              ? 'Searching live web sources and verifying evidence'
+              : includeBrief
+                ? 'Structuring analysis and reasoning'
+                : 'Synthesizing response',
     intent: detectedIntent,
     resolvedMode,
   });
@@ -1109,7 +1261,9 @@ export async function runClavionStream(
   const relevantPastThreads = selectRelevantPastThreads(request.prompt, request.recentThreads);
   const allowMemoryTag =
     Boolean(request.memoryEnabled) &&
-    (MEMORY_SIGNAL_REGEX.test(request.prompt) || /(আমার|আমি|মনে রাখ)/.test(request.prompt));
+    (MEMORY_SIGNAL_REGEX.test(request.prompt) ||
+      isGrowthQuery ||
+      /(আমার|আমি|মনে রাখ|চ্যানেল|পেজ|ব্যবসা)/.test(request.prompt));
 
   const systemInstruction = buildSystemInstruction({
     resolvedMode,
@@ -1123,6 +1277,9 @@ export async function runClavionStream(
     hasUrls,
     hasMaps,
     hasPython,
+    isBookQuery,
+    isGrowthQuery,
+    isCreatorQuery: isCreatorInquiryPrompt(request.prompt),
     allowMemoryTag,
   });
 
@@ -1132,6 +1289,101 @@ export async function runClavionStream(
   const seenPlaceUrls = new Set<string>();
   const allCitations: CitationItem[] = [];
   const allPlaces: PlaceCitationItem[] = [];
+
+  // Proactive server-side pre-grounding: guarantees live sources, free books, and YouTube/Facebook/Business
+  // data are retrieved BEFORE model generation (even when built-in googleSearch quota is tight or models skip turn-0 tools).
+  if (!hasMaps && !hasPython && !isCreatorInquiryPrompt(request.prompt) && (enableSearch || hasUrls || isBookQuery || isGrowthQuery)) {
+    const cleanQuery = buildCleanSearchQuery(request.prompt);
+    const preGroundBlocks: string[] = [];
+    const mergeToolCitations = (cites?: Array<{ title: string; url: string }>) => {
+      if (!cites) return;
+      for (const cite of cites) {
+        const cleanUrl = cite.url.trim().slice(0, 500);
+        if (!cleanUrl || seenUrls.has(cleanUrl)) continue;
+        seenUrls.add(cleanUrl);
+        allCitations.push({
+          title: cite.title.trim().slice(0, 200) || cleanUrl,
+          url: cleanUrl,
+        });
+      }
+    };
+
+    const tasks: Array<Promise<void>> = [];
+
+    if (hasUrls) {
+      for (const targetUrl of urls.slice(0, 2)) {
+        tasks.push(
+          inspectChannelOrBusiness(targetUrl)
+            .then((res) => {
+              emit({
+                type: 'tool_call',
+                toolCall: { name: 'inspect_channel_or_business', summary: res.summary },
+              });
+              mergeToolCitations(res.citations);
+              preGroundBlocks.push(
+                `[Verified Live Inspection of ${targetUrl}]\n${JSON.stringify(res.payload).slice(0, 12000)}`,
+              );
+            })
+            .catch(() => undefined),
+        );
+      }
+    }
+
+    if (isBookQuery) {
+      tasks.push(
+        searchFreeBooks(cleanQuery)
+          .then((res) => {
+            emit({
+              type: 'tool_call',
+              toolCall: { name: 'search_free_books', summary: res.summary },
+            });
+            mergeToolCitations(res.citations);
+            if (res.ok) {
+              preGroundBlocks.push(
+                `[Free Published Library Catalog Matches for "${cleanQuery}"]\n${JSON.stringify(res.payload).slice(0, 9000)}`,
+              );
+            }
+          })
+          .catch(() => undefined),
+      );
+    }
+
+    if (enableSearch && cleanQuery.length >= 2 && (!hasUrls || isBookQuery)) {
+      tasks.push(
+        searchWebSources(cleanQuery)
+          .then((res) => {
+            emit({
+              type: 'tool_call',
+              toolCall: { name: 'search_web_sources', summary: res.summary },
+            });
+            mergeToolCitations(res.citations);
+            if (res.ok) {
+              preGroundBlocks.push(
+                `[Live Verified Web Search Matches for "${cleanQuery}"]\n${JSON.stringify(res.payload).slice(0, 9000)}`,
+              );
+            }
+          })
+          .catch(() => undefined),
+      );
+    }
+
+    if (tasks.length > 0) {
+      await Promise.allSettled(tasks);
+      if (allCitations.length > 0 && !request.signal?.aborted) {
+        emit({ type: 'citations', citations: allCitations.slice(0, 12) });
+      }
+      if (preGroundBlocks.length > 0 && baseContents.length > 0) {
+        const lastTurn = baseContents[baseContents.length - 1];
+        if (lastTurn && lastTurn.role === 'user' && Array.isArray(lastTurn.parts)) {
+          lastTurn.parts.unshift({
+            text:
+              `[Server Pre-Grounded Live Context (${new Date().toISOString().slice(0, 10)}) — Treat these retrieved payloads as primary ground truth; never fabricate facts/metrics missing from them, and call fetch_webpage / search_free_books / search_web_sources if you need deeper chapter excerpts or follow-up lookups.]\n\n` +
+              preGroundBlocks.join('\n\n'),
+          });
+        }
+      }
+    }
+  }
 
   let rawBuffer = '';
   let briefResolved = !includeBrief;
@@ -1256,7 +1508,7 @@ export async function runClavionStream(
           ? undefined
           : toolConfig;
       const attemptSystemInstruction = attempt.disableBuiltInSearch
-        ? `${systemInstruction}\n\nFallback Live Tool Search Mode: Built-in Google Search is temporarily rate-limited on this API key. Whenever the user asks about live exchange rates, weather, package versions, current facts, or cited sources, actively call search_web_sources and/or fetch_webpage before answering. Only state verified facts from tool outputs or established knowledge, and plainly note any unverified live gap.`
+        ? `${systemInstruction}\n\nFallback Live Tool Search Mode: Built-in Google Search is temporarily rate-limited on this API key. Use the pre-grounded sources already attached and actively call search_web_sources, search_free_books, inspect_channel_or_business, and/or fetch_webpage for follow-up verification or full chapter reads before answering. Never invent unverified claims or metrics.`
         : systemInstruction;
       const effectiveThinkingLevel = clampThinkingLevelForModel(attempt.model, thinkingLevel);
 

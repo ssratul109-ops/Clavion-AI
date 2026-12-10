@@ -528,7 +528,7 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
   const abortController = new AbortController();
   const timeoutHandle = setTimeout(() => {
     abortController.abort(new Error('Streaming response timed out.'));
-  }, 90_000);
+  }, 120_000);
 
   let clientClosed = false;
   const onDisconnect = () => {

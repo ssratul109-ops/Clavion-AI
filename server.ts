@@ -73,9 +73,46 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
   if (useVite) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+      },
       appType: 'spa',
     });
+
+    // Prevent /@vite/client from attempting an unreachable HMR WebSocket connection in AI Studio proxy
+    let cachedNoWsViteClient: string | null = null;
+    app.get('/@vite/client', async (req, res, next) => {
+      try {
+        if (!cachedNoWsViteClient) {
+          const transformed = await vite.transformRequest(req.originalUrl || '/@vite/client');
+          if (transformed?.code) {
+            cachedNoWsViteClient = transformed.code
+              .replace(
+                /transport\.connect\s*\(\s*createHMRHandler\s*\([^)]*\)\s*\)\s*;?/g,
+                '/* HMR WebSocket disabled in AI Studio preview */',
+              )
+              .replace(
+                /else\s+throw\s+new\s+SendBeforeConnectError\([^)]*\);?/g,
+                'else return;',
+              )
+              .replace(
+                /console\.debug\("\[vite\] connecting\.\.\."\);?/g,
+                '',
+              );
+          }
+        }
+        if (cachedNoWsViteClient) {
+          res.status(200).type('application/javascript').send(cachedNoWsViteClient);
+          return;
+        }
+      } catch {
+        // Fall through to Vite default handler if transform fails
+      }
+      next();
+    });
+
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');

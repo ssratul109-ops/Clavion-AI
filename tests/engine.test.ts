@@ -9,6 +9,7 @@ import {
 } from '../server/ai/config.ts';
 import {
   CLAVION_CREATOR_IMAGE_PATH,
+  buildCleanSearchQuery,
   buildContents,
   buildRelevantDocumentExcerpt,
   buildStreamAttemptPlan,
@@ -18,7 +19,9 @@ import {
   extractStreamMetadataTags,
   extractUrls,
   fastClassifyIntent,
+  isBookOrScholarlyPrompt,
   isCreatorInquiryPrompt,
+  isGrowthAssistantPrompt,
   selectRelevantMemories,
   selectRelevantPastThreads,
   type HistoryTurn,
@@ -30,6 +33,7 @@ import {
   cosineSimilarity,
   evaluateSafeMathExpression,
   executeClavionToolCall,
+  inspectChannelOrBusiness,
   isSafePublicHttpUrl,
   solveFinanceMath,
   validateRegexAndDiff,
@@ -391,6 +395,8 @@ describe('Clavion AI Intelligence Engine Helpers', () => {
   it('exposes search_web_sources and builds a two-phase free-tier search fallback attempt plan', () => {
     const fnNames = buildClavionFunctionDeclarations({ nonBlocking: false }).map((fn) => fn.name);
     assert.ok(fnNames.includes('search_web_sources'));
+    assert.ok(fnNames.includes('search_free_books'));
+    assert.ok(fnNames.includes('inspect_channel_or_business'));
     assert.ok(fnNames.includes('fetch_webpage'));
     assert.ok(CLAVION_FALLBACK_MODELS.primaryChain.includes('gemini-3.1-flash-lite'));
     assert.ok(CLAVION_FALLBACK_MODELS.primaryChain.includes('gemma-4-31b-it'));
@@ -407,5 +413,29 @@ describe('Clavion AI Intelligence Engine Helpers', () => {
     assert.equal(nativePhase.length, 3);
     assert.ok(fallbackPhase.some((a) => a.model === 'gemini-3.1-flash-lite' && a.useThinking && a.includeFunctions));
     assert.ok(fallbackPhase.some((a) => a.model === 'gemma-4-31b-it' && !a.useThinking && a.includeFunctions));
+  });
+
+  it('routes books, politics, history, spirituality, and YouTube/Facebook URLs to web-first research and cleans Banglish search queries', async () => {
+    const bookRoute = fastClassifyIntent("Kautilya Arthashastra politics book er mul kotha ki?", false);
+    assert.ok(bookRoute);
+    assert.equal(bookRoute.needsWebSearch, true);
+    assert.equal(bookRoute.recommendedMode, 'research');
+    assert.equal(isBookOrScholarlyPrompt("Plato Republic politics philosophy"), true);
+
+    const ytUrl = 'https://www.youtube.com/@GoogleDevelopers';
+    const growthRoute = fastClassifyIntent(`Amar channel grow kore daw ${ytUrl}`, false);
+    assert.ok(growthRoute);
+    assert.equal(growthRoute.needsWebSearch, true);
+    assert.equal(growthRoute.intent, 'channel & business growth');
+    assert.equal(isGrowthAssistantPrompt('আমার ফেসবুক পেজ এর দায়িত্ব নাও', []), true);
+
+    const cleaned = buildCleanSearchQuery("vai google search kore Plato Republic politics free book somporke bolo");
+    assert.match(cleaned, /Plato/i);
+    assert.match(cleaned, /Republic/i);
+    assert.equal(cleaned.includes('somporke'), false);
+
+    const ssrfBlocked = await inspectChannelOrBusiness('http://127.0.0.1:3000/api/health');
+    assert.equal(ssrfBlocked.ok, false);
+    assert.match(ssrfBlocked.summary, /Blocked URL/i);
   });
 });
