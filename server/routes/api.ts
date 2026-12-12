@@ -401,6 +401,8 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
   const body = (req.body || {}) as {
     prompt?: unknown;
     mode?: unknown;
+    preferredModel?: unknown;
+    projectContext?: unknown;
     history?: unknown;
     attachments?: unknown;
     memories?: unknown;
@@ -489,6 +491,14 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
 
   const customInstructions =
     typeof body.customInstructions === 'string' ? body.customInstructions.slice(0, 2000) : '';
+  const projectContext =
+    typeof body.projectContext === 'string' ? body.projectContext.trim().slice(0, 3000) : '';
+  const preferredModel =
+    typeof body.preferredModel === 'string' &&
+    body.preferredModel !== 'auto' &&
+    CLAVION_FALLBACK_MODELS.primaryChain.includes(body.preferredModel)
+      ? body.preferredModel
+      : undefined;
   const memoryEnabled = body.memoryEnabled !== false;
 
   const recentThreads: RecentThreadContext[] = Array.isArray(body.recentThreads)
@@ -557,6 +567,8 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
       {
         prompt,
         mode,
+        preferredModel,
+        projectContext,
         history,
         attachments,
         memories,
@@ -2276,6 +2288,130 @@ router.post('/research/deep', async (req: Request, res: Response) => {
     }
   } finally {
     res.end();
+  }
+});
+
+// 12. Clavion Visual Studio — Free-Tier Text-to-SVG Artwork, Diagrams & Thumbnails
+function sanitizeGeneratedSvg(raw: string): string {
+  const fenced = /```(?:svg|xml|html)?\s*([\s\S]*?)```/i.exec(raw);
+  const candidate = (fenced ? fenced[1] : raw).trim();
+  const svgStart = candidate.search(/<svg\b/i);
+  const svgEnd = candidate.toLowerCase().lastIndexOf('</svg>');
+  if (svgStart === -1 || svgEnd === -1) return '';
+  let svg = candidate.slice(svgStart, svgEnd + 6);
+  svg = svg
+    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
+    .replace(/<foreignObject[\s\S]*?>[\s\S]*?<\/foreignObject>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*(['"])[\s\S]*?\1/gi, '')
+    .replace(/javascript:/gi, '');
+  return svg.trim();
+}
+
+router.post('/studio/visual', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 20, 60_000)) {
+    res.status(429).json({ error: 'Too many visual studio requests. Please wait briefly.' });
+    return;
+  }
+
+  const { prompt, style, aspect } = (req.body || {}) as {
+    prompt?: unknown;
+    style?: unknown;
+    aspect?: unknown;
+  };
+
+  if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 2000) {
+    res.status(400).json({ error: 'Provide a visual description between 1 and 2000 characters.' });
+    return;
+  }
+
+  const cleanPrompt = prompt.trim();
+  const cleanStyle =
+    style === 'diagram' ||
+    style === 'thumbnail' ||
+    style === 'icon' ||
+    style === 'poster' ||
+    style === 'illustration'
+      ? style
+      : 'illustration';
+  const viewBox =
+    aspect === '1:1'
+      ? '0 0 800 800'
+      : aspect === '4:3'
+        ? '0 0 960 720'
+        : '0 0 1280 720';
+
+  const exec = await prepareAiExecution(req, CLAVION_MODELS.primary, 'visual_studio');
+  if (!exec.allowed) {
+    res.status(exec.statusCode).json({ error: exec.error });
+    return;
+  }
+
+  const startedAtMs = Date.now();
+  let modelUsed: string = CLAVION_MODELS.primary;
+  try {
+    const ai = getAiClient();
+    const response = await generateContentWithModelFallback(
+      CLAVION_FALLBACK_MODELS.primaryChain,
+      (model) =>
+        ai.models.generateContent({
+          model,
+          contents: [
+            `Design a crisp, high-craft standalone SVG graphic.`,
+            `Visual Prompt: ${cleanPrompt}`,
+            `Target Style: ${cleanStyle}`,
+            `Exact viewBox="${viewBox}" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg".`,
+            `Requirements:`,
+            `- Rich layered vector composition with defs/linearGradient/radialGradient, subtle glow/shadows, crisp typography (system-ui, sans-serif), balanced whitespace, and zero overlapping text.`,
+            `- Support Bengali/English text cleanly if requested in the prompt.`,
+            `- Self-contained SVG only: no external <image href>, no <script>, no inline event handlers.`,
+            `- Return ONLY the raw <svg ...>...</svg> markup.`,
+          ].join('\n'),
+          config: {
+            systemInstruction:
+              'You are a Principal Brand & Vector Graphics Designer. Output only clean, rich, production-grade standalone <svg> artwork.',
+          },
+        }),
+      (m) => {
+        modelUsed = m;
+      },
+    );
+
+    const svg = sanitizeGeneratedSvg(response.text ?? '');
+    if (!svg) {
+      throw new Error('Visual generator could not synthesize valid SVG markup. Try refining your prompt.');
+    }
+
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/studio/visual',
+      model: modelUsed,
+      mode: 'visual_studio',
+      ...extractUsageMeta(response),
+      status: 'success',
+      durationMs: Date.now() - startedAtMs,
+    });
+
+    res.json({ svg, modelUsed });
+  } catch (error) {
+    const formatted = formatGeminiError(error);
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/studio/visual',
+      model: modelUsed,
+      mode: 'visual_studio',
+      status: 'failed',
+      inputTokens: null,
+      outputTokens: null,
+      usageAvailable: false,
+      durationMs: Date.now() - startedAtMs,
+      errorCategory: `http_${formatted.status}`,
+      errorMessage: formatted.message,
+    });
+    res.status(formatted.status).json({ error: formatted.message });
   }
 });
 

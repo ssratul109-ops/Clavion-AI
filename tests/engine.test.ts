@@ -13,6 +13,7 @@ import {
   buildContents,
   buildRelevantDocumentExcerpt,
   buildStreamAttemptPlan,
+  buildSystemInstruction,
   compactConversationHistory,
   extractCitationsFromChunk,
   extractPlacesFromChunk,
@@ -437,5 +438,53 @@ describe('Clavion AI Intelligence Engine Helpers', () => {
     const ssrfBlocked = await inspectChannelOrBusiness('http://127.0.0.1:3000/api/health');
     assert.equal(ssrfBlocked.ok, false);
     assert.match(ssrfBlocked.summary, /Blocked URL/i);
+  });
+
+  it('prioritizes pinned preferredModel while preserving fallback chain and handles Gemma tool-only search order', () => {
+    const flashPlan = buildStreamAttemptPlan({
+      models: CLAVION_FALLBACK_MODELS.primaryChain,
+      preferredModel: 'gemini-3.8-flash',
+      enableSearch: true,
+      hasUrls: false,
+      hasFunctions: true,
+    });
+    assert.equal(flashPlan[0]?.model, 'gemini-3.8-flash');
+    assert.equal(flashPlan[0]?.disableBuiltInSearch, false);
+    assert.ok(flashPlan.some((step) => step.model === 'gemini-4-hydrogen'));
+
+    const gemmaPlan = buildStreamAttemptPlan({
+      models: CLAVION_FALLBACK_MODELS.primaryChain,
+      preferredModel: 'gemma-4-31b-it',
+      enableSearch: true,
+      hasUrls: false,
+      hasFunctions: true,
+    });
+    assert.equal(gemmaPlan[0]?.model, 'gemma-4-31b-it');
+    assert.equal(gemmaPlan[0]?.disableBuiltInSearch, true);
+    assert.equal(gemmaPlan[0]?.useThinking, false);
+    assert.equal(gemmaPlan[0]?.includeFunctions, true);
+  });
+
+  it('injects Active Project Workspace Instructions into system instructions when projectContext is provided', () => {
+    const sys = buildSystemInstruction({
+      resolvedMode: 'auto',
+      intent: 'coding',
+      complexity: 'medium',
+      includeBrief: false,
+      memories: [],
+      pastThreads: [],
+      customInstructions: '',
+      projectContext: 'Project: Clavion Mobile SaaS\nTarget Stack: React Native + Postgres',
+      hasSearch: false,
+      hasUrls: false,
+      hasMaps: false,
+      hasPython: false,
+      isBookQuery: false,
+      isGrowthQuery: false,
+      isCreatorQuery: false,
+      allowMemoryTag: false,
+    });
+    assert.match(sys, /Active Project Workspace Instructions:/);
+    assert.match(sys, /Clavion Mobile SaaS/);
   });
 });

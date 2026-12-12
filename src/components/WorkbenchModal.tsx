@@ -9,17 +9,26 @@ import {
   Headphones,
   Image as ImageIcon,
   Loader2,
+  Palette,
   PanelRightOpen,
   Scale,
+  Sparkles,
   Table2,
   X,
 } from 'lucide-react';
-import { useEffect, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { authFetch } from '../lib/adminApi';
 import type { ArtifactItem, CitationItem, StreamEvent } from '../types/clavion';
 import { CodeSandboxPanel } from './CodeSandbox';
 
-type LabTab = 'deep_research' | 'structured' | 'decision' | 'podcast' | 'agents' | 'vision_ui';
+export type LabTab =
+  | 'deep_research'
+  | 'visual_studio'
+  | 'structured'
+  | 'decision'
+  | 'podcast'
+  | 'agents'
+  | 'vision_ui';
 type StructuredPreset = 'action_plan' | 'decision_matrix' | 'data_table' | 'code_audit';
 type DecisionQuestionType = 'noul' | 'choice' | 'score';
 
@@ -94,6 +103,25 @@ export function WorkbenchModal({
   const [visionPrompt, setVisionPrompt] = useState('');
   const [visionLoading, setVisionLoading] = useState(false);
   const [visionHtml, setVisionHtml] = useState('');
+
+  // Clavion Visual Studio state (Text-to-SVG + Image Enhancer & Background Remover)
+  const [studioMode, setStudioMode] = useState<'generate' | 'editor'>('generate');
+  const [visualPrompt, setVisualPrompt] = useState('');
+  const [visualStyle, setVisualStyle] = useState<'illustration' | 'diagram' | 'thumbnail' | 'icon' | 'poster'>('illustration');
+  const [visualAspect, setVisualAspect] = useState<'16:9' | '1:1' | '4:3'>('16:9');
+  const [visualLoading, setVisualLoading] = useState(false);
+  const [visualSvg, setVisualSvg] = useState('');
+  const [visualModelUsed, setVisualModelUsed] = useState('');
+
+  const [editImgSrc, setEditImgSrc] = useState<string>('');
+  const [editBrightness, setEditBrightness] = useState(100);
+  const [editContrast, setEditContrast] = useState(100);
+  const [editSaturation, setEditSaturation] = useState(100);
+  const [removeBgEnabled, setRemoveBgEnabled] = useState(false);
+  const [bgTolerance, setBgTolerance] = useState(34);
+  const [bgSampleRgb, setBgSampleRgb] = useState<[number, number, number] | null>(null);
+  const editCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const loadedEditImageRef = useRef<HTMLImageElement | null>(null);
 
   const [error, setError] = useState<string | null>(null);
 
@@ -443,6 +471,211 @@ export function WorkbenchModal({
     }
   };
 
+  // Visual Studio handlers
+  const runVisualGenerate = async () => {
+    if (!visualPrompt.trim() || visualLoading) return;
+    setError(null);
+    setVisualLoading(true);
+    setVisualSvg('');
+    setVisualModelUsed('');
+    try {
+      const res = await authFetch('/api/studio/visual', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: visualPrompt.trim(),
+          style: visualStyle,
+          aspect: visualAspect,
+        }),
+      });
+      const data = (await res.json()) as { svg?: string; modelUsed?: string; error?: string };
+      if (!res.ok || !data.svg) {
+        throw new Error(data.error || 'Visual generation failed.');
+      }
+      setVisualSvg(data.svg);
+      setVisualModelUsed(data.modelUsed || '');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Visual generation failed.');
+    } finally {
+      setVisualLoading(false);
+    }
+  };
+
+  const renderEditedCanvas = (
+    img: HTMLImageElement,
+    brightness: number,
+    contrast: number,
+    saturation: number,
+    removeBg: boolean,
+    tolerance: number,
+    sampleRgb: [number, number, number] | null,
+  ) => {
+    const canvas = editCanvasRef.current;
+    if (!canvas) return;
+    const maxDim = 960;
+    const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    const w = Math.max(1, Math.round((img.naturalWidth || 640) * scale));
+    const h = Math.max(1, Math.round((img.naturalHeight || 480) * scale));
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.clearRect(0, 0, w, h);
+    ctx.filter = `brightness(${brightness}%) contrast(${contrast}%) saturate(${saturation}%)`;
+    ctx.drawImage(img, 0, 0, w, h);
+    ctx.filter = 'none';
+
+    if (removeBg) {
+      const imageData = ctx.getImageData(0, 0, w, h);
+      const data = imageData.data;
+      const targetR = sampleRgb ? sampleRgb[0] : data[0];
+      const targetG = sampleRgb ? sampleRgb[1] : data[1];
+      const targetB = sampleRgb ? sampleRgb[2] : data[2];
+      const maxDist = tolerance * 2.2;
+      const feather = Math.max(8, maxDist * 0.28);
+
+      for (let i = 0; i < data.length; i += 4) {
+        const dr = data[i] - targetR;
+        const dg = data[i + 1] - targetG;
+        const db = data[i + 2] - targetB;
+        const dist = Math.sqrt(dr * dr + dg * dg + db * db);
+        if (dist <= maxDist) {
+          if (dist <= maxDist - feather) {
+            data[i + 3] = 0;
+          } else {
+            const ratio = (dist - (maxDist - feather)) / feather;
+            data[i + 3] = Math.round(data[i + 3] * Math.min(1, Math.max(0, ratio)));
+          }
+        }
+      }
+      ctx.putImageData(imageData, 0, 0);
+    }
+  };
+
+  useEffect(() => {
+    const img = loadedEditImageRef.current;
+    if (!img || tab !== 'visual_studio' || studioMode !== 'editor') return;
+    renderEditedCanvas(
+      img,
+      editBrightness,
+      editContrast,
+      editSaturation,
+      removeBgEnabled,
+      bgTolerance,
+      bgSampleRgb,
+    );
+  }, [
+    tab,
+    studioMode,
+    editImgSrc,
+    editBrightness,
+    editContrast,
+    editSaturation,
+    removeBgEnabled,
+    bgTolerance,
+    bgSampleRgb,
+  ]);
+
+  const handleEditorImageUpload = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setError('Upload a PNG, JPG, or WebP image to edit or remove background.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      const img = new Image();
+      img.onload = () => {
+        loadedEditImageRef.current = img;
+        setEditImgSrc(dataUrl);
+        setBgSampleRgb(null);
+        setError(null);
+        renderEditedCanvas(
+          img,
+          editBrightness,
+          editContrast,
+          editSaturation,
+          removeBgEnabled,
+          bgTolerance,
+          null,
+        );
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleCanvasPickColor = (e: ReactMouseEvent<HTMLCanvasElement>) => {
+    const canvas = editCanvasRef.current;
+    const img = loadedEditImageRef.current;
+    if (!canvas || !img) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = Math.min(canvas.width - 1, Math.max(0, Math.floor(((e.clientX - rect.left) / rect.width) * canvas.width)));
+    const y = Math.min(canvas.height - 1, Math.max(0, Math.floor(((e.clientY - rect.top) / rect.height) * canvas.height)));
+    // Sample directly from unedited image coordinates so re-clicks remain accurate
+    const off = document.createElement('canvas');
+    off.width = canvas.width;
+    off.height = canvas.height;
+    const offCtx = off.getContext('2d');
+    if (!offCtx) return;
+    offCtx.filter = `brightness(${editBrightness}%) contrast(${editContrast}%) saturate(${editSaturation}%)`;
+    offCtx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const px = offCtx.getImageData(x, y, 1, 1).data;
+    setBgSampleRgb([px[0], px[1], px[2]]);
+    setRemoveBgEnabled(true);
+  };
+
+  const downloadGeneratedVisualSvg = () => {
+    if (!visualSvg) return;
+    const blob = new Blob([visualSvg], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'clavion-visual.svg';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const downloadGeneratedVisualPng = () => {
+    if (!visualSvg) return;
+    const svgDataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(visualSvg)}`;
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = visualAspect === '1:1' ? 1024 : visualAspect === '4:3' ? 1200 : 1280;
+      canvas.height = visualAspect === '1:1' ? 1024 : visualAspect === '4:3' ? 900 : 720;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const pngUrl = canvas.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.href = pngUrl;
+      a.download = 'clavion-visual.png';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    };
+    img.src = svgDataUrl;
+  };
+
+  const downloadEditedPng = () => {
+    const canvas = editCanvasRef.current;
+    if (!canvas) return;
+    const url = canvas.toDataURL('image/png');
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'clavion-edited.png';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
@@ -486,6 +719,7 @@ export function WorkbenchModal({
           {(
             [
               { id: 'deep_research', label: 'Deep Research', icon: <Compass className="w-3.5 h-3.5" /> },
+              { id: 'visual_studio', label: 'Visual Studio', icon: <Palette className="w-3.5 h-3.5" /> },
               { id: 'agents', label: 'Multi-Agent Team', icon: <Bot className="w-3.5 h-3.5" /> },
               { id: 'vision_ui', label: 'UI-to-Code Vision', icon: <ImageIcon className="w-3.5 h-3.5" /> },
               { id: 'structured', label: 'Structured Extractor', icon: <Table2 className="w-3.5 h-3.5" /> },
@@ -640,6 +874,295 @@ export function WorkbenchModal({
                           <ExternalLink className="w-3 h-3" />
                         </a>
                       ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === 'visual_studio' && (
+            <div className="space-y-4">
+              <div className="flex items-center gap-2 border-b border-[var(--clavion-border)] pb-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStudioMode('generate');
+                    setError(null);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                    studioMode === 'generate'
+                      ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                      : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)]'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Text-to-Visual Vector</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStudioMode('editor');
+                    setError(null);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                    studioMode === 'editor'
+                      ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                      : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)]'
+                  }`}
+                >
+                  <ImageIcon className="w-3.5 h-3.5" />
+                  <span>Image Enhancer &amp; BG Remover</span>
+                </button>
+              </div>
+
+              {studioMode === 'generate' ? (
+                <div className="space-y-3">
+                  <textarea
+                    value={visualPrompt}
+                    onChange={(e) => setVisualPrompt(e.target.value)}
+                    rows={3}
+                    placeholder="Describe any vector illustration, YouTube thumbnail concept, architecture diagram, poster, or brand logo..."
+                    className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-3 text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                  />
+
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={visualStyle}
+                        onChange={(e) =>
+                          setVisualStyle(
+                            e.target.value as 'illustration' | 'diagram' | 'thumbnail' | 'icon' | 'poster',
+                          )
+                        }
+                        aria-label="Visual style"
+                        className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-1.5 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                      >
+                        <option value="illustration">Vector Illustration</option>
+                        <option value="thumbnail">YouTube Thumbnail</option>
+                        <option value="diagram">System Diagram</option>
+                        <option value="poster">Editorial Poster</option>
+                        <option value="icon">Brand Icon / Logo</option>
+                      </select>
+
+                      <select
+                        value={visualAspect}
+                        onChange={(e) => setVisualAspect(e.target.value as '16:9' | '1:1' | '4:3')}
+                        aria-label="Aspect ratio"
+                        className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-1.5 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                      >
+                        <option value="16:9">16:9 Widescreen</option>
+                        <option value="1:1">1:1 Square</option>
+                        <option value="4:3">4:3 Classic</option>
+                      </select>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={visualLoading || !visualPrompt.trim()}
+                      onClick={() => void runVisualGenerate()}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:opacity-50 text-[var(--clavion-accent-contrast)] text-xs font-medium cursor-pointer"
+                    >
+                      {visualLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      <span>{visualLoading ? 'Generating Artwork…' : 'Generate Visual'}</span>
+                    </button>
+                  </div>
+
+                  {visualSvg && (
+                    <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-3.5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-medium text-[var(--clavion-ink)]">
+                          Generated Graphic {visualModelUsed ? `· ${visualModelUsed}` : ''}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={downloadGeneratedVisualSvg}
+                            className="inline-flex items-center gap-1 text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>SVG</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={downloadGeneratedVisualPng}
+                            className="inline-flex items-center gap-1 text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>PNG</span>
+                          </button>
+                          {onOpenArtifact && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onOpenArtifact({
+                                  id: `studio_${Date.now()}`,
+                                  title: 'Clavion Visual Artwork',
+                                  kind: 'svg',
+                                  content: visualSvg,
+                                  language: 'svg',
+                                });
+                                onClose();
+                              }}
+                              className="inline-flex items-center gap-1 font-medium text-[var(--clavion-accent-ink)] hover:underline cursor-pointer"
+                            >
+                              <PanelRightOpen className="w-3.5 h-3.5" />
+                              <span>Open in Canvas</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] p-2 flex items-center justify-center overflow-hidden">
+                        <img
+                          src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(visualSvg)}`}
+                          alt="Generated Clavion Studio vector graphic"
+                          className="max-h-72 w-auto object-contain"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium cursor-pointer">
+                      <ImageIcon className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
+                      <span>{editImgSrc ? 'Replace Image' : 'Upload Photo / PNG / JPG'}</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={handleEditorImageUpload}
+                        className="hidden"
+                      />
+                    </label>
+
+                    {editImgSrc && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditBrightness(108);
+                            setEditContrast(114);
+                            setEditSaturation(118);
+                          }}
+                          className="px-3 py-1.5 rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)] cursor-pointer"
+                        >
+                          Auto Enhance
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditBrightness(100);
+                            setEditContrast(100);
+                            setEditSaturation(100);
+                            setRemoveBgEnabled(false);
+                            setBgSampleRgb(null);
+                          }}
+                          className="px-3 py-1.5 rounded-lg text-xs text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] cursor-pointer"
+                        >
+                          Reset
+                        </button>
+                        <button
+                          type="button"
+                          onClick={downloadEditedPng}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] text-xs font-medium cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Export PNG</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {editImgSrc ? (
+                    <>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-3 text-xs">
+                        <label className="space-y-1">
+                          <div className="flex justify-between text-[var(--clavion-ink-muted)]">
+                            <span>Brightness</span>
+                            <span className="tabular-nums">{editBrightness}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={50}
+                            max={180}
+                            value={editBrightness}
+                            onChange={(e) => setEditBrightness(Number(e.target.value))}
+                            className="w-full"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <div className="flex justify-between text-[var(--clavion-ink-muted)]">
+                            <span>Contrast</span>
+                            <span className="tabular-nums">{editContrast}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={50}
+                            max={180}
+                            value={editContrast}
+                            onChange={(e) => setEditContrast(Number(e.target.value))}
+                            className="w-full"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <div className="flex justify-between text-[var(--clavion-ink-muted)]">
+                            <span>Saturation</span>
+                            <span className="tabular-nums">{editSaturation}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={200}
+                            value={editSaturation}
+                            onChange={(e) => setEditSaturation(Number(e.target.value))}
+                            className="w-full"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3.5 py-2.5 text-xs">
+                        <label className="inline-flex items-center gap-2 font-medium text-[var(--clavion-ink)] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={removeBgEnabled}
+                            onChange={(e) => setRemoveBgEnabled(e.target.checked)}
+                          />
+                          <span>Remove Background (Click preview to sample color)</span>
+                        </label>
+                        {removeBgEnabled && (
+                          <label className="inline-flex items-center gap-2 text-[var(--clavion-ink-muted)]">
+                            <span>Tolerance: {bgTolerance}</span>
+                            <input
+                              type="range"
+                              min={6}
+                              max={110}
+                              value={bgTolerance}
+                              onChange={(e) => setBgTolerance(Number(e.target.value))}
+                            />
+                          </label>
+                        )}
+                      </div>
+
+                      <div
+                        className="rounded-xl border border-[var(--clavion-border)] p-2 flex items-center justify-center overflow-hidden"
+                        style={{
+                          backgroundImage:
+                            'repeating-conic-gradient(rgba(128,128,128,0.14) 0% 25%, transparent 0% 50%)',
+                          backgroundSize: '16px 16px',
+                        }}
+                      >
+                        <canvas
+                          ref={editCanvasRef}
+                          onClick={handleCanvasPickColor}
+                          title="Click any pixel to target its background color for removal"
+                          className="max-h-72 max-w-full w-auto h-auto cursor-crosshair rounded"
+                        />
+                      </div>
+                    </>
+                  ) : (
+                    <div className="rounded-xl border border-dashed border-[var(--clavion-border-strong)] bg-[var(--clavion-surface)] px-4 py-8 text-center text-xs text-[var(--clavion-ink-muted)]">
+                      Upload an image to adjust brightness/contrast/saturation or remove solid/studio backgrounds with instant transparent PNG export.
                     </div>
                   )}
                 </div>

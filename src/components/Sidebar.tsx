@@ -1,7 +1,9 @@
 import {
   Brain,
   Check,
+  EyeOff,
   FlaskConical,
+  FolderKanban,
   LogIn,
   LogOut,
   PanelLeftClose,
@@ -17,7 +19,7 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
-import type { ConversationRecord, IntelligenceMode } from '../types/clavion';
+import type { ConversationRecord, IntelligenceMode, ProjectWorkspace } from '../types/clavion';
 import { ClavionLogo } from './ClavionLogo';
 import { SidebarSkeleton } from './SkeletonLoader';
 
@@ -49,6 +51,13 @@ interface SidebarProps {
   activeConversationId: string | null;
   onSelectConversation: (id: string) => void;
   onNewChat: () => void;
+  isTemporaryChat?: boolean;
+  onStartTemporaryChat?: () => void;
+  projects?: ProjectWorkspace[];
+  activeProjectId?: string | null;
+  convProjectMap?: Record<string, string>;
+  onSelectProject?: (id: string | null) => void;
+  onOpenProjects?: () => void;
   onRenameConversation: (id: string, title: string) => void;
   onTogglePinConversation: (id: string, pinned: boolean) => void;
   onDeleteConversation: (id: string) => void;
@@ -74,6 +83,13 @@ export function Sidebar({
   activeConversationId,
   onSelectConversation,
   onNewChat,
+  isTemporaryChat = false,
+  onStartTemporaryChat,
+  projects = [],
+  activeProjectId = null,
+  convProjectMap = {},
+  onSelectProject,
+  onOpenProjects,
   onRenameConversation,
   onTogglePinConversation,
   onDeleteConversation,
@@ -93,15 +109,20 @@ export function Sidebar({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
 
+  const activeProject = projects.find((p) => p.id === activeProjectId) || null;
+
   const filtered = useMemo(() => {
+    const byProject = activeProjectId
+      ? conversations.filter((c) => convProjectMap[c.id] === activeProjectId)
+      : conversations;
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return conversations;
-    return conversations.filter(
+    if (!q) return byProject;
+    return byProject.filter(
       (c) =>
         c.title.toLowerCase().includes(q) ||
         c.lastMessagePreview.toLowerCase().includes(q),
     );
-  }, [conversations, searchQuery]);
+  }, [conversations, searchQuery, activeProjectId, convProjectMap]);
 
   const pinnedList = filtered.filter((c) => c.pinned);
   const recentList = filtered.filter((c) => !c.pinned);
@@ -289,6 +310,63 @@ export function Sidebar({
               ⌘K
             </span>
           </button>
+
+          {(onStartTemporaryChat || onOpenProjects) && (
+            <div className="grid grid-cols-2 gap-1.5">
+              {onStartTemporaryChat && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onStartTemporaryChat();
+                    onCloseMobile();
+                  }}
+                  title="Start an unsaved private temporary chat (no history or memory)"
+                  className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 min-h-[34px] rounded-xl border text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                    isTemporaryChat
+                      ? 'border-[var(--clavion-accent)] bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                      : 'border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:border-[var(--clavion-border-strong)]'
+                  }`}
+                >
+                  <EyeOff className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Temp chat</span>
+                </button>
+              )}
+
+              {onOpenProjects && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenProjects();
+                    onCloseMobile();
+                  }}
+                  title="Manage & filter Project Workspaces"
+                  className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 min-h-[34px] rounded-xl border text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                    activeProject
+                      ? 'border-[var(--clavion-accent)] bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                      : 'border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:border-[var(--clavion-border-strong)]'
+                  }`}
+                >
+                  <FolderKanban className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    {activeProject ? activeProject.name : 'Projects'}
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {activeProject && onSelectProject && (
+            <div className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-lg bg-[var(--clavion-surface)] border border-[var(--clavion-border)] text-[11px] text-[var(--clavion-ink-muted)]">
+              <span className="truncate">Workspace: {activeProject.name}</span>
+              <button
+                type="button"
+                onClick={() => onSelectProject(null)}
+                className="text-[var(--clavion-accent-ink)] hover:underline shrink-0 cursor-pointer"
+              >
+                All
+              </button>
+            </div>
+          )}
 
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />

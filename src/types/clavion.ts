@@ -1,5 +1,24 @@
 export type IntelligenceMode = 'auto' | 'deep_think' | 'research' | 'expert' | 'creative';
 
+export type ClavionEngineId =
+  | 'auto'
+  | 'gemini-4-hydrogen'
+  | 'gemini-3.8-flash'
+  | 'gemini-3.7-flash'
+  | 'gemini-3.6-flash'
+  | 'gemini-3.5-flash'
+  | 'gemini-3.1-flash-lite'
+  | 'gemma-4-31b-it';
+
+export interface ProjectWorkspace {
+  id: string;
+  name: string;
+  description: string;
+  instructions: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
 export type ToolPreset = 'auto' | 'search' | 'python' | 'maps';
 
 export type ThemePreference = 'light' | 'dark' | 'golden' | 'system';
@@ -84,6 +103,7 @@ export interface ChatMessageRecord {
   codeExecutions?: CodeExecutionBlock[];
   places?: PlaceCitationItem[];
   toolSteps?: ToolExecutionStep[];
+  modelUsed?: string;
 }
 
 export interface ConversationRecord {
@@ -144,6 +164,7 @@ export interface StreamEvent {
   stage?: string;
   intent?: string;
   resolvedMode?: IntelligenceMode;
+  modelUsed?: string;
   text?: string;
   citations?: CitationItem[];
   places?: PlaceCitationItem[];

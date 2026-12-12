@@ -365,6 +365,14 @@ export function MessageItem({
               <span>{MODE_LABELS[message.mode]}</span>
             </>
           )}
+          {message.modelUsed && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="text-[var(--clavion-ink-subtle)] font-mono-code text-[11px]">
+                {message.modelUsed}
+              </span>
+            </>
+          )}
           <span aria-hidden="true">·</span>
           <span className="tabular-nums text-[var(--clavion-ink-subtle)]">{formattedTime}</span>
         </div>

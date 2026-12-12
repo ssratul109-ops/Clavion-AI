@@ -54,6 +54,8 @@ export interface OrchestrationTelemetry {
 export interface OrchestrationRequest {
   prompt: string;
   mode: IntelligenceMode;
+  preferredModel?: string;
+  projectContext?: string;
   history: HistoryTurn[];
   attachments: AttachmentPayload[];
   memories: MemoryContextItem[];
@@ -598,7 +600,7 @@ async function classifyIntent(
   }
 }
 
-function buildSystemInstruction(params: {
+export function buildSystemInstruction(params: {
   resolvedMode: IntelligenceMode;
   intent: string;
   complexity: 'low' | 'medium' | 'high';
@@ -606,6 +608,7 @@ function buildSystemInstruction(params: {
   memories: MemoryContextItem[];
   pastThreads: RecentThreadContext[];
   customInstructions: string;
+  projectContext?: string;
   hasSearch: boolean;
   hasUrls: boolean;
   hasMaps: boolean;
@@ -747,6 +750,12 @@ function buildSystemInstruction(params: {
     );
     sections.push(
       `Cross-Conversation Context (earlier chats with this user — reference naturally when relevant or when asked about previous discussions):\n${threadLines.join('\n')}`,
+    );
+  }
+
+  if (params.projectContext && params.projectContext.trim().length > 0) {
+    sections.push(
+      `Active Project Workspace Instructions:\n${params.projectContext.trim().slice(0, 3000)}`,
     );
   }
 
@@ -1059,12 +1068,22 @@ export interface StreamAttemptSpec {
 
 export function buildStreamAttemptPlan(options: {
   models?: readonly string[];
+  preferredModel?: string;
   enableSearch: boolean;
   hasUrls: boolean;
   hasFunctions: boolean;
 }): StreamAttemptSpec[] {
-  const models =
+  const baseModels =
     options.models && options.models.length > 0 ? options.models : CLAVION_FALLBACK_MODELS.primaryChain;
+  const pinned =
+    options.preferredModel &&
+    options.preferredModel !== 'auto' &&
+    CLAVION_FALLBACK_MODELS.primaryChain.includes(options.preferredModel)
+      ? options.preferredModel
+      : undefined;
+  const models = pinned
+    ? [pinned, ...baseModels.filter((m) => m !== pinned)]
+    : [...baseModels];
   const needsFallbackSearchPlan = (options.enableSearch || options.hasUrls) && options.hasFunctions;
 
   const makeSpec = (model: string, disableBuiltInSearch: boolean, index: number): StreamAttemptSpec => {
@@ -1083,6 +1102,9 @@ export function buildStreamAttemptPlan(options: {
     return models.map((model, index) => makeSpec(model, false, index));
   }
 
+  const isPinnedToolOnlyModel =
+    pinned === 'gemma-4-31b-it' || pinned === 'gemini-3.1-flash-lite' || pinned === 'gemini-3.5-flash-lite';
+
   const nativeSearchPreferred = models.filter(
     (m) => !m.startsWith('gemma-') && m !== 'gemini-3.5-flash-lite' && m !== 'gemini-3.1-flash-lite',
   );
@@ -1090,6 +1112,7 @@ export function buildStreamAttemptPlan(options: {
 
   const toolGroundedOrder = Array.from(
     new Set([
+      ...(pinned ? [pinned] : []),
       models[0],
       ...models.filter((m) => m === 'gemini-3.1-flash-lite' || m === 'gemma-4-31b-it'),
       ...models.filter((m) => !nativeCandidates.includes(m)),
@@ -1097,6 +1120,16 @@ export function buildStreamAttemptPlan(options: {
   ).filter(Boolean);
 
   const plan: StreamAttemptSpec[] = [];
+  if (isPinnedToolOnlyModel) {
+    for (const model of toolGroundedOrder) {
+      plan.push(makeSpec(model, true, plan.length));
+    }
+    for (const model of nativeCandidates) {
+      plan.push(makeSpec(model, false, plan.length));
+    }
+    return plan;
+  }
+
   for (const model of nativeCandidates) {
     plan.push(makeSpec(model, false, plan.length));
   }
@@ -1273,6 +1306,7 @@ export async function runClavionStream(
     memories: relevantMemories,
     pastThreads: relevantPastThreads,
     customInstructions: request.customInstructions,
+    projectContext: request.projectContext,
     hasSearch: enableSearch,
     hasUrls,
     hasMaps,
@@ -1438,6 +1472,7 @@ export async function runClavionStream(
 
   const attempts = buildStreamAttemptPlan({
     models: CLAVION_FALLBACK_MODELS.primaryChain,
+    preferredModel: request.preferredModel,
     enableSearch,
     hasUrls,
     hasFunctions,
@@ -1445,7 +1480,7 @@ export async function runClavionStream(
 
   let lastError: unknown;
   let completedStream = false;
-  let activeModelUsed: string = CLAVION_FALLBACK_MODELS.primaryChain[0];
+  let activeModelUsed: string = attempts[0]?.model || CLAVION_FALLBACK_MODELS.primaryChain[0];
   let totalInputTokens = 0;
   let totalOutputTokens = 0;
   let totalCachedTokens = 0;
@@ -1793,6 +1828,7 @@ export async function runClavionStream(
         type: 'done',
         intent: detectedIntent,
         resolvedMode,
+        modelUsed: activeModelUsed,
         citations: allCitations.slice(0, 12),
         places: allPlaces.slice(0, 10),
       });

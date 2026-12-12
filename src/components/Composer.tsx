@@ -2,6 +2,7 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
+  Cpu,
   FileText,
   FlaskConical,
   Globe,
@@ -27,8 +28,67 @@ import {
   type DragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
-import type { AttachmentPayload, IntelligenceMode, ToolPreset } from '../types/clavion';
+import type {
+  AttachmentPayload,
+  ClavionEngineId,
+  IntelligenceMode,
+  ToolPreset,
+} from '../types/clavion';
 import { authFetch } from '../lib/adminApi';
+import { extractDocxText, extractXlsxText } from '../lib/documentParser';
+
+interface EngineOption {
+  id: ClavionEngineId;
+  label: string;
+  shortLabel: string;
+  badge: string;
+  hint: string;
+}
+
+const ENGINE_OPTIONS: EngineOption[] = [
+  {
+    id: 'auto',
+    label: 'Clavion Brain (Auto)',
+    shortLabel: 'Brain',
+    badge: 'Smart Router',
+    hint: 'Routes each task automatically with zero-failover fallback',
+  },
+  {
+    id: 'gemini-4-hydrogen',
+    label: 'Gemini 4 Hydrogen',
+    shortLabel: 'Hydrogen',
+    badge: 'Flagship',
+    hint: 'Deepest reasoning, synthesis, and web/tool accuracy',
+  },
+  {
+    id: 'gemini-3.8-flash',
+    label: 'Gemini 3.8 Flash',
+    shortLabel: '3.8 Flash',
+    badge: 'Fast Pro',
+    hint: 'High-speed balanced multimodal & coding engine',
+  },
+  {
+    id: 'gemini-3.6-flash',
+    label: 'Gemini 3.6 Flash',
+    shortLabel: '3.6 Flash',
+    badge: 'Balanced',
+    hint: 'Reliable low-latency web search and document chat',
+  },
+  {
+    id: 'gemini-3.1-flash-lite',
+    label: 'Gemini 3.1 Flash-Lite',
+    shortLabel: 'Flash-Lite',
+    badge: 'Instant',
+    hint: 'Ultra-fast lightweight engine for crisp responses',
+  },
+  {
+    id: 'gemma-4-31b-it',
+    label: 'Gemma 4 31B (Open)',
+    shortLabel: 'Gemma 31B',
+    badge: 'Open-Source',
+    hint: 'Open-weights 31B reasoning model via tool grounding',
+  },
+];
 
 interface ModeOption {
   id: IntelligenceMode;
@@ -184,6 +244,8 @@ function formatBytes(bytes: number): string {
 interface ComposerProps {
   mode: IntelligenceMode;
   onModeChange: (mode: IntelligenceMode) => void;
+  preferredModel?: ClavionEngineId;
+  onPreferredModelChange?: (engine: ClavionEngineId) => void;
   toolPreset: ToolPreset;
   onToolPresetChange: (preset: ToolPreset) => void;
   onLocationResolved?: (loc: { latitude: number; longitude: number } | undefined) => void;
@@ -199,11 +261,37 @@ async function readFileAsAttachment(file: File): Promise<AttachmentPayload> {
   const ext = file.name.split('.').pop()?.toLowerCase() || '';
   const isImage = file.type.startsWith('image/') && file.type !== 'image/svg+xml';
   const isPdf = file.type === 'application/pdf' || ext === 'pdf';
+  const isDocx =
+    ext === 'docx' ||
+    file.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  const isXlsx =
+    ext === 'xlsx' ||
+    file.type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
   const isText =
     file.type.startsWith('text/') ||
     file.type === 'application/json' ||
     file.type === 'image/svg+xml' ||
     TEXT_EXTENSIONS.has(ext);
+
+  if (isDocx) {
+    const textContent = await extractDocxText(file);
+    return {
+      name: file.name,
+      mimeType: 'text/markdown',
+      size: file.size,
+      textContent,
+    };
+  }
+
+  if (isXlsx) {
+    const textContent = await extractXlsxText(file);
+    return {
+      name: file.name,
+      mimeType: 'text/markdown',
+      size: file.size,
+      textContent,
+    };
+  }
 
   if (isText && !isPdf) {
     const textContent = await file.text();
@@ -232,12 +320,22 @@ async function readFileAsAttachment(file: File): Promise<AttachmentPayload> {
     };
   }
 
-  throw new Error(`Unsupported file type: ${file.name}. Attach images, PDFs, or text/code files.`);
+  if (ext === 'doc' || ext === 'xls') {
+    throw new Error(
+      `Legacy binary .${ext} files are not supported directly. Please save ${file.name} as .${ext}x, .pdf, or .csv.`,
+    );
+  }
+
+  throw new Error(
+    `Unsupported file type: ${file.name}. Attach images, PDFs, DOCX, XLSX, CSV, or code files.`,
+  );
 }
 
 export function Composer({
   mode,
   onModeChange,
+  preferredModel = 'auto',
+  onPreferredModelChange,
   toolPreset,
   onToolPresetChange,
   onLocationResolved,
@@ -253,8 +351,10 @@ export function Composer({
   const [attachError, setAttachError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
 
+  const [engineMenuOpen, setEngineMenuOpen] = useState(false);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const engineMenuRef = useRef<HTMLDivElement | null>(null);
   const modeMenuRef = useRef<HTMLDivElement | null>(null);
   const toolsMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -340,9 +440,12 @@ export function Composer({
   }, []);
 
   useEffect(() => {
-    if (!modeMenuOpen && !toolsMenuOpen) return;
+    if (!engineMenuOpen && !modeMenuOpen && !toolsMenuOpen) return;
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as Node;
+      if (engineMenuRef.current && !engineMenuRef.current.contains(target)) {
+        setEngineMenuOpen(false);
+      }
       if (modeMenuRef.current && !modeMenuRef.current.contains(target)) {
         setModeMenuOpen(false);
       }
@@ -352,6 +455,7 @@ export function Composer({
     };
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       if (e.key === 'Escape') {
+        setEngineMenuOpen(false);
         setModeMenuOpen(false);
         setToolsMenuOpen(false);
       }
@@ -362,7 +466,7 @@ export function Composer({
       window.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [modeMenuOpen, toolsMenuOpen]);
+  }, [engineMenuOpen, modeMenuOpen, toolsMenuOpen]);
 
   const handleSelectTool = (next: ToolPreset) => {
     onToolPresetChange(next);
@@ -554,6 +658,8 @@ export function Composer({
     }
   };
 
+  const activeEngineObj =
+    ENGINE_OPTIONS.find((e) => e.id === preferredModel) || ENGINE_OPTIONS[0];
   const activeModeObj = MODE_OPTIONS.find((m) => m.id === mode) || MODE_OPTIONS[0];
   const activeToolObj = TOOL_OPTIONS.find((t) => t.id === toolPreset) || TOOL_OPTIONS[0];
   const ActiveToolIcon = activeToolObj.icon;
@@ -578,7 +684,7 @@ export function Composer({
           {dragging && (
             <div className="absolute inset-0 z-10 rounded-2xl flex items-center justify-center gap-2 bg-[var(--clavion-surface-elevated)] text-sm font-medium text-[var(--clavion-accent-ink)] pointer-events-none">
               <Upload className="w-4 h-4" />
-              <span>Drop images, PDFs, or code files to attach</span>
+              <span>Drop images, PDFs, DOCX, Excel, or code files</span>
             </div>
           )}
 
@@ -690,13 +796,13 @@ export function Composer({
             data-testid="composer-toolbar"
             className="flex items-center justify-between gap-2 px-2.5 sm:px-3 pb-2.5 pt-0.5"
           >
-            {/* Left controls: Attach + Mode selector + Tools selector */}
-            <div className="flex items-center gap-1 min-w-0">
+            {/* Left controls: Attach + Brain Engine + Mode selector + Tools selector */}
+            <div className="flex items-center gap-0.5 sm:gap-1 min-w-0">
               <input
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.txt,.md,.csv,.json,.ts,.tsx,.js,.jsx,.py,.go,.rs,.sql,.html,.css,.yaml,.yml"
+                accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.docx,.xlsx,.txt,.md,.csv,.json,.ts,.tsx,.js,.jsx,.py,.go,.rs,.sql,.html,.css,.yaml,.yml,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 onChange={handleFileChange}
                 className="hidden"
               />
@@ -705,11 +811,85 @@ export function Composer({
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 className="p-2 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-xl text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
-                aria-label="Attach image, PDF, or document"
-                title="Attach files"
+                aria-label="Attach image, PDF, Word, Excel, or code"
+                title="Attach files (Images, PDF, DOCX, XLSX, CSV, Code)"
               >
                 <Paperclip className="w-4 h-4" />
               </button>
+
+              {onPreferredModelChange && (
+                <div className="relative" ref={engineMenuRef}>
+                  <button
+                    type="button"
+                    data-testid="engine-menu-btn"
+                    onClick={() => {
+                      setEngineMenuOpen((prev) => !prev);
+                      setModeMenuOpen(false);
+                      setToolsMenuOpen(false);
+                    }}
+                    aria-haspopup="menu"
+                    aria-expanded={engineMenuOpen}
+                    aria-label="Select AI engine"
+                    title={`${activeEngineObj.label} — ${activeEngineObj.hint}`}
+                    className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 min-w-[34px] min-h-[34px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
+                      preferredModel !== 'auto'
+                        ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                        : 'text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)]'
+                    }`}
+                  >
+                    <Cpu className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden sm:inline">{activeEngineObj.shortLabel}</span>
+                    <ChevronDown className="w-3 h-3 opacity-70 shrink-0 hidden sm:inline" />
+                  </button>
+
+                  {engineMenuOpen && (
+                    <div
+                      role="menu"
+                      aria-label="Clavion Brain AI Engines"
+                      style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
+                      className="absolute left-0 bottom-full mb-2 w-72 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] p-1.5 z-40 space-y-0.5"
+                    >
+                      <div className="px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--clavion-ink-subtle)]">
+                        Clavion Brain · Multi-Engine Router
+                      </div>
+                      {ENGINE_OPTIONS.map((option) => {
+                        const active = preferredModel === option.id;
+                        return (
+                          <button
+                            key={option.id}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={active}
+                            data-engine-option={option.id}
+                            onClick={() => {
+                              onPreferredModelChange(option.id);
+                              setEngineMenuOpen(false);
+                            }}
+                            className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                                : 'text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)]'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 text-xs font-medium leading-tight">
+                                <span className="truncate">{option.label}</span>
+                                <span className="text-[10px] text-[var(--clavion-ink-subtle)] shrink-0">
+                                  · {option.badge}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
+                                {option.hint}
+                              </div>
+                            </div>
+                            {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Unified Mode Popover */}
               <div className="relative" ref={modeMenuRef}>
@@ -718,13 +898,14 @@ export function Composer({
                   data-testid="mode-menu-btn"
                   onClick={() => {
                     setModeMenuOpen((prev) => !prev);
+                    setEngineMenuOpen(false);
                     setToolsMenuOpen(false);
                   }}
                   aria-haspopup="menu"
                   aria-expanded={modeMenuOpen}
                   aria-label="Select intelligence mode"
                   title={activeModeObj.hint}
-                  className={`inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
+                  className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 min-h-[34px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
                     mode !== 'auto'
                       ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
                       : 'text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)]'
@@ -782,13 +963,14 @@ export function Composer({
                   data-testid="tools-menu-btn"
                   onClick={() => {
                     setToolsMenuOpen((prev) => !prev);
+                    setEngineMenuOpen(false);
                     setModeMenuOpen(false);
                   }}
                   aria-haspopup="menu"
                   aria-expanded={toolsMenuOpen}
                   aria-label="Select workspace tools"
                   title={activeToolObj.hint}
-                  className={`inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
+                  className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 min-h-[34px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
                     toolPreset !== 'auto'
                       ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
                       : 'text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)]'

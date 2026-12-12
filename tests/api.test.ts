@@ -268,4 +268,20 @@ describe('Clavion API Security & Input Validation Integration Tests', () => {
     });
     assert.equal(emptyDeepResearch.status, 400);
   });
+
+  it('validates /api/studio/visual empty and oversized prompts with 400', async () => {
+    const emptyVisual = await fetch(`${baseUrl}/api/studio/visual`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: '   ', style: 'diagram', aspect: '16:9' }),
+    });
+    assert.equal(emptyVisual.status, 400);
+
+    const oversizedVisual = await fetch(`${baseUrl}/api/studio/visual`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'a'.repeat(2005) }),
+    });
+    assert.equal(oversizedVisual.status, 400);
+  });
 });

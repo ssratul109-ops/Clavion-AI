@@ -2,22 +2,24 @@ import {
   Brain,
   Check,
   ChevronDown,
-  Download,
+  EyeOff,
   Menu,
   Monitor,
   Plus,
   RotateCcw,
+  Share2,
   X,
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ClavionLogo } from './components/ClavionLogo';
 import { Composer } from './components/Composer';
-import { EmptyState } from './components/EmptyState';
+import { EmptyState, type ClavionPillarId } from './components/EmptyState';
 import { MessageItem } from './components/MessageItem';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { Sidebar } from './components/Sidebar';
 import { ThreadSkeleton } from './components/SkeletonLoader';
+import type { LabTab } from './components/WorkbenchModal';
 import { useAuth } from './hooks/useAuth';
 import { authFetch } from './lib/adminApi';
 import {
@@ -41,6 +43,7 @@ import type {
   AttachmentPayload,
   ChatMessageRecord,
   CitationItem,
+  ClavionEngineId,
   CodeExecutionBlock,
   ConversationRecord,
   IntelligenceMode,
@@ -48,6 +51,7 @@ import type {
   MemoryItemRecord,
   MemorySuggestion,
   PlaceCitationItem,
+  ProjectWorkspace,
   StreamEvent,
   ThemePreference,
   ToolExecutionStep,
@@ -70,6 +74,12 @@ const LazyLiveStudioModal = lazy(() =>
 const LazyWorkbenchModal = lazy(() =>
   import('./components/WorkbenchModal').then((mod) => ({ default: mod.WorkbenchModal })),
 );
+const LazyProjectModal = lazy(() =>
+  import('./components/ProjectModal').then((mod) => ({ default: mod.ProjectModal })),
+);
+const LazyShareModal = lazy(() =>
+  import('./components/ShareModal').then((mod) => ({ default: mod.ShareModal })),
+);
 const LazyAdminDashboard = lazy(() =>
   import('./admin/AdminDashboard').then((mod) => ({ default: mod.AdminDashboard })),
 );
@@ -83,6 +93,7 @@ interface RetryContext {
   existingAssistantId?: string;
   isNewConversation: boolean;
   currentMessageCount: number;
+  isTemporary?: boolean;
 }
 
 function extractPrimaryCanvasArtifact(markdown: string, msgId: string): ArtifactItem | null {
@@ -118,6 +129,7 @@ function extractPrimaryCanvasArtifact(markdown: string, msgId: string): Artifact
 interface LocalPrefs {
   theme: ThemePreference;
   defaultMode: IntelligenceMode;
+  preferredModel: ClavionEngineId;
   customInstructions: string;
   memoryEnabled: boolean;
   voiceName: string;
@@ -127,6 +139,20 @@ const PREFS_STORAGE_KEY = 'clavion_workspace_prefs_v1';
 const GUEST_CONVS_STORAGE_KEY = 'clavion_guest_conversations_v1';
 const GUEST_MSGS_STORAGE_KEY = 'clavion_guest_messages_v1';
 const GUEST_MEMS_STORAGE_KEY = 'clavion_guest_memories_v1';
+const PROJECTS_STORAGE_KEY = 'clavion_projects_v1';
+const ACTIVE_PROJECT_STORAGE_KEY = 'clavion_active_project_v1';
+const CONV_PROJECT_MAP_STORAGE_KEY = 'clavion_conv_projects_v1';
+
+const ALLOWED_CLIENT_ENGINES = new Set<ClavionEngineId>([
+  'auto',
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash',
+  'gemini-3.7-flash',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash',
+  'gemini-3.1-flash-lite',
+  'gemma-4-31b-it',
+]);
 
 function readJsonStorage<T>(key: string, fallback: T): T {
   try {
@@ -169,6 +195,7 @@ function loadInitialPrefs(): LocalPrefs {
   const defaults: LocalPrefs = {
     theme: 'system',
     defaultMode: 'auto',
+    preferredModel: 'auto',
     customInstructions: '',
     memoryEnabled: true,
     voiceName: 'Kore',
@@ -187,6 +214,10 @@ function loadInitialPrefs(): LocalPrefs {
           : 'system',
       defaultMode:
         parsed.defaultMode && parsed.defaultMode in MODE_LABELS ? parsed.defaultMode : 'auto',
+      preferredModel:
+        parsed.preferredModel && ALLOWED_CLIENT_ENGINES.has(parsed.preferredModel)
+          ? parsed.preferredModel
+          : 'auto',
       customInstructions:
         typeof parsed.customInstructions === 'string'
           ? parsed.customInstructions.slice(0, 2000)
@@ -260,6 +291,9 @@ export default function App() {
   // Theme & preferences (hydrated from localStorage for guests, synced with Firestore when signed in)
   const [themePref, setThemePref] = useState<ThemePreference>(initialPrefs.theme);
   const [mode, setMode] = useState<IntelligenceMode>(initialPrefs.defaultMode);
+  const [preferredModel, setPreferredModel] = useState<ClavionEngineId>(
+    initialPrefs.preferredModel,
+  );
   const [customInstructions, setCustomInstructions] = useState(initialPrefs.customInstructions);
   const [memoryEnabled, setMemoryEnabled] = useState(initialPrefs.memoryEnabled);
   const [voiceName, setVoiceName] = useState(initialPrefs.voiceName);
@@ -270,10 +304,32 @@ export default function App() {
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [liveStudioOpen, setLiveStudioOpen] = useState(false);
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
+  const [workbenchInitialTab, setWorkbenchInitialTab] = useState<LabTab>('deep_research');
+  const [projectModalOpen, setProjectModalOpen] = useState(false);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
   const [activeArtifact, setActiveArtifact] = useState<ArtifactItem | null>(null);
   const [followUpsByMsgId, setFollowUpsByMsgId] = useState<Record<string, string[]>>({});
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const themeMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Projects, Workspaces & Temporary Chat state
+  const [projects, setProjects] = useState<ProjectWorkspace[]>(() =>
+    typeof window !== 'undefined'
+      ? readJsonStorage<ProjectWorkspace[]>(PROJECTS_STORAGE_KEY, [])
+      : [],
+  );
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(() =>
+    typeof window !== 'undefined'
+      ? readJsonStorage<string | null>(ACTIVE_PROJECT_STORAGE_KEY, null)
+      : null,
+  );
+  const [convProjectMap, setConvProjectMap] = useState<Record<string, string>>(() =>
+    typeof window !== 'undefined'
+      ? readJsonStorage<Record<string, string>>(CONV_PROJECT_MAP_STORAGE_KEY, {})
+      : {},
+  );
+  const [isTemporaryChat, setIsTemporaryChat] = useState(false);
+  const [tempMessages, setTempMessages] = useState<ChatMessageRecord[]>([]);
 
   // Tool preset, geolocation, and dictation draft injection
   const [toolPreset, setToolPreset] = useState<ToolPreset>('auto');
@@ -288,6 +344,7 @@ export default function App() {
         codeExecutions?: CodeExecutionBlock[];
         places?: PlaceCitationItem[];
         toolSteps?: ToolExecutionStep[];
+        modelUsed?: string;
       }
     >
   >({});
@@ -345,11 +402,24 @@ export default function App() {
     saveLocalPrefs({
       theme: themePref,
       defaultMode: mode,
+      preferredModel,
       customInstructions,
       memoryEnabled,
       voiceName,
     });
-  }, [themePref, mode, customInstructions, memoryEnabled, voiceName]);
+  }, [themePref, mode, preferredModel, customInstructions, memoryEnabled, voiceName]);
+
+  useEffect(() => {
+    writeJsonStorage(PROJECTS_STORAGE_KEY, projects.slice(0, 40));
+  }, [projects]);
+
+  useEffect(() => {
+    writeJsonStorage(ACTIVE_PROJECT_STORAGE_KEY, activeProjectId);
+  }, [activeProjectId]);
+
+  useEffect(() => {
+    writeJsonStorage(CONV_PROJECT_MAP_STORAGE_KEY, convProjectMap);
+  }, [convProjectMap]);
 
   useEffect(() => {
     writeJsonStorage(GUEST_CONVS_STORAGE_KEY, localConversations.slice(0, 60));
@@ -531,7 +601,33 @@ export default function App() {
     [conversations, activeConversationId],
   );
 
+  const activeProject = useMemo(
+    () => projects.find((p) => p.id === activeProjectId) || null,
+    [projects, activeProjectId],
+  );
+
   const displayedMessages = useMemo(() => {
+    if (isTemporaryChat) {
+      const base = [...tempMessages];
+      const enriched = base.map((m) => {
+        const active = streamingMessage && m.id === streamingMessage.id ? streamingMessage : m;
+        const extras = runtimeExtrasByMsgId[active.id];
+        return extras
+          ? {
+              ...active,
+              codeExecutions: active.codeExecutions ?? extras.codeExecutions,
+              places: active.places ?? extras.places,
+              toolSteps: active.toolSteps ?? extras.toolSteps,
+              modelUsed: active.modelUsed ?? extras.modelUsed,
+            }
+          : active;
+      });
+      if (streamingMessage && !enriched.some((m) => m.id === streamingMessage.id)) {
+        return [...enriched, streamingMessage];
+      }
+      return enriched;
+    }
+
     const cloudList = user ? cloudMessages : [];
     const fallbackList = activeConversationId
       ? user
@@ -553,6 +649,7 @@ export default function App() {
             codeExecutions: active.codeExecutions ?? extras.codeExecutions,
             places: active.places ?? extras.places,
             toolSteps: active.toolSteps ?? extras.toolSteps,
+            modelUsed: active.modelUsed ?? extras.modelUsed,
           }
         : active;
     });
@@ -561,6 +658,8 @@ export default function App() {
     }
     return enriched;
   }, [
+    isTemporaryChat,
+    tempMessages,
     user,
     cloudMessages,
     pendingCloudMessages,
@@ -592,6 +691,24 @@ export default function App() {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
     }
+    setIsTemporaryChat(false);
+    setTempMessages([]);
+    setStreamingMessage(null);
+    setStreamingStage('');
+    setStreamingStages([]);
+    setStreamError(null);
+    setLastRetryContext(null);
+    setMemorySuggestion(null);
+    setActiveConversationId(null);
+  };
+
+  const handleStartTemporaryChat = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    setIsTemporaryChat(true);
+    setTempMessages([]);
     setStreamingMessage(null);
     setStreamingStage('');
     setStreamingStages([]);
@@ -614,6 +731,16 @@ export default function App() {
       assistantRecord: ChatMessageRecord,
       generatedTitle?: string,
     ) => {
+      if (params.isTemporary) {
+        setTempMessages((prev) => {
+          const exists = prev.some((m) => m.id === assistantRecord.id);
+          return exists
+            ? prev.map((m) => (m.id === assistantRecord.id ? assistantRecord : m))
+            : [...prev, assistantRecord];
+        });
+        return;
+      }
+
       if (user) {
         // Always buffer locally first so completed assistant output never vanishes even if Firestore sync lags
         setPendingCloudMessages((prev) => {
@@ -724,6 +851,7 @@ export default function App() {
       let briefText = '';
       let resolvedIntent = '';
       let resolvedMode: IntelligenceMode = params.selectedMode;
+      let resolvedModelUsed: string | undefined;
       let citations: CitationItem[] = [];
       let places: PlaceCitationItem[] = [];
       let codeExecutions: CodeExecutionBlock[] = [];
@@ -849,6 +977,7 @@ export default function App() {
         } else if (event.type === 'done') {
           if (event.intent) resolvedIntent = event.intent;
           if (event.resolvedMode) resolvedMode = event.resolvedMode;
+          if (event.modelUsed) resolvedModelUsed = event.modelUsed;
           if (event.citations) citations = event.citations;
           if (event.places) places = event.places;
           flushStreamingMessage();
@@ -858,26 +987,33 @@ export default function App() {
       };
 
       try {
-        const activeMemories = memoryEnabled
+        const useSavedMemory = memoryEnabled && !params.isTemporary;
+        const activeMemories = useSavedMemory
           ? memories
               .filter((m) => m.active)
               .map((m) => ({ content: m.content, category: m.category }))
           : [];
 
-        const recentThreads = conversations
-          .filter((c) => c.id !== params.convId && (c.title.trim() || c.lastMessagePreview.trim()))
-          .slice(0, 12)
-          .map((c) => {
-            const cached = (user ? pendingCloudMessages[c.id] : localMessagesByConv[c.id]) || [];
-            const userFirst = cached.find((m) => m.role === 'user')?.content.slice(0, 140) || '';
-            const lastPreview = c.lastMessagePreview.trim() || '';
-            const snippet = [userFirst, lastPreview].filter(Boolean).join(' -> ').slice(0, 320);
-            return {
-              title: c.title,
-              snippet: snippet || c.title,
-              updatedAtMs: c.updatedAtMs,
-            };
-          });
+        const recentThreads = params.isTemporary
+          ? []
+          : conversations
+              .filter((c) => c.id !== params.convId && (c.title.trim() || c.lastMessagePreview.trim()))
+              .slice(0, 12)
+              .map((c) => {
+                const cached = (user ? pendingCloudMessages[c.id] : localMessagesByConv[c.id]) || [];
+                const userFirst = cached.find((m) => m.role === 'user')?.content.slice(0, 140) || '';
+                const lastPreview = c.lastMessagePreview.trim() || '';
+                const snippet = [userFirst, lastPreview].filter(Boolean).join(' -> ').slice(0, 320);
+                return {
+                  title: c.title,
+                  snippet: snippet || c.title,
+                  updatedAtMs: c.updatedAtMs,
+                };
+              });
+
+        const projectContext = activeProject?.instructions
+          ? `Project: ${activeProject.name}${activeProject.description ? ` — ${activeProject.description}` : ''}\n${activeProject.instructions}`
+          : undefined;
 
         const response = await authFetch('/api/chat/stream', {
           method: 'POST',
@@ -886,6 +1022,8 @@ export default function App() {
           body: JSON.stringify({
             prompt: params.userPrompt,
             mode: params.selectedMode,
+            preferredModel,
+            projectContext,
             toolPreset,
             userLocation,
             history: params.historyBeforeTurn.map((m) => ({
@@ -902,7 +1040,7 @@ export default function App() {
             memories: activeMemories,
             recentThreads,
             customInstructions,
-            memoryEnabled,
+            memoryEnabled: useSavedMemory,
           }),
         });
 
@@ -938,10 +1076,10 @@ export default function App() {
 
         setLastRetryContext(null);
 
-        if (codeExecutions.length > 0 || places.length > 0 || toolSteps.length > 0) {
+        if (codeExecutions.length > 0 || places.length > 0 || toolSteps.length > 0 || resolvedModelUsed) {
           setRuntimeExtrasByMsgId((prev) => ({
             ...prev,
-            [assistantId]: { codeExecutions, places, toolSteps },
+            [assistantId]: { codeExecutions, places, toolSteps, modelUsed: resolvedModelUsed },
           }));
         }
 
@@ -959,10 +1097,12 @@ export default function App() {
           codeExecutions,
           places,
           toolSteps,
+          modelUsed: resolvedModelUsed,
         };
 
         let generatedTitle: string | undefined;
         if (
+          !params.isTemporary &&
           params.isNewConversation &&
           accumulatedText &&
           params.userPrompt.trim().length > 72
@@ -1034,6 +1174,8 @@ export default function App() {
       pendingCloudMessages,
       localMessagesByConv,
       customInstructions,
+      preferredModel,
+      activeProject,
       toolPreset,
       userLocation,
       persistCompletedTurn,
@@ -1046,9 +1188,6 @@ export default function App() {
     overrideMode?: IntelligenceMode,
   ) => {
     const activeMode = overrideMode || mode;
-    let convId = activeConversationId;
-    const isNew = !convId;
-
     const attachmentMeta = attachments.map((a) => ({
       name: a.name,
       mimeType: a.mimeType,
@@ -1069,11 +1208,33 @@ export default function App() {
       createdAtMs: Date.now(),
     };
 
+    if (isTemporaryChat) {
+      const existingTempHistory = displayedMessages;
+      setTempMessages((prev) => [...prev, userMsg]);
+      await streamAssistantTurn({
+        convId: 'temp_session',
+        userPrompt: prompt,
+        historyBeforeTurn: existingTempHistory,
+        attachments,
+        selectedMode: activeMode,
+        isNewConversation: existingTempHistory.length === 0,
+        currentMessageCount: existingTempHistory.length + 2,
+        isTemporary: true,
+      });
+      return;
+    }
+
+    let convId = activeConversationId;
+    const isNew = !convId;
     const existingHistory = isNew ? [] : displayedMessages;
 
     try {
       if (!convId) {
         convId = generateRecordId('conv');
+        if (activeProjectId) {
+          const targetConvId = convId;
+          setConvProjectMap((prev) => ({ ...prev, [targetConvId]: activeProjectId }));
+        }
         const initialTitle = prompt.slice(0, 60);
         const now = Date.now();
         const convRecord: ConversationRecord = {
@@ -1141,11 +1302,31 @@ export default function App() {
   };
 
   const handleEditUserMessage = async (messageId: string, updatedContent: string) => {
-    if (!activeConversationId || streamingMessage) return;
+    if (streamingMessage) return;
     const idx = displayedMessages.findIndex((m) => m.id === messageId);
     if (idx === -1) return;
 
     const historyBefore = displayedMessages.slice(0, idx);
+
+    if (isTemporaryChat) {
+      setTempMessages([
+        ...historyBefore,
+        { ...displayedMessages[idx], content: updatedContent },
+      ]);
+      await streamAssistantTurn({
+        convId: 'temp_session',
+        userPrompt: updatedContent,
+        historyBeforeTurn: historyBefore,
+        attachments: [],
+        selectedMode: mode,
+        isNewConversation: false,
+        currentMessageCount: historyBefore.length + 2,
+        isTemporary: true,
+      });
+      return;
+    }
+
+    if (!activeConversationId) return;
     const trailingMessages = displayedMessages.slice(idx + 1);
 
     try {
@@ -1182,7 +1363,8 @@ export default function App() {
   };
 
   const handleRegenerateAssistant = async (assistantMessageId: string) => {
-    if (!activeConversationId || streamingMessage) return;
+    if (streamingMessage) return;
+    if (!isTemporaryChat && !activeConversationId) return;
     const idx = displayedMessages.findIndex((m) => m.id === assistantMessageId);
     if (idx <= 0) return;
 
@@ -1196,7 +1378,7 @@ export default function App() {
     const historyBefore = displayedMessages.slice(0, userIdx);
 
     await streamAssistantTurn({
-      convId: activeConversationId,
+      convId: isTemporaryChat ? 'temp_session' : activeConversationId!,
       userPrompt: userTurn.content,
       historyBeforeTurn: historyBefore,
       attachments: [],
@@ -1204,6 +1386,7 @@ export default function App() {
       existingAssistantId: assistantMessageId,
       isNewConversation: false,
       currentMessageCount: displayedMessages.length,
+      isTemporary: isTemporaryChat,
     });
   };
 
@@ -1246,6 +1429,12 @@ export default function App() {
       if (activeConversationId === id) {
         setActiveConversationId(null);
       }
+      setConvProjectMap((prev) => {
+        if (!(id in prev)) return prev;
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
       if (user) {
         setPendingCloudConvs((prev) => prev.filter((c) => c.id !== id));
         setPendingCloudMessages((prev) => {
@@ -1367,6 +1556,64 @@ export default function App() {
     );
   }
 
+  const handleSaveProject = (proj: {
+    id?: string;
+    name: string;
+    description: string;
+    instructions: string;
+  }) => {
+    const now = Date.now();
+    if (proj.id) {
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === proj.id
+            ? { ...p, name: proj.name, description: proj.description, instructions: proj.instructions, updatedAtMs: now }
+            : p,
+        ),
+      );
+    } else {
+      const id = generateRecordId('proj');
+      const created: ProjectWorkspace = {
+        id,
+        name: proj.name,
+        description: proj.description,
+        instructions: proj.instructions,
+        createdAtMs: now,
+        updatedAtMs: now,
+      };
+      setProjects((prev) => [created, ...prev]);
+      setActiveProjectId(id);
+    }
+  };
+
+  const handleDeleteProject = (projectId: string) => {
+    setProjects((prev) => prev.filter((p) => p.id !== projectId));
+    if (activeProjectId === projectId) {
+      setActiveProjectId(null);
+    }
+    setConvProjectMap((prev) => {
+      const next: Record<string, string> = {};
+      for (const [cid, pid] of Object.entries(prev)) {
+        if (pid !== projectId) next[cid] = pid;
+      }
+      return next;
+    });
+  };
+
+  const handleSelectPillar = (pillar: ClavionPillarId) => {
+    if (pillar === 'brain') {
+      setMode('deep_think');
+    } else if (pillar === 'research') {
+      setMode('research');
+      setToolPreset('search');
+    } else if (pillar === 'studio') {
+      setWorkbenchInitialTab('visual_studio');
+      setWorkbenchOpen(true);
+    } else if (pillar === 'code') {
+      setMode('expert');
+    }
+  };
+
   return (
     <div className="h-dvh w-full flex overflow-hidden bg-[var(--clavion-bg)] text-[var(--clavion-ink)] clavion-safe-shell">
       <Sidebar
@@ -1377,12 +1624,21 @@ export default function App() {
         conversations={conversations}
         activeConversationId={activeConversationId}
         onSelectConversation={(id) => {
+          setIsTemporaryChat(false);
+          setTempMessages([]);
           setActiveConversationId(id);
           setStreamError(null);
           setLastRetryContext(null);
           setMemorySuggestion(null);
         }}
         onNewChat={handleNewChat}
+        isTemporaryChat={isTemporaryChat}
+        onStartTemporaryChat={handleStartTemporaryChat}
+        projects={projects}
+        activeProjectId={activeProjectId}
+        convProjectMap={convProjectMap}
+        onSelectProject={(pid) => setActiveProjectId(pid)}
+        onOpenProjects={() => setProjectModalOpen(true)}
         onRenameConversation={(id, title) => void handleRenameConversation(id, title)}
         onTogglePinConversation={(id, pinned) => void handleTogglePin(id, pinned)}
         onDeleteConversation={(id) => void handleDeleteConversation(id)}
@@ -1390,7 +1646,10 @@ export default function App() {
         onOpenMemory={() => setMemoryModalOpen(true)}
         onOpenSettings={() => setSettingsModalOpen(true)}
         onOpenLiveStudio={() => setLiveStudioOpen(true)}
-        onOpenWorkbench={() => setWorkbenchOpen(true)}
+        onOpenWorkbench={() => {
+          setWorkbenchInitialTab('deep_research');
+          setWorkbenchOpen(true);
+        }}
         user={user}
         signingIn={signingIn}
         isSuperAdmin={isSuperAdmin}
@@ -1416,7 +1675,13 @@ export default function App() {
             <div className="flex items-center gap-2.5 min-w-0">
               {!sidebarOpen && <ClavionLogo size={24} />}
               <span className="font-display text-sm sm:text-[15px] font-semibold tracking-tight text-[var(--clavion-ink)] truncate">
-                {activeConversation ? activeConversation.title : 'Clavion AI'}
+                {isTemporaryChat
+                  ? 'Temporary Chat'
+                  : activeConversation
+                    ? activeConversation.title
+                    : activeProject
+                      ? `${activeProject.name} · Clavion AI`
+                      : 'Clavion AI'}
               </span>
             </div>
           </div>
@@ -1497,33 +1762,13 @@ export default function App() {
             {displayedMessages.length > 0 && (
               <button
                 type="button"
-                onClick={() => {
-                  const title = activeConversation?.title || 'Clavion Conversation';
-                  const md = [
-                    `# ${title}`,
-                    '',
-                    ...displayedMessages.flatMap((m) => [
-                      `### ${m.role === 'user' ? 'User' : 'Clavion AI'}`,
-                      m.content,
-                      '',
-                    ]),
-                  ].join('\n');
-                  const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = `${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) || 'clavion-chat'}.md`;
-                  document.body.appendChild(a);
-                  a.click();
-                  a.remove();
-                  URL.revokeObjectURL(url);
-                }}
+                onClick={() => setShareModalOpen(true)}
                 className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[38px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                aria-label="Export conversation as Markdown"
-                title="Export conversation (.md)"
+                aria-label="Share or export conversation"
+                title="Share / Export (.md or .html)"
               >
-                <Download className="w-3.5 h-3.5 text-[var(--clavion-ink-muted)]" />
-                <span className="hidden md:inline">Export</span>
+                <Share2 className="w-3.5 h-3.5 text-[var(--clavion-ink-muted)]" />
+                <span className="hidden md:inline">Share</span>
               </button>
             )}
 
@@ -1550,17 +1795,38 @@ export default function App() {
                 </div>
               )}
 
+              {isTemporaryChat && displayedMessages.length > 0 && (
+                <div className="max-w-[760px] mx-auto px-4 pt-4">
+                  <div className="flex items-center justify-between gap-3 px-4 py-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-xs text-[var(--clavion-ink-muted)]">
+                    <span className="inline-flex items-center gap-2">
+                      <EyeOff className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
+                      <span>Temporary chat active · Messages are not saved to history or memory</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleNewChat}
+                      className="text-[var(--clavion-accent-ink)] hover:underline shrink-0 cursor-pointer"
+                    >
+                      Exit
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {loadingMessages && displayedMessages.length === 0 ? (
                 <ThreadSkeleton />
               ) : displayedMessages.length === 0 ? (
                 <EmptyState
                   userName={user?.displayName || undefined}
                   activeMode={mode}
-                  activeMemoryCount={memoryEnabled ? activeMemoryCount : 0}
+                  activeMemoryCount={memoryEnabled && !isTemporaryChat ? activeMemoryCount : 0}
+                  activeProjectName={activeProject?.name}
+                  isTemporaryChat={isTemporaryChat}
                   onSelectStarter={(starterPrompt, starterMode) => {
                     setMode(starterMode);
                     void handleSend(starterPrompt, [], starterMode);
                   }}
+                  onSelectPillar={handleSelectPillar}
                 />
               ) : (
                 <div className="max-w-[760px] mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-8">
@@ -1665,11 +1931,16 @@ export default function App() {
             <Composer
               mode={mode}
               onModeChange={setMode}
+              preferredModel={preferredModel}
+              onPreferredModelChange={setPreferredModel}
               toolPreset={toolPreset}
               onToolPresetChange={setToolPreset}
               onLocationResolved={setUserLocation}
               onOpenLiveStudio={() => setLiveStudioOpen(true)}
-              onOpenWorkbench={() => setWorkbenchOpen(true)}
+              onOpenWorkbench={() => {
+                setWorkbenchInitialTab('deep_research');
+                setWorkbenchOpen(true);
+              }}
               externalAppendText={externalDraft}
               isStreaming={Boolean(streamingMessage)}
               onStopStreaming={() => {
@@ -1741,8 +2012,38 @@ export default function App() {
         <Suspense fallback={null}>
           <LazyWorkbenchModal
             open={workbenchOpen}
+            initialTab={workbenchInitialTab}
             onClose={() => setWorkbenchOpen(false)}
             onOpenArtifact={(artifact) => setActiveArtifact(artifact)}
+          />
+        </Suspense>
+      )}
+
+      {projectModalOpen && (
+        <Suspense fallback={null}>
+          <LazyProjectModal
+            open={projectModalOpen}
+            projects={projects}
+            activeProjectId={activeProjectId}
+            onClose={() => setProjectModalOpen(false)}
+            onSelectProject={(pid) => setActiveProjectId(pid)}
+            onSaveProject={handleSaveProject}
+            onDeleteProject={handleDeleteProject}
+          />
+        </Suspense>
+      )}
+
+      {shareModalOpen && (
+        <Suspense fallback={null}>
+          <LazyShareModal
+            open={shareModalOpen}
+            title={
+              isTemporaryChat
+                ? 'Temporary Chat'
+                : activeConversation?.title || 'Clavion Conversation'
+            }
+            messages={displayedMessages}
+            onClose={() => setShareModalOpen(false)}
           />
         </Suspense>
       )}

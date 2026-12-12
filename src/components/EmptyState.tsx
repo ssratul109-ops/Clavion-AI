@@ -1,9 +1,10 @@
-import { ArrowUpRight, BookOpen, Code2, Compass, Feather } from 'lucide-react';
+import { ArrowUpRight, BookOpen, Code2, Compass, Cpu, Feather, Palette } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import type { IntelligenceMode } from '../types/clavion';
 import { IntelligenceOrb } from './IntelligenceOrb';
 
 type ShortcutCategory = 'all' | 'research' | 'coding' | 'analysis' | 'writing';
+export type ClavionPillarId = 'brain' | 'research' | 'studio' | 'code';
 
 interface StarterPrompt {
   category: Exclude<ShortcutCategory, 'all'>;
@@ -88,18 +89,36 @@ const STARTER_PROMPTS: StarterPrompt[] = [
   },
 ];
 
+const CLAVION_PILLARS: Array<{
+  id: ClavionPillarId;
+  label: string;
+  title: string;
+  icon: typeof Cpu;
+}> = [
+  { id: 'brain', label: 'Clavion Brain', title: 'Intelligent multi-engine routing & deep analysis', icon: Cpu },
+  { id: 'research', label: 'Clavion Research', title: 'Live Google Search & multi-wave research', icon: Compass },
+  { id: 'studio', label: 'Clavion Studio', title: 'Visual generator, image enhancer & audio overview', icon: Palette },
+  { id: 'code', label: 'Clavion Code', title: 'Full-stack coding & live Canvas workspace', icon: Code2 },
+];
+
 interface EmptyStateProps {
   userName?: string;
   activeMode: IntelligenceMode;
   activeMemoryCount: number;
+  activeProjectName?: string;
+  isTemporaryChat?: boolean;
   onSelectStarter: (prompt: string, mode: IntelligenceMode) => void;
+  onSelectPillar?: (pillar: ClavionPillarId) => void;
 }
 
 export function EmptyState({
   userName,
   activeMode,
   activeMemoryCount,
+  activeProjectName,
+  isTemporaryChat = false,
   onSelectStarter,
+  onSelectPillar,
 }: EmptyStateProps) {
   const [category, setCategory] = useState<ShortcutCategory>('all');
 
@@ -110,26 +129,72 @@ export function EmptyState({
 
   const firstName = userName?.trim().split(/\s+/)[0];
 
+  const handlePillarClick = (pillar: ClavionPillarId) => {
+    if (pillar === 'research') {
+      setCategory('research');
+    } else if (pillar === 'code') {
+      setCategory('coding');
+    } else if (pillar === 'brain') {
+      setCategory('analysis');
+    }
+    onSelectPillar?.(pillar);
+  };
+
   return (
     <div className="clavion-home-shell min-h-full w-full flex flex-col px-4 sm:px-6">
       <div className="clavion-home-stack my-auto max-w-[760px] w-full mx-auto flex flex-col">
         <div className="clavion-home-hero flex flex-col items-center text-center">
           <IntelligenceOrb mode={activeMode} />
 
+          <div className="text-[10.5px] sm:text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--clavion-accent-ink)]">
+            Clavion AI · One AI. Infinite Possibilities.
+          </div>
+
           <h1
             className="clavion-home-title font-display font-semibold tracking-[-0.025em] text-[var(--clavion-ink)] mx-auto max-w-xl"
             style={{ textWrap: 'balance' }}
           >
-            {firstName ? `What are we thinking through, ${firstName}?` : 'Clarity for complex work.'}
+            {firstName
+              ? `What are we building, ${firstName}?`
+              : 'Think, create, research & build.'}
           </h1>
 
-          <p className="clavion-home-subtitle text-[var(--clavion-ink-muted)] max-w-lg mx-auto">
-            Research, deep analysis, interactive Canvas, and live voice in one calm workspace.
+          <p className="clavion-home-subtitle text-[var(--clavion-ink-muted)] max-w-xl mx-auto">
+            An intelligent workspace powered by Clavion Brain, Research, Studio, and Code.
           </p>
 
-          {activeMemoryCount > 0 && (
-            <p className="text-xs text-[var(--clavion-ink-subtle)] tabular-nums">
-              Memory active · {activeMemoryCount} saved {activeMemoryCount === 1 ? 'context' : 'contexts'}
+          <div
+            className="flex flex-wrap items-center justify-center gap-1 sm:gap-1.5 pt-0.5"
+            aria-label="Clavion workspace pillars"
+          >
+            {CLAVION_PILLARS.map((pillar) => {
+              const Icon = pillar.icon;
+              return (
+                <button
+                  key={pillar.id}
+                  type="button"
+                  onClick={() => handlePillarClick(pillar.id)}
+                  title={pillar.title}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] border border-transparent hover:border-[var(--clavion-border)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Icon className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
+                  <span>{pillar.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {(isTemporaryChat || activeProjectName || activeMemoryCount > 0) && (
+            <p className="text-[11.5px] text-[var(--clavion-ink-subtle)] tabular-nums">
+              {[
+                isTemporaryChat ? 'Temporary chat · Not saved to history or memory' : null,
+                activeProjectName ? `Project: ${activeProjectName}` : null,
+                !isTemporaryChat && activeMemoryCount > 0
+                  ? `Memory active (${activeMemoryCount})`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             </p>
           )}
         </div>
