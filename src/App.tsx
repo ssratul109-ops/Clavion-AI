@@ -2149,6 +2149,7 @@ export default function App() {
         </Suspense>
       )}
 
+      <PWAInstallButton variant="banner" />
       <OfflineIndicator />
     </div>
   );

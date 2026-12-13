@@ -12,6 +12,7 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
+        useCredentials: true,
         includeAssets: [
           'favicon.svg',
           'icon.svg',
@@ -27,9 +28,13 @@ export default defineConfig(() => {
           short_name: 'Clavion',
           description:
             'An intelligent, structured all-in-one AI assistant with deep analysis, live web research, memory, and multimodal reasoning.',
+          lang: 'en',
+          dir: 'ltr',
           theme_color: '#0A0A0A',
           background_color: '#000000',
           display: 'standalone',
+          display_override: ['standalone', 'minimal-ui'],
+          prefer_related_applications: false,
           orientation: 'any',
           start_url: '/',
           scope: '/',
@@ -126,7 +131,7 @@ export default defineConfig(() => {
         },
         devOptions: {
           enabled: true,
-          type: 'module',
+          type: 'classic',
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like

@@ -1,16 +1,26 @@
-import { Check, Copy, ExternalLink, Share, Smartphone, X } from 'lucide-react';
+import { Check, Copy, Download, ExternalLink, Share, Smartphone, X } from 'lucide-react';
 import { useState } from 'react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
 interface PWAInstallButtonProps {
-  variant?: 'header' | 'settings';
+  variant?: 'header' | 'settings' | 'banner';
 }
 
-export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) {
-  const { isInstallable, isInstalled, isIOS, isAndroid, install } = usePWAInstall();
-  const [showGuideModal, setShowGuideModal] = useState(false);
+const BANNER_DISMISSED_KEY = 'clavion_pwa_banner_dismissed_v1';
 
-  if (isInstalled && variant === 'header') {
+export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) {
+  const { isInstallable, isInstalled, isIOS, isAndroid, isMobile, isInIframe, install } =
+    usePWAInstall();
+  const [showGuideModal, setShowGuideModal] = useState(false);
+  const [bannerDismissed, setBannerDismissed] = useState(() => {
+    try {
+      return typeof window !== 'undefined' && window.sessionStorage.getItem(BANNER_DISMISSED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  if (isInstalled && variant !== 'settings') {
     return null;
   }
 
@@ -21,6 +31,102 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
     }
     setShowGuideModal(true);
   };
+
+  const dismissBanner = () => {
+    setBannerDismissed(true);
+    try {
+      window.sessionStorage.setItem(BANNER_DISMISSED_KEY, '1');
+    } catch {
+      // Ignore storage failures
+    }
+  };
+
+  if (variant === 'banner') {
+    const shouldShowBanner =
+      !isInstalled && !bannerDismissed && (isInstallable || (isMobile && (isInIframe || isIOS || isAndroid)));
+    if (!shouldShowBanner) return null;
+
+    const currentUrl = typeof window !== 'undefined' ? window.location.href : '/';
+
+    return (
+      <>
+        <div
+          role="region"
+          aria-label="Install Clavion mobile app"
+          style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
+          className="fixed top-[60px] right-3 left-3 sm:left-auto sm:right-6 sm:max-w-sm z-40 flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-2xl border border-[var(--clavion-accent)]/40 bg-[var(--clavion-surface-elevated)] text-xs"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-[var(--clavion-accent-soft)] flex items-center justify-center shrink-0">
+              <Smartphone className="w-4 h-4 text-[var(--clavion-accent-ink)]" />
+            </div>
+            <div className="min-w-0">
+              <div className="font-semibold text-[var(--clavion-ink)] truncate">Clavion Mobile App</div>
+              <div className="text-[11px] text-[var(--clavion-ink-muted)] truncate">
+                {isInstallable
+                  ? 'Tap once to install on your device'
+                  : isInIframe
+                    ? 'Open direct tab to install in 1 tap'
+                    : isIOS
+                      ? 'Add to iPhone Home Screen'
+                      : 'Install for full-screen mobile access'}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {isInstallable ? (
+              <button
+                type="button"
+                onClick={() => void handleAction()}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl font-medium bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] transition-colors cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Install</span>
+              </button>
+            ) : isInIframe ? (
+              <a
+                href={currentUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl font-medium bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] transition-colors"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Open</span>
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowGuideModal(true)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl font-medium bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] transition-colors cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Install</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={dismissBanner}
+              aria-label="Dismiss install banner"
+              className="p-1.5 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {showGuideModal && (
+          <GuideModal
+            isIOS={isIOS}
+            isAndroid={isAndroid}
+            isInIframe={isInIframe}
+            onClose={() => setShowGuideModal(false)}
+          />
+        )}
+      </>
+    );
+  }
 
   if (variant === 'settings') {
     return (
@@ -34,10 +140,12 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
             {isInstalled
               ? 'Running in installed standalone app mode.'
               : isInstallable
-                ? 'Install Clavion directly onto your Android, iOS, or desktop home screen.'
-                : isIOS
-                  ? 'In Safari, tap Share and choose "Add to Home Screen" for full-screen mobile use.'
-                  : 'Install as a full-screen mobile or desktop app directly from Chrome, Edge, or Safari.'}
+                ? 'Ready for 1-click install onto your phone or desktop home screen.'
+                : isInIframe
+                  ? 'Open this app in a full browser tab to enable 1-click phone installation.'
+                  : isIOS
+                    ? 'In Safari, tap Share and choose "Add to Home Screen" for full-screen mobile use.'
+                    : 'Install as a full-screen mobile or desktop app directly from Chrome, Edge, or Safari.'}
           </p>
         </div>
 
@@ -52,8 +160,8 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
             onClick={() => void handleAction()}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] whitespace-nowrap transition-colors shrink-0 self-start sm:self-center cursor-pointer"
           >
-            <Smartphone className="w-3.5 h-3.5" />
-            <span>{isInstallable ? 'Install App' : isIOS ? 'iOS Setup' : 'Get Phone App'}</span>
+            <Download className="w-3.5 h-3.5" />
+            <span>{isInstallable ? 'Install App' : isIOS ? 'iOS Setup' : 'Install Phone App'}</span>
           </button>
         )}
 
@@ -61,6 +169,7 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
           <GuideModal
             isIOS={isIOS}
             isAndroid={isAndroid}
+            isInIframe={isInIframe}
             onClose={() => setShowGuideModal(false)}
           />
         )}
@@ -74,16 +183,20 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
         type="button"
         onClick={() => void handleAction()}
         aria-label="Install Clavion mobile app"
-        title={isInstallable ? 'Install Clavion App' : 'Get Clavion Phone App'}
+        title={isInstallable ? 'Install Clavion App in 1 click' : 'Install Clavion Phone App'}
         className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[38px] rounded-xl border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
           isInstallable
-            ? 'border-[var(--clavion-accent)] bg-[var(--clavion-accent-soft)] hover:bg-[var(--clavion-accent)] hover:text-[var(--clavion-accent-contrast)] text-[var(--clavion-accent-ink)]'
+            ? 'border-[var(--clavion-accent)] bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)]'
             : 'border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-border-strong)] text-[var(--clavion-ink)]'
         }`}
       >
-        <Smartphone className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
-        <span className="hidden md:inline">
-          {isInstallable ? 'Install App' : isIOS ? 'Add App' : 'Get App'}
+        {isInstallable ? (
+          <Download className="w-3.5 h-3.5 shrink-0" />
+        ) : (
+          <Smartphone className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
+        )}
+        <span className={isInstallable || isMobile ? 'inline' : 'hidden md:inline'}>
+          {isInstallable ? 'Install' : isIOS || isAndroid ? 'Install' : 'Get App'}
         </span>
       </button>
 
@@ -91,6 +204,7 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
         <GuideModal
           isIOS={isIOS}
           isAndroid={isAndroid}
+          isInIframe={isInIframe}
           onClose={() => setShowGuideModal(false)}
         />
       )}
@@ -101,14 +215,16 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
 function GuideModal({
   isIOS,
   isAndroid,
+  isInIframe,
   onClose,
 }: {
   isIOS: boolean;
   isAndroid: boolean;
+  isInIframe: boolean;
   onClose: () => void;
 }) {
   const [copiedUrl, setCopiedUrl] = useState(false);
-  const appUrl = typeof window !== 'undefined' ? window.location.origin : '';
+  const appUrl = typeof window !== 'undefined' ? window.location.href : '';
 
   const handleCopyUrl = async () => {
     if (!appUrl) return;
@@ -173,6 +289,23 @@ function GuideModal({
           </button>
         </div>
 
+        {isInIframe && appUrl && (
+          <div className="rounded-xl border border-[var(--clavion-accent)]/40 bg-[var(--clavion-accent-soft)] p-3 space-y-2">
+            <p className="text-xs text-[var(--clavion-ink)] leading-relaxed">
+              This preview is running inside an embedded frame, so your phone browser hides the native 1-click install button. Open it directly in a browser tab to install in 1 tap:
+            </p>
+            <a
+              href={appUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-semibold bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] transition-colors"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>Open in Browser to Install</span>
+            </a>
+          </div>
+        )}
+
         <p className="text-xs text-[var(--clavion-ink-muted)] leading-relaxed">
           Install Clavion as a standalone full-screen app on Android, iOS, or Desktop with offline cache &amp; home-screen shortcuts.
         </p>
@@ -196,15 +329,14 @@ function GuideModal({
         ) : (
           <ol className="space-y-2.5 text-xs text-[var(--clavion-ink-muted)] leading-relaxed list-decimal list-inside">
             <li>
-              Open the app URL directly in{' '}
+              Open this URL in{' '}
               <strong className="text-[var(--clavion-ink)]">{isAndroid ? 'Android Chrome' : 'Chrome or Edge'}</strong> (outside preview frames).
             </li>
             <li>
-              Tap the browser menu (<strong className="text-[var(--clavion-ink)]">⋮</strong>) or install icon in the address bar.
+              Tap the <strong className="text-[var(--clavion-ink)]">Install</strong> button or browser menu (<strong className="text-[var(--clavion-ink)]">⋮</strong>).
             </li>
             <li>
-              Tap <strong className="text-[var(--clavion-ink)]">Install app</strong> /{' '}
-              <strong className="text-[var(--clavion-ink)]">Add to Home screen</strong>.
+              Tap <strong className="text-[var(--clavion-ink)]">Add to home screen</strong> &rarr; <strong className="text-[var(--clavion-ink)]">Install</strong>.
             </li>
           </ol>
         )}
