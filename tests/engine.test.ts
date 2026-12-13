@@ -487,4 +487,78 @@ describe('Clavion AI Intelligence Engine Helpers', () => {
     assert.match(sys, /Active Project Workspace Instructions:/);
     assert.match(sys, /Clavion Mobile SaaS/);
   });
+
+  it('routes everyday prompts synchronously without blocking LLM classification and uses ultra-fast no-think chain', () => {
+    assert.equal(clampThinkingLevelForModel('gemini-3.8-flash', ThinkingLevel.MINIMAL), ThinkingLevel.LOW);
+    assert.equal(clampThinkingLevelForModel('gemini-3.7-flash', ThinkingLevel.MINIMAL), ThinkingLevel.LOW);
+    assert.equal(clampThinkingLevelForModel('gemini-3.6-flash', ThinkingLevel.MINIMAL), ThinkingLevel.MINIMAL);
+    assert.equal(clampThinkingLevelForModel('gemini-3.1-flash-lite', ThinkingLevel.MINIMAL), ThinkingLevel.MINIMAL);
+    assert.equal(CLAVION_FALLBACK_MODELS.fastChain[0], 'gemini-3.1-flash-lite');
+
+    const instantGeneral = fastClassifyIntent('Explain photosynthesis in 2 short sentences.', false);
+    assert.ok(instantGeneral);
+    assert.equal(instantGeneral.recommendedMode, 'auto');
+    assert.equal(instantGeneral.needsWebSearch, false);
+
+    const fastPlan = buildStreamAttemptPlan({
+      models: CLAVION_FALLBACK_MODELS.fastChain,
+      enableSearch: false,
+      hasUrls: false,
+      hasFunctions: true,
+      fastInstant: true,
+    });
+    assert.equal(fastPlan[0]?.model, 'gemini-3.1-flash-lite');
+    assert.equal(fastPlan[0]?.useThinking, false);
+
+    const preGroundedPlan = buildStreamAttemptPlan({
+      models: CLAVION_FALLBACK_MODELS.fastChain,
+      enableSearch: true,
+      hasUrls: false,
+      hasFunctions: true,
+      preferPreGroundedToolMode: true,
+    });
+    assert.equal(preGroundedPlan[0]?.disableBuiltInSearch, true);
+    assert.equal(preGroundedPlan[0]?.includeFunctions, true);
+  });
+
+  it('scopes web-scraping tool directives strictly to search/book/growth/URL turns', () => {
+    const deepThinkSys = buildSystemInstruction({
+      resolvedMode: 'deep_think',
+      intent: 'deep analysis',
+      complexity: 'high',
+      includeBrief: true,
+      memories: [],
+      pastThreads: [],
+      customInstructions: '',
+      hasSearch: false,
+      hasUrls: false,
+      hasMaps: false,
+      hasPython: false,
+      isBookQuery: false,
+      isGrowthQuery: false,
+      isCreatorQuery: false,
+      allowMemoryTag: false,
+    });
+    assert.equal(deepThinkSys.includes('search_web_sources'), false);
+    assert.match(deepThinkSys, /synthesize directly without triggering unnecessary web searches/i);
+
+    const researchSys = buildSystemInstruction({
+      resolvedMode: 'research',
+      intent: 'live research',
+      complexity: 'high',
+      includeBrief: true,
+      memories: [],
+      pastThreads: [],
+      customInstructions: '',
+      hasSearch: true,
+      hasUrls: false,
+      hasMaps: false,
+      hasPython: false,
+      isBookQuery: false,
+      isGrowthQuery: false,
+      isCreatorQuery: false,
+      allowMemoryTag: false,
+    });
+    assert.match(researchSys, /search_web_sources/);
+  });
 });

@@ -455,7 +455,7 @@ export function fastClassifyIntent(prompt: string, hasAttachments: boolean): Int
   }
 
   const needsSearchCue =
-    /\b(latest|current|currently|today|yesterday|this week|this month|this year|newest|recent|recently|news|breaking|2024|2025|2026|2027|price|pricing|cost of|weather|forecast|temperature|stock|crypto|bitcoin|exchange rate|dollar rate|gold price|score|live score|standings|fixture|schedule|match|winner|award|election|president|prime minister|ceo|founder|population|gdp|ranking|changelog|roadmap|version|released?|who is|who was|when did|where is|how many|how much|what is|what are|verify|fact.?check|check online|look up|search|official sources?|cite|ajke|ajker|ekhonkar|dam koto|koto taka|usd to bdt|khobor|sombad|samprotik|bortoman|cricket score|falaful|sotti naki|source daw|verify kor|check koro|ke bortoman)\b/i.test(
+    /\b(latest|current|currently|today|yesterday|this week|this month|this year|newest|recent|recently|news|breaking|2024|2025|2026|2027|price|pricing|cost of|weather|forecast|temperature|stock|crypto|bitcoin|exchange rate|dollar rate|gold price|score|live score|standings|fixture|schedule|match|who won|winner|award|election|president|prime minister|ceo|founder|population|gdp|ranking|changelog|roadmap|version|released?|who is|who was|when did|where is|how many|how much|what is|what are|verify|fact.?check|check online|look up|search|official sources?|cite|ajke|ajker|ekhonkar|dam koto|koto taka|usd to bdt|khobor|sombad|samprotik|bortoman|cricket score|falaful|sotti naki|source daw|verify kor|check koro|ke bortoman)\b/i.test(
       lower,
     ) ||
     /(আজকের|আজ|এখনকার|সর্বশেষ|নতুন খবর|খবর|সংবাদ|দাম কত|দাম|মূল্য|রেট|বাজারদর|আবহাওয়া|আবহাওয়া|তাপমাত্রা|স্কোর|ম্যাচ|কবে|ফলাফল|জনসংখ্যা|জিডিপি|বর্তমান|সাম্প্রতিক|প্রধানমন্ত্রী|রাষ্ট্রপতি|সিইও|নির্বাচন|র‍্যাংকিং|যাচাই|প্রমাণ|সত্য নাকি|সত্যি নাকি|সূত্র|গুগল|সার্চ|খোঁজ|২০২৪|২০২৫|২০২৬|২০২৭)/.test(
@@ -521,8 +521,13 @@ export function fastClassifyIntent(prompt: string, hasAttachments: boolean): Int
     };
   }
 
-  // Open knowledge or multi-word Banglish/Bengali/English queries route through web verification
-  return null;
+  // Instant synchronous route for general explanations, conceptual Q&A, brainstorming, and everyday chat
+  return {
+    intent: 'general',
+    complexity: trimmed.length > 220 ? 'medium' : 'low',
+    needsWebSearch: false,
+    recommendedMode: 'auto',
+  };
 }
 
 async function classifyIntent(
@@ -630,6 +635,12 @@ export function buildSystemInstruction(params: {
     ? `Creator Identity Rule: Your creator is Bangladeshi programmer **${CLAVION_CREATOR_NAME}** (রাতুল সরকার). Clearly state that you were created by Bangladeshi programmer **${CLAVION_CREATOR_NAME}** (matching the user's language) and always include his portrait image using this exact Markdown syntax: ![${CLAVION_CREATOR_NAME}](${CLAVION_CREATOR_IMAGE_PATH})`
     : `Creator Identity: You were created by Bangladeshi programmer **${CLAVION_CREATOR_NAME}** (রাতুল সরকার). Only mention this if specifically asked.`;
 
+  const needsWebTools =
+    params.hasSearch || params.isBookQuery || params.isGrowthQuery || params.hasUrls;
+  const deterministicToolLine = needsWebTools
+    ? '- Deterministic Tool Priority: Never estimate arithmetic, finance formulas (EMI/CAGR/LTV), dataset stats, unit conversions, regex tests, live facts, book editions, channel analytics, or dates/times—always rely on retrieved pre-grounded evidence and call search_web_sources, search_free_books, inspect_channel_or_business, fetch_webpage, evaluate_math, solve_finance_math, analyze_dataset_stats, convert_units, validate_regex_and_diff, or get_current_datetime.'
+    : '- Deterministic Tool Priority: Never estimate non-trivial arithmetic, finance formulas (EMI/CAGR/LTV), dataset stats, unit conversions, regex tests, or current dates/times—call evaluate_math, solve_finance_math, analyze_dataset_stats, convert_units, validate_regex_and_diff, or get_current_datetime when exact computation is needed. For architectural comparisons, coding, or analytical reasoning, synthesize directly without triggering unnecessary web searches.';
+
   const sections: string[] = [
     `You are Clavion AI — a world-class, incisive, truth-verified intelligence assistant engineered to surpass top frontier models in accuracy, clarity, execution, and helpfulness. Current date: ${currentDate}.`,
     creatorRule,
@@ -640,7 +651,7 @@ export function buildSystemInstruction(params: {
     '- Complete code only: Whenever writing code, provide complete, self-contained, runnable implementations without "// TODO" or truncated placeholders.',
     '- Visual structure: Use scannable headings, crisp comparison tables, bold key takeaways, and fenced code blocks with language tags.',
     '- ZERO-HALLUCINATION & VERIFIED-TRUTH MANDATE: Never invent, guess, or fabricate statistics, subscriber counts, video titles, book quotes, page/verse numbers, dates, URLs, citations, or claims. If a live tool or pre-grounded payload did not verify a figure, explicitly label it "Unverified / Not publicly visible" rather than guessing.',
-    '- Deterministic Tool Priority: Never estimate arithmetic, finance formulas (EMI/CAGR/LTV), dataset stats, unit conversions, regex tests, live facts, book editions, channel analytics, or dates/times—always rely on retrieved pre-grounded evidence and call search_web_sources, search_free_books, inspect_channel_or_business, fetch_webpage, evaluate_math, solve_finance_math, analyze_dataset_stats, convert_units, validate_regex_and_diff, or get_current_datetime.',
+    deterministicToolLine,
     `Detected task focus: ${params.intent}. Mode posture (${profile.label}): ${profile.systemAddendum}`,
   ];
 
@@ -1069,6 +1080,8 @@ export interface StreamAttemptSpec {
 export function buildStreamAttemptPlan(options: {
   models?: readonly string[];
   preferredModel?: string;
+  fastInstant?: boolean;
+  preferPreGroundedToolMode?: boolean;
   enableSearch: boolean;
   hasUrls: boolean;
   hasFunctions: boolean;
@@ -1089,12 +1102,13 @@ export function buildStreamAttemptPlan(options: {
   const makeSpec = (model: string, disableBuiltInSearch: boolean, index: number): StreamAttemptSpec => {
     const isGemma = model.startsWith('gemma-');
     const isLegacyFlashLite = model === 'gemini-3.5-flash-lite';
+    const skipThinkingForInstantLite = Boolean(options.fastInstant && model === 'gemini-3.1-flash-lite');
     return {
       model,
-      useThinking: !isGemma && !isLegacyFlashLite,
+      useThinking: !isGemma && !isLegacyFlashLite && !skipThinkingForInstantLite,
       includeFunctions: options.hasFunctions && !isLegacyFlashLite,
       disableBuiltInSearch,
-      backoffMs: index === 0 ? 0 : index === 1 ? 220 : 350,
+      backoffMs: index === 0 ? 0 : index === 1 ? 160 : 280,
     };
   };
 
@@ -1103,7 +1117,10 @@ export function buildStreamAttemptPlan(options: {
   }
 
   const isPinnedToolOnlyModel =
-    pinned === 'gemma-4-31b-it' || pinned === 'gemini-3.1-flash-lite' || pinned === 'gemini-3.5-flash-lite';
+    pinned === 'gemma-4-31b-it' ||
+    pinned === 'gemini-3.1-flash-lite' ||
+    pinned === 'gemini-3.5-flash-lite' ||
+    Boolean(options.preferPreGroundedToolMode && !pinned);
 
   const nativeSearchPreferred = models.filter(
     (m) => !m.startsWith('gemma-') && m !== 'gemini-3.5-flash-lite' && m !== 'gemini-3.1-flash-lite',
@@ -1170,7 +1187,6 @@ export async function runClavionStream(
     includeBrief = true;
     thinkingLevel = ThinkingLevel.HIGH;
   } else if (request.mode === 'auto') {
-    emit({ type: 'stage', stage: 'Analyzing intent and complexity' });
     const classification = await classifyIntent(
       request.prompt,
       request.attachments.length > 0,
@@ -1183,8 +1199,9 @@ export async function runClavionStream(
     if (classification.needsWebSearch) {
       resolvedMode = 'research';
       enableSearch = true;
-      includeBrief = true;
-      thinkingLevel = ThinkingLevel.HIGH;
+      // Keep Auto quick-search streaming immediately without waiting on <clavion_brief> buffering
+      includeBrief = false;
+      thinkingLevel = ThinkingLevel.MINIMAL;
     } else if (classification.recommendedMode === 'deep_think' || classification.complexity === 'high') {
       resolvedMode = classification.recommendedMode === 'expert' ? 'expert' : 'deep_think';
       includeBrief = true;
@@ -1192,9 +1209,9 @@ export async function runClavionStream(
         resolvedMode === 'deep_think' ? ThinkingLevel.XHIGH : ThinkingLevel.HIGH;
     } else if (classification.recommendedMode === 'creative') {
       resolvedMode = 'creative';
-      thinkingLevel = ThinkingLevel.MEDIUM;
-    } else if (classification.complexity === 'low') {
-      thinkingLevel = ThinkingLevel.LOW;
+      thinkingLevel = ThinkingLevel.MINIMAL;
+    } else {
+      thinkingLevel = ThinkingLevel.MINIMAL;
     }
   } else {
     detectedIntent =
@@ -1279,7 +1296,16 @@ export async function runClavionStream(
     if (hasUrls) {
       tools.push({ urlContext: {} });
     }
-    const fnDeclarations = buildClavionFunctionDeclarations({ nonBlocking: false });
+    const WEB_TOOL_NAMES = new Set([
+      'search_web_sources',
+      'search_free_books',
+      'inspect_channel_or_business',
+      'fetch_webpage',
+    ]);
+    const allowWebToolDeclarations = enableSearch || hasUrls || isBookQuery || isGrowthQuery;
+    const fnDeclarations = buildClavionFunctionDeclarations({ nonBlocking: false }).filter(
+      (fn) => allowWebToolDeclarations || !WEB_TOOL_NAMES.has(fn.name ?? ''),
+    );
     if (fnDeclarations.length > 0) {
       tools.push({ functionDeclarations: fnDeclarations });
       if (enableSearch || hasUrls) {
@@ -1324,8 +1350,9 @@ export async function runClavionStream(
   const allCitations: CitationItem[] = [];
   const allPlaces: PlaceCitationItem[] = [];
 
-  // Proactive server-side pre-grounding: guarantees live sources, free books, and YouTube/Facebook/Business
-  // data are retrieved BEFORE model generation (even when built-in googleSearch quota is tight or models skip turn-0 tools).
+  let hasPreGroundedEvidence = false;
+
+  // Proactive server-side pre-grounding with a strict 1.25s cap so instant chat never stalls on slow scrapes.
   if (!hasMaps && !hasPython && !isCreatorInquiryPrompt(request.prompt) && (enableSearch || hasUrls || isBookQuery || isGrowthQuery)) {
     const cleanQuery = buildCleanSearchQuery(request.prompt);
     const preGroundBlocks: string[] = [];
@@ -1402,11 +1429,15 @@ export async function runClavionStream(
     }
 
     if (tasks.length > 0) {
-      await Promise.allSettled(tasks);
+      await Promise.race([
+        Promise.allSettled(tasks),
+        sleepWithSignal(1250, request.signal),
+      ]);
       if (allCitations.length > 0 && !request.signal?.aborted) {
         emit({ type: 'citations', citations: allCitations.slice(0, 12) });
       }
       if (preGroundBlocks.length > 0 && baseContents.length > 0) {
+        hasPreGroundedEvidence = true;
         const lastTurn = baseContents[baseContents.length - 1];
         if (lastTurn && lastTurn.role === 'user' && Array.isArray(lastTurn.parts)) {
           lastTurn.parts.unshift({
@@ -1470,9 +1501,21 @@ export async function runClavionStream(
     }
   };
 
+  const hasPinnedEngine = Boolean(request.preferredModel && request.preferredModel !== 'auto');
+  const useFastInstantLane =
+    !hasPinnedEngine &&
+    !request.thinkingOverride &&
+    !hasMaps &&
+    !hasPython &&
+    (request.mode === 'auto' || request.mode === 'creative') &&
+    resolvedMode !== 'deep_think' &&
+    resolvedMode !== 'expert';
+
   const attempts = buildStreamAttemptPlan({
-    models: CLAVION_FALLBACK_MODELS.primaryChain,
+    models: useFastInstantLane ? CLAVION_FALLBACK_MODELS.fastChain : CLAVION_FALLBACK_MODELS.primaryChain,
     preferredModel: request.preferredModel,
+    fastInstant: useFastInstantLane,
+    preferPreGroundedToolMode: useFastInstantLane && hasPreGroundedEvidence,
     enableSearch,
     hasUrls,
     hasFunctions,
@@ -1526,7 +1569,6 @@ export async function runClavionStream(
       }
 
       activeModelUsed = attempt.model;
-      let emittedAnyOutput = false;
       const conversationContents: Content[] = [...baseContents];
       let attemptTools = attempt.includeFunctions
         ? tools
@@ -1548,22 +1590,37 @@ export async function runClavionStream(
       const effectiveThinkingLevel = clampThinkingLevelForModel(attempt.model, thinkingLevel);
 
       try {
-        // Up to 4 sequential function-calling turns per user message
-        for (let toolRound = 0; toolRound < 4; toolRound++) {
+        // Up to 4 sequential function-calling turns + 1 guaranteed tool-less final synthesis turn
+        const MAX_TOOL_EXEC_ROUNDS = 4;
+        let usedEmptyContinuationNudge = false;
+
+        for (let toolRound = 0; toolRound <= MAX_TOOL_EXEC_ROUNDS; toolRound++) {
           if (request.signal?.aborted) {
             dispatchTelemetry('cancelled', 'client_aborted', 'Stream aborted by client.');
             return;
           }
+
+          const isFinalSynthesisPass = toolRound === MAX_TOOL_EXEC_ROUNDS || usedEmptyContinuationNudge;
+          const roundTools = isFinalSynthesisPass
+            ? attemptTools.filter((t) => !('functionDeclarations' in t))
+            : attemptTools;
+          const roundToolConfig =
+            attemptToolConfig && roundTools.some((t) => 'functionDeclarations' in t)
+              ? attemptToolConfig
+              : undefined;
+          const roundSystemInstruction = isFinalSynthesisPass
+            ? `${attemptSystemInstruction}\n\nFinal Synthesis Turn: Do NOT call any tools. Deliver your complete, structured final answer directly now based on all retrieved context and reasoning.`
+            : attemptSystemInstruction;
 
           const stream = await ai.models.generateContentStream({
             model: attempt.model,
             contents: conversationContents,
             config: {
               ...(request.signal ? { abortSignal: request.signal } : {}),
-              systemInstruction: attemptSystemInstruction,
+              systemInstruction: roundSystemInstruction,
               ...(attempt.useThinking ? { thinkingConfig: { thinkingLevel: effectiveThinkingLevel } } : {}),
-              ...(attemptTools.length > 0 ? { tools: attemptTools } : {}),
-              ...(attemptToolConfig && attemptTools.length > 0 ? { toolConfig: attemptToolConfig } : {}),
+              ...(roundTools.length > 0 ? { tools: roundTools } : {}),
+              ...(roundToolConfig && roundTools.length > 0 ? { toolConfig: roundToolConfig } : {}),
             },
           });
 
@@ -1616,7 +1673,6 @@ export async function runClavionStream(
               };
 
               if (pAny.executableCode?.code) {
-                emittedAnyOutput = true;
                 activeCodeBlock = {
                   language: pAny.executableCode.language || 'PYTHON',
                   code: pAny.executableCode.code,
@@ -1626,7 +1682,6 @@ export async function runClavionStream(
               }
 
               if (pAny.codeExecutionResult) {
-                emittedAnyOutput = true;
                 const updated: CodeExecutionBlock = {
                   language: activeCodeBlock?.language || 'PYTHON',
                   code: activeCodeBlock?.code || '',
@@ -1650,7 +1705,6 @@ export async function runClavionStream(
             if (!piece) continue;
 
             if (briefResolved) {
-              emittedAnyOutput = true;
               emitVisibleAnswerChunk(piece);
               continue;
             }
@@ -1664,7 +1718,6 @@ export async function runClavionStream(
                 !OPEN_TAG.startsWith(trimmedLead.slice(0, OPEN_TAG.length))
               ) {
                 briefResolved = true;
-                emittedAnyOutput = true;
                 emitVisibleAnswerChunk(rawBuffer);
                 rawBuffer = '';
               }
@@ -1679,11 +1732,9 @@ export async function runClavionStream(
               briefResolved = true;
               rawBuffer = '';
               if (briefText) {
-                emittedAnyOutput = true;
                 emit({ type: 'brief', text: briefText.slice(0, 2000) });
               }
               if (remainder) {
-                emittedAnyOutput = true;
                 emitVisibleAnswerChunk(remainder);
               }
             }
@@ -1697,7 +1748,32 @@ export async function runClavionStream(
             totalThinkingTokens += roundUsage.thoughtsTokenCount ?? 0;
           }
 
-          if (roundFunctionCalls.length === 0 || toolRound === 3) {
+          const hasVisibleDraft =
+            fullAnswer.trim().length > 0 ||
+            nextBuffer.trim().length > 0 ||
+            rawBuffer.replace(OPEN_TAG, '').replace(CLOSE_TAG, '').trim().length > 0 ||
+            Boolean(activeCodeBlock);
+
+          if (isFinalSynthesisPass) {
+            break;
+          }
+
+          if (roundFunctionCalls.length === 0) {
+            if (!hasVisibleDraft && !usedEmptyContinuationNudge && !request.signal?.aborted) {
+              usedEmptyContinuationNudge = true;
+              if (roundModelParts.length > 0) {
+                conversationContents.push({ role: 'model', parts: roundModelParts });
+              }
+              conversationContents.push({
+                role: 'user',
+                parts: [
+                  {
+                    text: 'Please provide the complete, structured response directly now.',
+                  },
+                ],
+              });
+              continue;
+            }
             break;
           }
 
@@ -1740,10 +1816,25 @@ export async function runClavionStream(
             });
           }
 
+          if (toolRound === MAX_TOOL_EXEC_ROUNDS - 1) {
+            responseParts.push({
+              text: 'All tool lookups are complete. Do NOT request any further tools; write your full, well-structured final response now.',
+            });
+          }
+
           conversationContents.push({
             role: 'user',
             parts: responseParts,
           });
+        }
+
+        const hasAnyModelContent =
+          fullAnswer.trim().length > 0 ||
+          rawBuffer.replace(OPEN_TAG, '').replace(CLOSE_TAG, '').trim().length > 0 ||
+          nextBuffer.trim().length > 0 ||
+          Boolean(activeCodeBlock);
+        if (!hasAnyModelContent && !request.signal?.aborted) {
+          throw new Error(`EMPTY_MODEL_RESPONSE: ${attempt.model} completed without answer text.`);
         }
 
         completedStream = true;
@@ -1754,9 +1845,11 @@ export async function runClavionStream(
         const isModelCapabilityRetryable =
           rawErrMsg.includes('NOT_FOUND') ||
           rawErrMsg.includes('GOOGLE_SEARCH') ||
-          rawErrMsg.includes('THINKING LEVEL IS NOT SUPPORTED');
+          rawErrMsg.includes('THINKING LEVEL IS NOT SUPPORTED') ||
+          rawErrMsg.includes('EMPTY_MODEL_RESPONSE');
+        const hasEmittedAnswerText = fullAnswer.trim().length > 0 || Boolean(activeCodeBlock);
         const canRetryOrFallback =
-          !emittedAnyOutput &&
+          !hasEmittedAnswerText &&
           !request.signal?.aborted &&
           i < attempts.length - 1 &&
           (isTransientGeminiError(err) || isModelCapabilityRetryable);

@@ -249,7 +249,7 @@ export function MessageItem({
   if (message.role === 'user') {
     return (
       <div className="group flex flex-col items-end">
-        <div className="max-w-[90%] sm:max-w-[78%] rounded-2xl bg-[var(--clavion-surface-subtle)] border border-[var(--clavion-border)] px-4 py-3 text-[15px] leading-relaxed text-[var(--clavion-ink)]">
+        <div className="max-w-[90%] sm:max-w-[78%] rounded-3xl bg-[var(--clavion-surface-subtle)] border border-[var(--clavion-border)] px-4 py-2.5 text-[15px] leading-relaxed text-[var(--clavion-ink)]">
           {message.attachments.length > 0 && (
             <div className="flex flex-wrap gap-2 mb-2.5">
               {message.attachments.map((att, idx) => (
@@ -378,12 +378,29 @@ export function MessageItem({
         </div>
 
         {isStreaming && !message.content && (
-          <ActivityTimeline
-            stages={streamingStages}
-            activeStage={streamingStage}
-            hasStreamingText={Boolean(message.content)}
-            startedAtMs={streamingStartedAtMs || message.createdAtMs}
-          />
+          streamingStages.length <= 1 ? (
+            <div
+              className="inline-flex items-center gap-2.5 py-1 text-xs text-[var(--clavion-ink-muted)]"
+              aria-live="polite"
+            >
+              <span
+                className="w-2.5 h-2.5 rounded-full bg-[var(--clavion-ink)] animate-pulse shrink-0"
+                aria-hidden="true"
+              />
+              <span>
+                {streamingStage && streamingStage !== 'Understanding request'
+                  ? streamingStage
+                  : 'Thinking…'}
+              </span>
+            </div>
+          ) : (
+            <ActivityTimeline
+              stages={streamingStages}
+              activeStage={streamingStage}
+              hasStreamingText={Boolean(message.content)}
+              startedAtMs={streamingStartedAtMs || message.createdAtMs}
+            />
+          )
         )}
 
         {message.toolSteps && message.toolSteps.length > 0 && (
@@ -583,7 +600,7 @@ export function MessageItem({
             <button
               type="button"
               onClick={handleCopy}
-              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
             >
               {copied ? (
                 <>
@@ -602,7 +619,7 @@ export function MessageItem({
               type="button"
               onClick={handleToggleSpeak}
               disabled={audioLoading || podcastLoading}
-              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
             >
               {audioPlaying ? (
                 <>
@@ -621,7 +638,7 @@ export function MessageItem({
               type="button"
               onClick={handleTogglePodcast}
               disabled={podcastLoading || audioLoading}
-              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
               title="Generate a 2-speaker conversational audio overview"
             >
               {podcastPlaying ? (
@@ -641,7 +658,7 @@ export function MessageItem({
               type="button"
               onClick={() => void handleRunAudit()}
               disabled={auditLoading}
-              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
               title="Run calibrated factuality & completeness check"
             >
               <ShieldCheck className="w-3.5 h-3.5" />
@@ -660,7 +677,7 @@ export function MessageItem({
                     language: 'markdown',
                   })
                 }
-                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
                 title="Open full response in interactive Canvas to edit or download"
               >
                 <PanelRightOpen className="w-3.5 h-3.5" />
@@ -672,7 +689,7 @@ export function MessageItem({
               <button
                 type="button"
                 onClick={() => onRegenerateAssistant(message.id)}
-                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Regenerate</span>

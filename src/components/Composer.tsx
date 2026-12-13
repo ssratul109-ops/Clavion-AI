@@ -665,7 +665,7 @@ export function Composer({
   const ActiveToolIcon = activeToolObj.icon;
 
   return (
-    <div className="shrink-0 px-3 sm:px-6 pb-2.5 sm:pb-3.5 pt-1.5 bg-[var(--clavion-bg)]">
+    <div className="shrink-0 px-2.5 sm:px-6 pb-2 sm:pb-3.5 pt-1.5 bg-[var(--clavion-bg)]">
       <div className="max-w-[760px] mx-auto space-y-1.5">
         <div
           onDragOver={(e) => {

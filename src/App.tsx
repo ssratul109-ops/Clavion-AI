@@ -1,4 +1,5 @@
 import {
+  ArrowDown,
   Brain,
   Check,
   ChevronDown,
@@ -94,6 +95,7 @@ interface RetryContext {
   isNewConversation: boolean;
   currentMessageCount: number;
   isTemporary?: boolean;
+  preSyncPromise?: Promise<void>;
 }
 
 function extractPrimaryCanvasArtifact(markdown: string, msgId: string): ArtifactItem | null {
@@ -170,6 +172,24 @@ function writeJsonStorage(key: string, value: unknown): void {
   } catch {
     // Ignore storage quota restrictions
   }
+}
+
+function formatUserFacingError(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  if (!raw) return fallback;
+  if (raw.startsWith('{') && raw.includes('"operationType"')) {
+    try {
+      const parsed = JSON.parse(raw) as { error?: string };
+      const inner = (parsed.error || '').trim();
+      if (/insufficient permissions|permission-denied/i.test(inner)) {
+        return 'Cloud sync permission unavailable. Your messages remain saved locally on this device.';
+      }
+      if (inner) return inner;
+    } catch {
+      // Fall through to raw string handling
+    }
+  }
+  return raw;
 }
 
 const MODE_LABELS: Record<IntelligenceMode, string> = {
@@ -367,6 +387,8 @@ export default function App() {
       : {},
   );
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [creatingCloudConvId, setCreatingCloudConvId] = useState<string | null>(null);
+  const [unpersistedCloudConvIds, setUnpersistedCloudConvIds] = useState<Set<string>>(() => new Set());
 
   // Memories (cloud when signed in, persisted localStorage when guest)
   const [cloudMemories, setCloudMemories] = useState<MemoryItemRecord[]>([]);
@@ -383,7 +405,9 @@ export default function App() {
   const [streamError, setStreamError] = useState<string | null>(null);
   const [lastRetryContext, setLastRetryContext] = useState<RetryContext | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const mainScrollRef = useRef<HTMLElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
 
   // Sync profile preferences when signed in (preserve local golden theme when Firestore stores light)
   useEffect(() => {
@@ -545,14 +569,14 @@ export default function App() {
         setLoadingConversations(false);
       },
       (err) => {
-        setStreamError(err.message);
+        setStreamError(formatUserFacingError(err, 'Unable to load cloud conversations.'));
         setLoadingConversations(false);
       },
     );
     const unsubMems = subscribeMemories(
       user.uid,
       (items) => setCloudMemories(items),
-      (err) => setStreamError(err.message),
+      (err) => setStreamError(formatUserFacingError(err, 'Unable to load saved memories.')),
     );
 
     return () => {
@@ -561,10 +585,17 @@ export default function App() {
     };
   }, [authReady, user]);
 
-  // Subscribe to Firestore messages for active conversation
+  // Subscribe to Firestore messages for active conversation (wait while initial cloud doc is being created)
   useEffect(() => {
     if (!authReady || !user || !activeConversationId) {
       setCloudMessages([]);
+      setLoadingMessages(false);
+      return;
+    }
+    if (
+      activeConversationId === creatingCloudConvId ||
+      unpersistedCloudConvIds.has(activeConversationId)
+    ) {
       setLoadingMessages(false);
       return;
     }
@@ -577,12 +608,12 @@ export default function App() {
         setLoadingMessages(false);
       },
       (err) => {
-        setStreamError(err.message);
+        setStreamError(formatUserFacingError(err, 'Unable to sync conversation messages.'));
         setLoadingMessages(false);
       },
     );
     return unsub;
-  }, [authReady, user, activeConversationId]);
+  }, [authReady, user, activeConversationId, creatingCloudConvId, unpersistedCloudConvIds]);
 
   const conversations = useMemo(() => {
     if (!user) return localConversations;
@@ -670,13 +701,20 @@ export default function App() {
   ]);
 
   useEffect(() => {
-    if (displayedMessages.length > 0) {
+    if (displayedMessages.length > 0 && !showScrollBottom) {
       messagesEndRef.current?.scrollIntoView({
         behavior: streamingMessage ? 'auto' : 'smooth',
         block: 'end',
       });
     }
-  }, [displayedMessages.length, streamingMessage?.content]);
+  }, [displayedMessages.length, streamingMessage?.content, showScrollBottom]);
+
+  const handleMainScroll = () => {
+    const el = mainScrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setShowScrollBottom(distanceFromBottom > 140);
+  };
 
   const selectTheme = (next: ThemePreference) => {
     setThemePref(next);
@@ -742,6 +780,9 @@ export default function App() {
       }
 
       if (user) {
+        if (params.preSyncPromise) {
+          await params.preSyncPromise;
+        }
         // Always buffer locally first so completed assistant output never vanishes even if Firestore sync lags
         setPendingCloudMessages((prev) => {
           const list = prev[params.convId] || [];
@@ -1153,7 +1194,7 @@ export default function App() {
             });
           }
         } else {
-          setStreamError(err instanceof Error ? err.message : 'Unable to complete response.');
+          setStreamError(formatUserFacingError(err, 'Unable to complete response.'));
         }
       } finally {
         if (rafScheduledId !== null) {
@@ -1229,18 +1270,21 @@ export default function App() {
     const existingHistory = isNew ? [] : displayedMessages;
 
     try {
+      let preSyncPromise: Promise<void> | undefined;
+      let newConvTitle = '';
+
       if (!convId) {
         convId = generateRecordId('conv');
         if (activeProjectId) {
           const targetConvId = convId;
           setConvProjectMap((prev) => ({ ...prev, [targetConvId]: activeProjectId }));
         }
-        const initialTitle = prompt.slice(0, 60);
+        newConvTitle = prompt.slice(0, 60);
         const now = Date.now();
         const convRecord: ConversationRecord = {
           id: convId,
           userId: user ? user.uid : 'guest',
-          title: initialTitle,
+          title: newConvTitle,
           mode: activeMode,
           pinned: false,
           messageCount: 1,
@@ -1250,13 +1294,8 @@ export default function App() {
         };
 
         if (user) {
+          setCreatingCloudConvId(convId);
           setPendingCloudConvs((prev) => [convRecord, ...prev]);
-          try {
-            // Create parent conversation BEFORE activating Firestore message subscription
-            await createConversation(user.uid, convId, initialTitle, activeMode);
-          } catch (err) {
-            console.error('Conversation cloud create fallback:', err);
-          }
           setActiveConversationId(convId);
         } else {
           setLocalConversations((prev) => [convRecord, ...prev]);
@@ -1265,27 +1304,48 @@ export default function App() {
       }
 
       if (user) {
+        const targetConvId = convId!;
         setPendingCloudMessages((prev) => ({
           ...prev,
-          [convId!]: [...(prev[convId!] || []), userMsg],
+          [targetConvId]: [...(prev[targetConvId] || []), userMsg],
         }));
-        try {
-          await createChatMessage(user.uid, convId!, {
-            id: userMsgId,
-            role: 'user',
-            content: prompt,
-            mode: activeMode,
-            attachments: attachmentMeta,
-          });
-        } catch (err) {
-          console.error('User message cloud create fallback:', err);
-        }
+
+        // Run Firestore writes concurrently in background so /api/chat/stream starts at t=0ms
+        preSyncPromise = (async () => {
+          try {
+            if (isNew) {
+              try {
+                await createConversation(user.uid, targetConvId, newConvTitle, activeMode);
+              } catch (convErr) {
+                setUnpersistedCloudConvIds((prev) => {
+                  const next = new Set(prev);
+                  next.add(targetConvId);
+                  return next;
+                });
+                throw convErr;
+              } finally {
+                setCreatingCloudConvId((prev) => (prev === targetConvId ? null : prev));
+              }
+            }
+            await createChatMessage(user.uid, targetConvId, {
+              id: userMsgId,
+              role: 'user',
+              content: prompt,
+              mode: activeMode,
+              attachments: attachmentMeta,
+            });
+          } catch (err) {
+            console.error('Cloud pre-sync warning (preserved locally):', err);
+          }
+        })();
       } else {
         setLocalMessagesByConv((prev) => ({
           ...prev,
           [convId!]: [...(prev[convId!] || []), userMsg],
         }));
       }
+
+      setShowScrollBottom(false);
 
       await streamAssistantTurn({
         convId: convId!,
@@ -1295,9 +1355,10 @@ export default function App() {
         selectedMode: activeMode,
         isNewConversation: isNew,
         currentMessageCount: existingHistory.length + 2,
+        preSyncPromise,
       });
     } catch (err) {
-      setStreamError(err instanceof Error ? err.message : 'Unable to send message.');
+      setStreamError(formatUserFacingError(err, 'Unable to send message.'));
     }
   };
 
@@ -1330,14 +1391,28 @@ export default function App() {
     const trailingMessages = displayedMessages.slice(idx + 1);
 
     try {
+      let preSyncPromise: Promise<void> | undefined;
       if (user) {
-        await updateChatMessage(activeConversationId, messageId, {
-          content: updatedContent,
-          mode,
-        });
-        for (const msg of trailingMessages) {
-          await deleteChatMessage(activeConversationId, msg.id);
-        }
+        setPendingCloudMessages((prev) => ({
+          ...prev,
+          [activeConversationId]: [
+            ...historyBefore,
+            { ...displayedMessages[idx], content: updatedContent, mode },
+          ],
+        }));
+        preSyncPromise = (async () => {
+          try {
+            await Promise.all([
+              updateChatMessage(activeConversationId, messageId, {
+                content: updatedContent,
+                mode,
+              }),
+              ...trailingMessages.map((msg) => deleteChatMessage(activeConversationId, msg.id)),
+            ]);
+          } catch (err) {
+            console.error('Edit sync warning:', err);
+          }
+        })();
       } else {
         setLocalMessagesByConv((prev) => ({
           ...prev,
@@ -1356,9 +1431,10 @@ export default function App() {
         selectedMode: mode,
         isNewConversation: false,
         currentMessageCount: historyBefore.length + 2,
+        preSyncPromise,
       });
     } catch (err) {
-      setStreamError(err instanceof Error ? err.message : 'Unable to re-run edited message.');
+      setStreamError(formatUserFacingError(err, 'Unable to re-run edited message.'));
     }
   };
 
@@ -1403,7 +1479,7 @@ export default function App() {
         );
       }
     } catch (err) {
-      setStreamError(err instanceof Error ? err.message : 'Unable to rename conversation.');
+      setStreamError(formatUserFacingError(err, 'Unable to rename conversation.'));
     }
   };
 
@@ -1420,12 +1496,15 @@ export default function App() {
         );
       }
     } catch (err) {
-      setStreamError(err instanceof Error ? err.message : 'Unable to update pin status.');
+      setStreamError(formatUserFacingError(err, 'Unable to update pin status.'));
     }
   };
 
   const handleDeleteConversation = async (id: string) => {
     try {
+      if (creatingCloudConvId === id) {
+        setCreatingCloudConvId(null);
+      }
       if (activeConversationId === id) {
         setActiveConversationId(null);
       }
@@ -1452,7 +1531,7 @@ export default function App() {
         });
       }
     } catch (err) {
-      setStreamError(err instanceof Error ? err.message : 'Unable to delete conversation.');
+      setStreamError(formatUserFacingError(err, 'Unable to delete conversation.'));
     }
   };
 
@@ -1476,7 +1555,7 @@ export default function App() {
         ]);
       }
     } catch (err) {
-      setStreamError(err instanceof Error ? err.message : 'Unable to save memory.');
+      setStreamError(formatUserFacingError(err, 'Unable to save memory.'));
     }
   };
 
@@ -1493,7 +1572,7 @@ export default function App() {
         );
       }
     } catch (err) {
-      setStreamError(err instanceof Error ? err.message : 'Unable to update memory.');
+      setStreamError(formatUserFacingError(err, 'Unable to update memory.'));
     }
   };
 
@@ -1505,7 +1584,7 @@ export default function App() {
         setLocalMemories((prev) => prev.filter((m) => m.id !== id));
       }
     } catch (err) {
-      setStreamError(err instanceof Error ? err.message : 'Unable to delete memory.');
+      setStreamError(formatUserFacingError(err, 'Unable to delete memory.'));
     }
   };
 
@@ -1660,20 +1739,20 @@ export default function App() {
 
       <div className="flex-1 flex flex-col min-w-0 min-h-0 clavion-ambient-backdrop">
         {/* Clean Solid Top Workspace Header */}
-        <header className="h-[52px] shrink-0 flex items-center justify-between gap-4 px-4 sm:px-6 border-b border-[var(--clavion-border)] bg-[var(--clavion-bg)]">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="h-[52px] shrink-0 flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-6 border-b border-[var(--clavion-border)] bg-[var(--clavion-bg)]">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             {!sidebarOpen && (
               <button
                 type="button"
                 onClick={() => setSidebarOpen(true)}
-                className="p-2 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
+                className="p-2 min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer shrink-0"
                 aria-label="Open sidebar"
               >
                 <Menu className="w-4 h-4" />
               </button>
             )}
-            <div className="flex items-center gap-2.5 min-w-0">
-              {!sidebarOpen && <ClavionLogo size={24} />}
+            <div className="flex items-center gap-2 min-w-0">
+              {!sidebarOpen && <ClavionLogo size={22} />}
               <span className="font-display text-sm sm:text-[15px] font-semibold tracking-tight text-[var(--clavion-ink)] truncate">
                 {isTemporaryChat
                   ? 'Temporary Chat'
@@ -1686,7 +1765,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <PWAInstallButton variant="header" />
             <div className="relative" ref={themeMenuRef}>
               <button
@@ -1775,7 +1854,7 @@ export default function App() {
             <button
               type="button"
               onClick={handleNewChat}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 min-h-[38px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
               <span>New chat</span>
@@ -1785,8 +1864,12 @@ export default function App() {
 
         {/* Main Conversation + Optional Side-by-Side Interactive Canvas */}
         <div className="flex-1 min-h-0 flex overflow-hidden">
-          <div className="flex-1 min-w-0 min-h-0 flex flex-col">
-            <main className="flex-1 min-h-0 overflow-y-auto">
+          <div className="relative flex-1 min-w-0 min-h-0 flex flex-col">
+            <main
+              ref={mainScrollRef}
+              onScroll={handleMainScroll}
+              className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain"
+            >
               {authError && (
                 <div className="max-w-[760px] mx-auto px-4 pt-4">
                   <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border border-[var(--clavion-warning-border)] bg-[var(--clavion-warning-bg)] text-xs text-[var(--clavion-warning-ink)]">
@@ -1927,6 +2010,24 @@ export default function App() {
                 </div>
               )}
             </main>
+
+            {displayedMessages.length > 0 && showScrollBottom && (
+              <div className="pointer-events-none sticky bottom-2 z-20 flex justify-center -mt-11 mb-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowScrollBottom(false);
+                    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+                  }}
+                  aria-label="Scroll to latest message"
+                  title="Jump to bottom"
+                  style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
+                  className="pointer-events-auto w-9 h-9 rounded-full border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface-elevated)] hover:border-[var(--clavion-accent)] text-[var(--clavion-ink)] flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
+                >
+                  <ArrowDown className="w-4 h-4" />
+                </button>
+              </div>
+            )}
 
             <Composer
               mode={mode}

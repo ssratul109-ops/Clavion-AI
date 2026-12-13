@@ -28,6 +28,16 @@ export const CLAVION_FALLBACK_MODELS = {
       'gemma-4-31b-it',
     ]),
   ),
+  fastChain: Array.from(
+    new Set([
+      'gemini-3.1-flash-lite',
+      'gemini-3.6-flash',
+      'gemini-3.5-flash',
+      'gemini-3.8-flash',
+      CLAVION_MODELS.primary,
+      'gemma-4-31b-it',
+    ]),
+  ),
   liteChain: Array.from(
     new Set([
       CLAVION_MODELS.lite,
@@ -44,12 +54,18 @@ export const CLAVION_FALLBACK_MODELS = {
   ],
 } as const;
 
+const MINIMAL_THINKING_SUPPORTED_MODELS = new Set([
+  'gemini-3.6-flash',
+  'gemini-3.5-flash',
+  'gemini-3.1-flash-lite',
+]);
+
 export function clampThinkingLevelForModel(model: string, level: ThinkingLevel): ThinkingLevel {
   const isGemini4 = model.startsWith('gemini-4-');
   if (!isGemini4 && level === ThinkingLevel.XHIGH) {
     return ThinkingLevel.HIGH;
   }
-  if (isGemini4 && level === ThinkingLevel.MINIMAL) {
+  if (level === ThinkingLevel.MINIMAL && !MINIMAL_THINKING_SUPPORTED_MODELS.has(model)) {
     return ThinkingLevel.LOW;
   }
   return level;
