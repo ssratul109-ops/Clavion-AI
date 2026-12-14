@@ -307,36 +307,6 @@
   animation: clavion-caret 1s steps(1, end) infinite;
 }
 
-@keyframes clavion-4d-burst {
-  0% {
-    transform: translate(-50%, -50%) scale(0.45);
-    opacity: 0.9;
-  }
-  100% {
-    transform: translate(-50%, -50%) scale(2.15);
-    opacity: 0;
-  }
-}
-
-.clavion-4d-burst {
-  animation: clavion-4d-burst 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-@keyframes clavion-wing-flutter {
-  0%,
-  100% {
-    transform: scaleX(1);
-  }
-  50% {
-    transform: scaleX(0.74);
-  }
-}
-
-.clavion-wing-flutter {
-  animation: clavion-wing-flutter 1.6s ease-in-out infinite;
-  transform-origin: center;
-}
-
 /* Subtle editorial scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
