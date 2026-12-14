@@ -6,11 +6,21 @@ interface PWAInstallButtonProps {
   variant?: 'header' | 'settings' | 'banner';
 }
 
-const BANNER_DISMISSED_KEY = 'clavion_pwa_banner_dismissed_v1';
+const BANNER_DISMISSED_KEY = 'clavion_pwa_banner_dismissed_v2';
 
 export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) {
-  const { isInstallable, isInstalled, isIOS, isAndroid, isMobile, isInIframe, install } =
-    usePWAInstall();
+  const {
+    isInstallable,
+    isInstalled,
+    isIOS,
+    isAndroid,
+    isMobile,
+    isInIframe,
+    isWebView,
+    isProtectedPreviewHost,
+    androidChromeIntentUrl,
+    install,
+  } = usePWAInstall();
   const [showGuideModal, setShowGuideModal] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(() => {
     try {
@@ -42,8 +52,9 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
   };
 
   if (variant === 'banner') {
+    const needsChromeBreakout = isAndroid && (isInIframe || isWebView);
     const shouldShowBanner =
-      !isInstalled && !bannerDismissed && (isInstallable || (isMobile && (isInIframe || isIOS || isAndroid)));
+      !isInstalled && !bannerDismissed && (isInstallable || (isMobile && (isInIframe || isWebView || isIOS || isAndroid)));
     if (!shouldShowBanner) return null;
 
     const currentUrl = typeof window !== 'undefined' ? window.location.href : '/';
@@ -54,22 +65,22 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
           role="region"
           aria-label="Install Clavion mobile app"
           style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
-          className="fixed top-[60px] right-3 left-3 sm:left-auto sm:right-6 sm:max-w-sm z-40 flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-2xl border border-[var(--clavion-accent)]/40 bg-[var(--clavion-surface-elevated)] text-xs"
+          className="fixed top-[58px] right-3 left-3 sm:left-auto sm:right-6 sm:max-w-sm z-40 flex items-center justify-between gap-2.5 px-3 py-2 rounded-2xl border border-[var(--clavion-accent)]/40 bg-[var(--clavion-surface-elevated)] text-xs"
         >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-[var(--clavion-accent-soft)] flex items-center justify-center shrink-0">
-              <Smartphone className="w-4 h-4 text-[var(--clavion-accent-ink)]" />
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-xl bg-[var(--clavion-accent-soft)] flex items-center justify-center shrink-0">
+              <Smartphone className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
             </div>
             <div className="min-w-0">
-              <div className="font-semibold text-[var(--clavion-ink)] truncate">Clavion Mobile App</div>
+              <div className="font-semibold text-[var(--clavion-ink)] truncate">Clavion Phone App</div>
               <div className="text-[11px] text-[var(--clavion-ink-muted)] truncate">
                 {isInstallable
-                  ? 'Tap once to install on your device'
-                  : isInIframe
-                    ? 'Open direct tab to install in 1 tap'
+                  ? 'Tap Install for 1-click home screen app'
+                  : needsChromeBreakout
+                    ? 'Open in Chrome to enable install'
                     : isIOS
                       ? 'Add to iPhone Home Screen'
-                      : 'Install for full-screen mobile access'}
+                      : 'Install from Chrome menu (⋮)'}
               </div>
             </div>
           </div>
@@ -84,6 +95,15 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
                 <Download className="w-3.5 h-3.5" />
                 <span>Install</span>
               </button>
+            ) : needsChromeBreakout ? (
+              <a
+                href={androidChromeIntentUrl}
+                data-testid="open-in-chrome-btn"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl font-medium bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] transition-colors"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Chrome</span>
+              </a>
             ) : isInIframe ? (
               <a
                 href={currentUrl}
@@ -101,7 +121,7 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl font-medium bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] transition-colors cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>Install</span>
+                <span>Guide</span>
               </button>
             )}
 
@@ -121,6 +141,9 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
             isIOS={isIOS}
             isAndroid={isAndroid}
             isInIframe={isInIframe}
+            isWebView={isWebView}
+            isProtectedPreviewHost={isProtectedPreviewHost}
+            androidChromeIntentUrl={androidChromeIntentUrl}
             onClose={() => setShowGuideModal(false)}
           />
         )}
@@ -141,11 +164,13 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
               ? 'Running in installed standalone app mode.'
               : isInstallable
                 ? 'Ready for 1-click install onto your phone or desktop home screen.'
-                : isInIframe
-                  ? 'Open this app in a full browser tab to enable 1-click phone installation.'
-                  : isIOS
-                    ? 'In Safari, tap Share and choose "Add to Home Screen" for full-screen mobile use.'
-                    : 'Install as a full-screen mobile or desktop app directly from Chrome, Edge, or Safari.'}
+                : isAndroid && (isInIframe || isWebView)
+                  ? 'Open directly in Google Chrome using the button to unlock phone installation.'
+                  : isInIframe
+                    ? 'Open this app in a full browser tab to enable phone installation.'
+                    : isIOS
+                      ? 'In Safari, tap Share and choose "Add to Home Screen" for full-screen mobile use.'
+                      : 'Install to your home screen via Chrome menu (⋮ → Add to home screen).'}
           </p>
         </div>
 
@@ -170,6 +195,9 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
             isIOS={isIOS}
             isAndroid={isAndroid}
             isInIframe={isInIframe}
+            isWebView={isWebView}
+            isProtectedPreviewHost={isProtectedPreviewHost}
+            androidChromeIntentUrl={androidChromeIntentUrl}
             onClose={() => setShowGuideModal(false)}
           />
         )}
@@ -205,6 +233,9 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
           isIOS={isIOS}
           isAndroid={isAndroid}
           isInIframe={isInIframe}
+          isWebView={isWebView}
+          isProtectedPreviewHost={isProtectedPreviewHost}
+          androidChromeIntentUrl={androidChromeIntentUrl}
           onClose={() => setShowGuideModal(false)}
         />
       )}
@@ -216,11 +247,17 @@ function GuideModal({
   isIOS,
   isAndroid,
   isInIframe,
+  isWebView,
+  isProtectedPreviewHost,
+  androidChromeIntentUrl,
   onClose,
 }: {
   isIOS: boolean;
   isAndroid: boolean;
   isInIframe: boolean;
+  isWebView: boolean;
+  isProtectedPreviewHost: boolean;
+  androidChromeIntentUrl: string;
   onClose: () => void;
 }) {
   const [copiedUrl, setCopiedUrl] = useState(false);
@@ -289,26 +326,31 @@ function GuideModal({
           </button>
         </div>
 
-        {isInIframe && appUrl && (
+        {(isInIframe || isWebView) && appUrl && (
           <div className="rounded-xl border border-[var(--clavion-accent)]/40 bg-[var(--clavion-accent-soft)] p-3 space-y-2">
             <p className="text-xs text-[var(--clavion-ink)] leading-relaxed">
-              This preview is running inside an embedded frame, so your phone browser hides the native 1-click install button. Open it directly in a browser tab to install in 1 tap:
+              {isAndroid
+                ? 'You are viewing inside an in-app browser or preview frame, which blocks phone installation. Tap below to break out directly into Google Chrome:'
+                : 'This preview is inside an embedded frame, so the browser hides native installation. Open directly in a browser tab:'}
             </p>
             <a
-              href={appUrl}
-              target="_blank"
-              rel="noopener noreferrer"
+              href={isAndroid ? androidChromeIntentUrl : appUrl}
+              target={isAndroid ? undefined : '_blank'}
+              rel={isAndroid ? undefined : 'noopener noreferrer'}
               className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-semibold bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] transition-colors"
             >
               <ExternalLink className="w-3.5 h-3.5" />
-              <span>Open in Browser to Install</span>
+              <span>{isAndroid ? 'Open in Google Chrome' : 'Open in Browser to Install'}</span>
             </a>
           </div>
         )}
 
-        <p className="text-xs text-[var(--clavion-ink-muted)] leading-relaxed">
-          Install Clavion as a standalone full-screen app on Android, iOS, or Desktop with offline cache &amp; home-screen shortcuts.
-        </p>
+        {isProtectedPreviewHost && (
+          <div className="rounded-xl border border-[var(--clavion-warning-border)] bg-[var(--clavion-warning-bg)] p-3 text-[11.5px] text-[var(--clavion-warning-ink)] leading-relaxed">
+            <strong>Why 1-tap APK install pauses on preview URLs:</strong> AI Studio preview links sit behind Google login, which prevents Google Play WebAPK from fetching icons anonymously. You can still add it right now in Chrome via{' '}
+            <strong>⋮ &rarr; Add to home screen &rarr; Install</strong>, or deploy publicly without login for automatic 1-tap install.
+          </div>
+        )}
 
         {isIOS ? (
           <ol className="space-y-2.5 text-xs text-[var(--clavion-ink-muted)] leading-relaxed list-decimal list-inside">
@@ -329,14 +371,15 @@ function GuideModal({
         ) : (
           <ol className="space-y-2.5 text-xs text-[var(--clavion-ink-muted)] leading-relaxed list-decimal list-inside">
             <li>
-              Open this URL in{' '}
-              <strong className="text-[var(--clavion-ink)]">{isAndroid ? 'Android Chrome' : 'Chrome or Edge'}</strong> (outside preview frames).
+              Open this URL directly in{' '}
+              <strong className="text-[var(--clavion-ink)]">{isAndroid ? 'Google Chrome' : 'Chrome or Edge'}</strong>.
             </li>
             <li>
-              Tap the <strong className="text-[var(--clavion-ink)]">Install</strong> button or browser menu (<strong className="text-[var(--clavion-ink)]">⋮</strong>).
+              Tap browser menu (<strong className="text-[var(--clavion-ink)]">⋮</strong>) in the top right corner.
             </li>
             <li>
-              Tap <strong className="text-[var(--clavion-ink)]">Add to home screen</strong> &rarr; <strong className="text-[var(--clavion-ink)]">Install</strong>.
+              Tap <strong className="text-[var(--clavion-ink)]">Add to home screen</strong> &rarr;{' '}
+              <strong className="text-[var(--clavion-ink)]">Install</strong> (or <strong className="text-[var(--clavion-ink)]">Create shortcut</strong>).
             </li>
           </ol>
         )}

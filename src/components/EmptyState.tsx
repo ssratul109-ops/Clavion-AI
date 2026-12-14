@@ -1,10 +1,10 @@
-import { ArrowUpRight, BookOpen, Code2, Compass, Cpu, Feather, Palette } from 'lucide-react';
+import { ArrowUpRight, BookOpen, Box, Code2, Compass, Cpu, Feather, Palette, RotateCcw } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import type { IntelligenceMode } from '../types/clavion';
 import { IntelligenceOrb } from './IntelligenceOrb';
 
 type ShortcutCategory = 'all' | 'research' | 'coding' | 'analysis' | 'writing';
-export type ClavionPillarId = 'brain' | 'research' | 'studio' | 'code';
+export type ClavionPillarId = 'brain' | 'research' | 'studio' | 'code' | 'spatial_4d';
 
 interface StarterPrompt {
   category: Exclude<ShortcutCategory, 'all'>;
@@ -99,6 +99,7 @@ const CLAVION_PILLARS: Array<{
   { id: 'research', label: 'Clavion Research', title: 'Live Google Search & multi-wave research', icon: Compass },
   { id: 'studio', label: 'Clavion Studio', title: 'Visual generator, image enhancer & audio overview', icon: Palette },
   { id: 'code', label: 'Clavion Code', title: 'Full-stack coding & live Canvas workspace', icon: Code2 },
+  { id: 'spatial_4d', label: '4D Studio', title: 'Interactive 4D Tesseract hyper-plane workspace', icon: Box },
 ];
 
 interface EmptyStateProps {
@@ -107,6 +108,11 @@ interface EmptyStateProps {
   activeMemoryCount: number;
   activeProjectName?: string;
   isTemporaryChat?: boolean;
+  floatingCount?: number;
+  floatingVisible?: boolean;
+  onCoreTap?: () => void;
+  onToggleFloating?: () => void;
+  onResetFloating?: () => void;
   onSelectStarter: (prompt: string, mode: IntelligenceMode) => void;
   onSelectPillar?: (pillar: ClavionPillarId) => void;
 }
@@ -117,6 +123,11 @@ export function EmptyState({
   activeMemoryCount,
   activeProjectName,
   isTemporaryChat = false,
+  floatingCount = 0,
+  floatingVisible = true,
+  onCoreTap,
+  onToggleFloating,
+  onResetFloating,
   onSelectStarter,
   onSelectPillar,
 }: EmptyStateProps) {
@@ -141,13 +152,13 @@ export function EmptyState({
   };
 
   return (
-    <div className="clavion-home-shell min-h-full w-full flex flex-col px-4 sm:px-6">
+    <div className="clavion-home-shell relative z-10 min-h-full w-full flex flex-col px-4 sm:px-6">
       <div className="clavion-home-stack my-auto max-w-[760px] w-full mx-auto flex flex-col">
         <div className="clavion-home-hero flex flex-col items-center text-center">
-          <IntelligenceOrb mode={activeMode} />
+          <IntelligenceOrb mode={activeMode} onCoreTap={onCoreTap} />
 
           <div className="text-[10.5px] sm:text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--clavion-accent-ink)]">
-            Clavion AI · One AI. Infinite Possibilities.
+            Clavion 4D · One AI. Infinite Possibilities.
           </div>
 
           <h1
@@ -160,7 +171,7 @@ export function EmptyState({
           </h1>
 
           <p className="clavion-home-subtitle text-[var(--clavion-ink-muted)] max-w-xl mx-auto">
-            An intelligent workspace powered by Clavion Brain, Research, Studio, and Code.
+            An enchanting 4D sanctuary powered by Clavion Brain, Research, Studio, and Code.
           </p>
 
           <div
@@ -175,13 +186,41 @@ export function EmptyState({
                   type="button"
                   onClick={() => handlePillarClick(pillar.id)}
                   title={pillar.title}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] border border-transparent hover:border-[var(--clavion-border)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg text-[11px] sm:text-[11.5px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] border border-transparent hover:border-[var(--clavion-border)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Icon className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
                   <span>{pillar.label}</span>
                 </button>
               );
             })}
+
+            {onToggleFloating && (
+              <button
+                type="button"
+                onClick={onToggleFloating}
+                data-testid="toggle-4d-cores-btn"
+                title="Toggle floating click-to-multiply Clavion 4D Cores"
+                className={`hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+                  floatingVisible
+                    ? 'border-[var(--clavion-accent)]/40 bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                    : 'border-[var(--clavion-border)] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)]'
+                }`}
+              >
+                <span>{floatingVisible ? `4D ×${floatingCount}` : '4D Off'}</span>
+              </button>
+            )}
+
+            {floatingVisible && floatingCount > 3 && onResetFloating && (
+              <button
+                type="button"
+                onClick={onResetFloating}
+                aria-label="Reset floating 4D cores"
+                title="Reset floating 4D cores"
+                className="hidden sm:inline-flex p-1 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+              </button>
+            )}
           </div>
 
           {(isTemporaryChat || activeProjectName || activeMemoryCount > 0) && (

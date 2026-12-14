@@ -15,6 +15,8 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { ClavionLogo } from './components/ClavionLogo';
 import { Composer } from './components/Composer';
 import { EmptyState, type ClavionPillarId } from './components/EmptyState';
+import { FloatingClavion4DField, type SpawnCommand } from './components/FloatingClavion4DField';
+import { Garden4DBackdrop } from './components/Garden4DBackdrop';
 import { MessageItem } from './components/MessageItem';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -80,6 +82,9 @@ const LazyProjectModal = lazy(() =>
 );
 const LazyShareModal = lazy(() =>
   import('./components/ShareModal').then((mod) => ({ default: mod.ShareModal })),
+);
+const LazyFourDStudioModal = lazy(() =>
+  import('./components/FourDStudioModal').then((mod) => ({ default: mod.FourDStudioModal })),
 );
 const LazyAdminDashboard = lazy(() =>
   import('./admin/AdminDashboard').then((mod) => ({ default: mod.AdminDashboard })),
@@ -327,10 +332,21 @@ export default function App() {
   const [workbenchInitialTab, setWorkbenchInitialTab] = useState<LabTab>('deep_research');
   const [projectModalOpen, setProjectModalOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [fourDStudioOpen, setFourDStudioOpen] = useState(false);
+  const [garden4DVisible, setGarden4DVisible] = useState(true);
+  const [floating4DVisible, setFloating4DVisible] = useState(true);
+  const [floating4DCount, setFloating4DCount] = useState(4);
+  const [spawn4DCommand, setSpawn4DCommand] = useState<SpawnCommand | null>(null);
+  const [reset4DToken, setReset4DToken] = useState(0);
   const [activeArtifact, setActiveArtifact] = useState<ArtifactItem | null>(null);
   const [followUpsByMsgId, setFollowUpsByMsgId] = useState<Record<string, string[]>>({});
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const themeMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const triggerSpawn4DCores = useCallback((amount: number) => {
+    setFloating4DVisible(true);
+    setSpawn4DCommand({ id: Date.now() + Math.random(), amount });
+  }, []);
 
   // Projects, Workspaces & Temporary Chat state
   const [projects, setProjects] = useState<ProjectWorkspace[]>(() =>
@@ -1690,6 +1706,8 @@ export default function App() {
       setWorkbenchOpen(true);
     } else if (pillar === 'code') {
       setMode('expert');
+    } else if (pillar === 'spatial_4d') {
+      setFourDStudioOpen(true);
     }
   };
 
@@ -1737,9 +1755,13 @@ export default function App() {
         onSignOut={() => void signOutUser()}
       />
 
-      <div className="flex-1 flex flex-col min-w-0 min-h-0 clavion-ambient-backdrop">
+      <div className="relative flex-1 flex flex-col min-w-0 min-h-0 clavion-ambient-backdrop">
+        <Garden4DBackdrop
+          visible={garden4DVisible && (displayedMessages.length === 0 || fourDStudioOpen)}
+          bloomIntensity={1 + Math.min(0.45, Math.max(0, floating4DCount - 3) * 0.03)}
+        />
         {/* Clean Solid Top Workspace Header */}
-        <header className="h-[52px] shrink-0 flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-6 border-b border-[var(--clavion-border)] bg-[var(--clavion-bg)]">
+        <header className="relative z-10 h-[52px] shrink-0 flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-6 border-b border-[var(--clavion-border)] bg-[var(--clavion-bg)]">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             {!sidebarOpen && (
               <button
@@ -1863,7 +1885,7 @@ export default function App() {
         </header>
 
         {/* Main Conversation + Optional Side-by-Side Interactive Canvas */}
-        <div className="flex-1 min-h-0 flex overflow-hidden">
+        <div className="relative z-10 flex-1 min-h-0 flex overflow-hidden">
           <div className="relative flex-1 min-w-0 min-h-0 flex flex-col">
             <main
               ref={mainScrollRef}
@@ -1905,6 +1927,11 @@ export default function App() {
                   activeMemoryCount={memoryEnabled && !isTemporaryChat ? activeMemoryCount : 0}
                   activeProjectName={activeProject?.name}
                   isTemporaryChat={isTemporaryChat}
+                  floatingCount={floating4DCount}
+                  floatingVisible={floating4DVisible}
+                  onCoreTap={() => triggerSpawn4DCores(2)}
+                  onToggleFloating={() => setFloating4DVisible((prev) => !prev)}
+                  onResetFloating={() => setReset4DToken((prev) => prev + 1)}
                   onSelectStarter={(starterPrompt, starterMode) => {
                     setMode(starterMode);
                     void handleSend(starterPrompt, [], starterMode);
@@ -2148,6 +2175,28 @@ export default function App() {
           />
         </Suspense>
       )}
+
+      {fourDStudioOpen && (
+        <Suspense fallback={null}>
+          <LazyFourDStudioModal
+            open={fourDStudioOpen}
+            mode={mode}
+            floatingCount={floating4DCount}
+            gardenVisible={garden4DVisible}
+            onToggleGarden={() => setGarden4DVisible((prev) => !prev)}
+            onSpawnCores={(amount) => triggerSpawn4DCores(amount)}
+            onResetCores={() => setReset4DToken((prev) => prev + 1)}
+            onClose={() => setFourDStudioOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      <FloatingClavion4DField
+        visible={floating4DVisible && (displayedMessages.length === 0 || fourDStudioOpen)}
+        spawnCommand={spawn4DCommand}
+        resetToken={reset4DToken}
+        onCountChange={setFloating4DCount}
+      />
 
       <PWAInstallButton variant="banner" />
       <OfflineIndicator />

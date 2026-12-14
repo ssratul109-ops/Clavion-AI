@@ -105,7 +105,7 @@ async function measureViewport(cdp, vp) {
     if (ready) break;
     await sleep(150);
   }
-  await sleep(450);
+  await sleep(650);
   const loadMs = Date.now() - t0;
 
   const metrics = await cdp.eval(`(() => {
@@ -293,7 +293,11 @@ async function run() {
         mobile: false,
       });
       await cdp.send('Page.navigate', { url: TARGET_URL });
-      await sleep(700);
+      for (let i = 0; i < 40; i++) {
+        if (await cdp.eval(`Boolean(document.querySelector('button[aria-label="Select color theme"]'))`)) break;
+        await sleep(150);
+      }
+      await sleep(600);
 
       workflowResults = {};
 
@@ -323,7 +327,7 @@ async function run() {
         await cdp.eval(`document.querySelector('button[aria-label="Select color theme"]').click()`);
         await sleep(100);
         await cdp.eval(`document.querySelector('[data-header-theme-option="${themeId}"]').click()`);
-        await sleep(280);
+        await sleep(450);
       };
 
       // Switch to Pure Black via Header Menu
@@ -333,12 +337,26 @@ async function run() {
       fs.writeFileSync(path.join(OUT_DIR, 'full_pure_black.png'), Buffer.from(pureBlackShot.data, 'base64'));
 
       // Reload & assert Pure Black persisted
+      const waitReloadLoaded = () =>
+        new Promise((resolve) => {
+          const onMsg = (ev) => {
+            const msg = JSON.parse(String(ev.data));
+            if (msg.method === 'Page.loadEventFired') {
+              cdp.ws.removeEventListener('message', onMsg);
+              resolve();
+            }
+          };
+          cdp.ws.addEventListener('message', onMsg);
+          setTimeout(resolve, 4000);
+        });
+      const reloadPromise1 = waitReloadLoaded();
       await cdp.send('Page.reload', {});
+      await reloadPromise1;
       for (let i = 0; i < 30; i++) {
-        if (await cdp.eval(`Boolean(document.querySelector('button[aria-label="Select color theme"]'))`)) break;
+        if (await cdp.eval(`Boolean(document.querySelector('.clavion-ambient-backdrop') && document.querySelector('aside') && document.querySelector('button[aria-label="Select color theme"]'))`)) break;
         await sleep(150);
       }
-      await sleep(250);
+      await sleep(300);
       const pureBlackAfterReload = await readThemeSnapshot();
 
       // Switch to Golden Light via Settings Modal preview cards + custom instructions persistence check
@@ -362,18 +380,20 @@ async function run() {
         const saveBtn = Array.from(document.querySelectorAll('[aria-labelledby="settings-modal-title"] button')).find(b => b.textContent.includes('Save preferences'));
         saveBtn.click();
       })()`);
-      await sleep(250);
+      await sleep(450);
       const goldenSnap = await readThemeSnapshot();
       const goldenShot = await cdp.send('Page.captureScreenshot', { format: 'png' });
       fs.writeFileSync(path.join(OUT_DIR, 'full_golden_light.png'), Buffer.from(goldenShot.data, 'base64'));
 
       // Reload & assert Golden Light + custom instructions persisted
+      const reloadPromise2 = waitReloadLoaded();
       await cdp.send('Page.reload', {});
+      await reloadPromise2;
       for (let i = 0; i < 30; i++) {
-        if (await cdp.eval(`Boolean(document.querySelector('aside button'))`)) break;
+        if (await cdp.eval(`Boolean(document.querySelector('.clavion-ambient-backdrop') && document.querySelector('aside button'))`)) break;
         await sleep(150);
       }
-      await sleep(300);
+      await sleep(350);
       const goldenAfterReload = await readThemeSnapshot();
       const persistedPrefsRaw = await cdp.eval(`localStorage.getItem('clavion_workspace_prefs_v1')`);
 

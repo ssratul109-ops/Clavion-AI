@@ -12,6 +12,18 @@ declare global {
   }
 }
 
+export function buildAndroidChromeIntentUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    const scheme = parsed.protocol.replace(':', '') || 'https';
+    const pathAndQuery = `${parsed.host}${parsed.pathname}${parsed.search}${parsed.hash}`;
+    const fallback = encodeURIComponent(rawUrl);
+    return `intent://${pathAndQuery}#Intent;scheme=${scheme};package=com.android.chrome;S.browser_fallback_url=${fallback};end`;
+  } catch {
+    return rawUrl;
+  }
+}
+
 export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(() =>
     typeof window !== 'undefined' ? window.__clavionInstallPrompt ?? null : null,
@@ -27,6 +39,8 @@ export function usePWAInstall() {
   const [isIOS, setIsIOS] = useState(false);
   const [isAndroid, setIsAndroid] = useState(false);
   const [isInIframe, setIsInIframe] = useState(false);
+  const [isWebView, setIsWebView] = useState(false);
+  const [isProtectedPreviewHost, setIsProtectedPreviewHost] = useState(false);
 
   useEffect(() => {
     const checkStandalone = () =>
@@ -51,8 +65,18 @@ export function usePWAInstall() {
       navigator.platform === 'MacIntel' &&
       typeof navigator.maxTouchPoints === 'number' &&
       navigator.maxTouchPoints > 1;
-    setIsIOS(/iphone|ipad|ipod/.test(ua) || touchMac);
-    setIsAndroid(/android/.test(ua));
+    const ios = /iphone|ipad|ipod/.test(ua) || touchMac;
+    const android = /android/.test(ua);
+    const webView =
+      /\bwv\b|fbav|fban|instagram|line\/|micromessenger|snapchat|gsa\/|bytedance|whatsapp/i.test(
+        ua,
+      ) ||
+      (ios && !/safari/i.test(ua) && /applewebkit/i.test(ua));
+
+    setIsIOS(ios);
+    setIsAndroid(android);
+    setIsWebView(webView);
+    setIsProtectedPreviewHost(/ais-(?:dev|pre)-.*\.run\.app$/i.test(window.location.hostname));
 
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
@@ -118,6 +142,10 @@ export function usePWAInstall() {
     }
   }, [deferredPrompt]);
 
+  const currentUrl = typeof window !== 'undefined' ? window.location.href : '';
+  const androidChromeIntentUrl =
+    isAndroid && currentUrl ? buildAndroidChromeIntentUrl(currentUrl) : currentUrl;
+
   return {
     isInstallable: Boolean(deferredPrompt),
     isInstalled,
@@ -125,6 +153,9 @@ export function usePWAInstall() {
     isAndroid,
     isMobile: isIOS || isAndroid,
     isInIframe,
+    isWebView,
+    isProtectedPreviewHost,
+    androidChromeIntentUrl,
     install,
   };
 }
