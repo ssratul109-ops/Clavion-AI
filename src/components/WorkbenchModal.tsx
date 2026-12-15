@@ -17,13 +17,22 @@ import {
   Table2,
   Volume2,
   X,
+  Youtube,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { authFetch } from '../lib/adminApi';
-import type { ArtifactItem, CitationItem, StreamEvent, VoiceCatalogItem } from '../types/clavion';
+import type {
+  ArtifactItem,
+  CitationItem,
+  StreamEvent,
+  VoiceCatalogItem,
+  YouTubeChannelProfile,
+} from '../types/clavion';
 import { CodeSandboxPanel } from './CodeSandbox';
+import { YouTubeClonerPanel } from './YouTubeClonerPanel';
 
 export type LabTab =
+  | 'youtube'
   | 'deep_research'
   | 'tts'
   | 'visual_studio'
@@ -88,6 +97,12 @@ interface WorkbenchModalProps {
   initialTab?: LabTab;
   onClose: () => void;
   onOpenArtifact?: (artifact: ArtifactItem) => void;
+  clonedChannel?: YouTubeChannelProfile | null;
+  youtubeAssistantActive?: boolean;
+  onYouTubeChannelCloned?: (profile: YouTubeChannelProfile, activateAssistant?: boolean) => void;
+  onToggleYouTubeAssistant?: (active: boolean) => void;
+  onClearYouTubeChannel?: () => void;
+  onSendPromptToChat?: (prompt: string) => void;
 }
 
 export function WorkbenchModal({
@@ -95,7 +110,20 @@ export function WorkbenchModal({
   initialTab = 'deep_research',
   onClose,
   onOpenArtifact,
+  clonedChannel,
+  youtubeAssistantActive = false,
+  onYouTubeChannelCloned,
+  onToggleYouTubeAssistant,
+  onClearYouTubeChannel,
+  onSendPromptToChat,
 }: WorkbenchModalProps) {
+  const [localClonedChannel, setLocalClonedChannel] = useState<YouTubeChannelProfile | null>(null);
+  const [localAssistantActive, setLocalAssistantActive] = useState(false);
+  const effectiveClonedChannel =
+    clonedChannel !== undefined ? clonedChannel : localClonedChannel;
+  const effectiveAssistantActive = onToggleYouTubeAssistant
+    ? youtubeAssistantActive
+    : localAssistantActive;
   const [tab, setTab] = useState<LabTab>(initialTab);
 
   // Deep Research Report Pipeline state
@@ -907,7 +935,7 @@ export function WorkbenchModal({
     >
       <div
         style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
-        className="w-full max-w-2xl rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] overflow-hidden flex flex-col max-h-[88vh]"
+        className="w-full max-w-3xl rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] overflow-hidden flex flex-col max-h-[88vh]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--clavion-border)]">
@@ -921,7 +949,7 @@ export function WorkbenchModal({
                 Clavion Intelligence Lab
               </h2>
               <p className="text-xs text-[var(--clavion-ink-muted)]">
-                Structured schema extraction, calibrated decision scoring, and dual-host audio overviews.
+                YouTube channel cloning, voiceover studio, visual generator, and deep research pipelines.
               </p>
             </div>
           </div>
@@ -938,6 +966,7 @@ export function WorkbenchModal({
         <div className="px-6 pt-3 pb-2 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)] flex items-center gap-1.5 overflow-x-auto">
           {(
             [
+              { id: 'youtube', label: 'YouTube Cloner', icon: <Youtube className="w-3.5 h-3.5" /> },
               { id: 'tts', label: 'Text to Speech', icon: <Volume2 className="w-3.5 h-3.5" /> },
               { id: 'deep_research', label: 'Deep Research', icon: <Compass className="w-3.5 h-3.5" /> },
               { id: 'visual_studio', label: 'Visual Studio', icon: <Palette className="w-3.5 h-3.5" /> },
@@ -976,6 +1005,65 @@ export function WorkbenchModal({
             <div className="rounded-xl border border-[var(--clavion-error-border)] bg-[var(--clavion-error-bg)] px-3.5 py-2.5 text-xs text-[var(--clavion-error-ink)]">
               {error}
             </div>
+          )}
+
+          {tab === 'youtube' && (
+            <YouTubeClonerPanel
+              clonedChannel={effectiveClonedChannel}
+              assistantActive={effectiveAssistantActive}
+              onChannelCloned={(prof, activate) => {
+                if (onYouTubeChannelCloned) {
+                  onYouTubeChannelCloned(prof, activate);
+                } else {
+                  setLocalClonedChannel(prof);
+                  if (typeof activate === 'boolean') setLocalAssistantActive(activate);
+                }
+              }}
+              onToggleAssistant={(active) => {
+                if (onToggleYouTubeAssistant) {
+                  onToggleYouTubeAssistant(active);
+                } else {
+                  setLocalAssistantActive(active);
+                }
+              }}
+              onClearChannel={() => {
+                if (onClearYouTubeChannel) {
+                  onClearYouTubeChannel();
+                } else {
+                  setLocalClonedChannel(null);
+                  setLocalAssistantActive(false);
+                }
+              }}
+              onSendVoiceoverToTts={(voiceover, langHint) => {
+                setTtsText(voiceover);
+                if (/bengali|bangla|বাংলা/i.test(langHint)) {
+                  setTtsLangFilter('bn-IN');
+                }
+                setError(null);
+                setTab('tts');
+              }}
+              onSendPromptToVisualStudio={(prompt, style, aspect) => {
+                setStudioMode('generate');
+                setVisualPrompt(prompt);
+                setVisualStyle(style);
+                setVisualAspect(aspect);
+                setError(null);
+                setTab('visual_studio');
+              }}
+              onOpenArtifact={(artifact) => {
+                onOpenArtifact?.(artifact);
+                onClose();
+              }}
+              onDiscussInChat={
+                onSendPromptToChat
+                  ? (chatPrompt) => {
+                      onSendPromptToChat(chatPrompt);
+                      onClose();
+                    }
+                  : undefined
+              }
+              onError={setError}
+            />
           )}
 
           {tab === 'tts' && (

@@ -61,6 +61,8 @@ import type {
   ThemePreference,
   ToolExecutionStep,
   ToolPreset,
+  YouTubeAssistantContext,
+  YouTubeChannelProfile,
 } from './types/clavion';
 
 const LazyArtifactDrawer = lazy(() =>
@@ -150,6 +152,7 @@ const GUEST_MEMS_STORAGE_KEY = 'clavion_guest_memories_v1';
 const PROJECTS_STORAGE_KEY = 'clavion_projects_v1';
 const ACTIVE_PROJECT_STORAGE_KEY = 'clavion_active_project_v1';
 const CONV_PROJECT_MAP_STORAGE_KEY = 'clavion_conv_projects_v1';
+const YOUTUBE_CLONE_STORAGE_KEY = 'clavion_youtube_clone_v1';
 
 const ALLOWED_CLIENT_ENGINES = new Set<ClavionEngineId>([
   'auto',
@@ -375,6 +378,40 @@ export default function App() {
   );
   const [isTemporaryChat, setIsTemporaryChat] = useState(false);
   const [tempMessages, setTempMessages] = useState<ChatMessageRecord[]>([]);
+
+  // Persistent Cloned YouTube Channel Assistant
+  const [youtubeCloneState, setYoutubeCloneState] = useState<{
+    active: boolean;
+    profile: YouTubeChannelProfile | null;
+  }>(() =>
+    typeof window !== 'undefined'
+      ? readJsonStorage<{ active: boolean; profile: YouTubeChannelProfile | null }>(
+          YOUTUBE_CLONE_STORAGE_KEY,
+          { active: false, profile: null },
+        )
+      : { active: false, profile: null },
+  );
+
+  useEffect(() => {
+    writeJsonStorage(YOUTUBE_CLONE_STORAGE_KEY, youtubeCloneState);
+  }, [youtubeCloneState]);
+
+  const activeYoutubeChannelContext: YouTubeAssistantContext | undefined = useMemo(() => {
+    if (!youtubeCloneState.active || !youtubeCloneState.profile) return undefined;
+    const p = youtubeCloneState.profile;
+    return {
+      channelTitle: p.channelTitle,
+      channelUrl: p.channelUrl,
+      coreNiche: p.coreNiche,
+      subNiches: p.subNiches,
+      detectedLanguage: p.detectedLanguage,
+      audiencePersona: p.audiencePersona,
+      voiceAndHookSignature: p.voiceAndHookSignature,
+      winningPatterns: p.winningPatterns,
+      growthBottlenecks: p.growthBottlenecks,
+      topRecentTitles: p.recentVideos.slice(0, 5).map((v) => v.title),
+    };
+  }, [youtubeCloneState]);
 
   // Tool preset, geolocation, and dictation draft injection
   const [toolPreset, setToolPreset] = useState<ToolPreset>('auto');
@@ -1127,6 +1164,7 @@ export default function App() {
             recentThreads,
             customInstructions,
             memoryEnabled: useSavedMemory,
+            youtubeChannelContext: activeYoutubeChannelContext,
           }),
         });
 
@@ -1264,6 +1302,7 @@ export default function App() {
       activeProject,
       toolPreset,
       userLocation,
+      activeYoutubeChannelContext,
       persistCompletedTurn,
     ],
   );
@@ -1992,7 +2031,12 @@ export default function App() {
                   userName={user?.displayName || undefined}
                   activeMode={mode}
                   activeMemoryCount={memoryEnabled && !isTemporaryChat ? activeMemoryCount : 0}
-                  activeProjectName={activeProject?.name}
+                  activeProjectName={
+                    activeProject?.name ||
+                    (youtubeCloneState.active && youtubeCloneState.profile
+                      ? `YouTube Assistant: ${youtubeCloneState.profile.channelTitle}`
+                      : undefined)
+                  }
                   isTemporaryChat={isTemporaryChat}
                   onSelectStarter={(starterPrompt, starterMode) => {
                     setMode(starterMode);
@@ -2205,6 +2249,18 @@ export default function App() {
             initialTab={workbenchInitialTab}
             onClose={() => setWorkbenchOpen(false)}
             onOpenArtifact={(artifact) => setActiveArtifact(artifact)}
+            clonedChannel={youtubeCloneState.profile}
+            youtubeAssistantActive={youtubeCloneState.active}
+            onYouTubeChannelCloned={(profile, activateAssistant = true) =>
+              setYoutubeCloneState({ profile, active: activateAssistant })
+            }
+            onToggleYouTubeAssistant={(active) =>
+              setYoutubeCloneState((prev) => ({ ...prev, active }))
+            }
+            onClearYouTubeChannel={() =>
+              setYoutubeCloneState({ profile: null, active: false })
+            }
+            onSendPromptToChat={(chatPrompt) => void handleSend(chatPrompt, [])}
           />
         </Suspense>
       )}

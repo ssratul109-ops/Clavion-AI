@@ -9,6 +9,9 @@ import type {
   StreamEvent,
   ToolPreset,
   VoiceCatalogItem,
+  YouTubeAssistantContext,
+  YouTubeChannelProfile,
+  YouTubePromptType,
 } from '../../src/types/clavion.ts';
 import {
   CLAVION_FALLBACK_MODELS,
@@ -30,6 +33,12 @@ import {
 } from '../ai/engine.ts';
 import { convertWavToMp3Buffer } from '../ai/audioCodec.ts';
 import { searchWebSources } from '../ai/tools.ts';
+import {
+  YouTubeChannelValidationError,
+  cloneYouTubeChannelWithAi,
+  normalizeYouTubeChannelUrl,
+  produceYouTubeVideoPackage,
+} from '../ai/youtube.ts';
 import {
   getClientIp,
   requireAuthenticatedUser,
@@ -414,6 +423,7 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
     toolPreset?: unknown;
     userLocation?: unknown;
     thinkingOverride?: unknown;
+    youtubeChannelContext?: unknown;
   };
 
   if (typeof body.prompt !== 'string' || !body.prompt.trim()) {
@@ -523,6 +533,38 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
         .slice(0, 16)
     : [];
 
+  let youtubeChannelContext: YouTubeAssistantContext | undefined;
+  if (body.youtubeChannelContext && typeof body.youtubeChannelContext === 'object') {
+    const rawYt = body.youtubeChannelContext as Record<string, unknown>;
+    if (typeof rawYt.channelTitle === 'string' && rawYt.channelTitle.trim()) {
+      youtubeChannelContext = {
+        channelTitle: rawYt.channelTitle.trim().slice(0, 140),
+        channelUrl: typeof rawYt.channelUrl === 'string' ? rawYt.channelUrl.trim().slice(0, 300) : '',
+        coreNiche: typeof rawYt.coreNiche === 'string' ? rawYt.coreNiche.trim().slice(0, 140) : '',
+        subNiches: Array.isArray(rawYt.subNiches)
+          ? rawYt.subNiches.map((x) => String(x).slice(0, 80)).slice(0, 6)
+          : [],
+        detectedLanguage:
+          typeof rawYt.detectedLanguage === 'string' ? rawYt.detectedLanguage.trim().slice(0, 60) : 'English',
+        audiencePersona:
+          typeof rawYt.audiencePersona === 'string' ? rawYt.audiencePersona.trim().slice(0, 320) : '',
+        voiceAndHookSignature:
+          typeof rawYt.voiceAndHookSignature === 'string'
+            ? rawYt.voiceAndHookSignature.trim().slice(0, 360)
+            : '',
+        winningPatterns: Array.isArray(rawYt.winningPatterns)
+          ? rawYt.winningPatterns.map((x) => String(x).slice(0, 220)).slice(0, 5)
+          : [],
+        growthBottlenecks: Array.isArray(rawYt.growthBottlenecks)
+          ? rawYt.growthBottlenecks.map((x) => String(x).slice(0, 220)).slice(0, 5)
+          : [],
+        topRecentTitles: Array.isArray(rawYt.topRecentTitles)
+          ? rawYt.topRecentTitles.map((x) => String(x).slice(0, 140)).slice(0, 6)
+          : [],
+      };
+    }
+  }
+
   const exec = await prepareAiExecution(req, CLAVION_MODELS.primary, mode);
   if (!exec.allowed) {
     res.status(exec.statusCode).json({ error: exec.error });
@@ -580,6 +622,7 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
         toolPreset,
         userLocation,
         thinkingOverride,
+        youtubeChannelContext,
         signal: abortController.signal,
         onTelemetry: (telemetry) => {
           telemetryPersisted = true;
@@ -2592,4 +2635,191 @@ router.post('/studio/visual', async (req: Request, res: Response) => {
   }
 });
 
+// 13. Clavion YouTube Channel Cloner & Viral Script/Prompt/Metadata Studio
+router.post('/youtube/clone', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 15, 60_000)) {
+    res.status(429).json({ error: 'Too many YouTube channel clone requests. Please wait briefly.' });
+    return;
+  }
+
+  const { channelUrl } = (req.body || {}) as { channelUrl?: unknown };
+  if (typeof channelUrl !== 'string' || !channelUrl.trim()) {
+    res.status(400).json({ error: 'Paste a YouTube channel URL or @handle to clone.' });
+    return;
+  }
+
+  const normalized = normalizeYouTubeChannelUrl(channelUrl);
+  if (!normalized.ok) {
+    res.status(400).json({ error: normalized.error });
+    return;
+  }
+
+  const exec = await prepareAiExecution(req, CLAVION_MODELS.primary, 'youtube_clone');
+  if (!exec.allowed) {
+    res.status(exec.statusCode).json({ error: exec.error });
+    return;
+  }
+
+  const startedAtMs = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('YouTube clone timed out.')), 45_000);
+  req.on('close', () => {
+    if (!res.writableFinished) controller.abort();
+  });
+
+  let modelUsed: string = CLAVION_MODELS.primary;
+  try {
+    const result = await cloneYouTubeChannelWithAi(normalized.url, controller.signal);
+    modelUsed = result.modelUsed;
+
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/youtube/clone',
+      model: modelUsed,
+      mode: 'youtube_clone',
+      inputTokens: result.usage.inputTokens,
+      outputTokens: result.usage.outputTokens,
+      usageAvailable: result.usage.inputTokens !== null,
+      status: 'success',
+      durationMs: Date.now() - startedAtMs,
+    });
+
+    res.json({ profile: result.profile, modelUsed });
+  } catch (error) {
+    if (error instanceof YouTubeChannelValidationError) {
+      res.status(error.statusCode).json({ error: error.message });
+      return;
+    }
+    const formatted = formatGeminiError(error);
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/youtube/clone',
+      model: modelUsed,
+      mode: 'youtube_clone',
+      status: 'failed',
+      inputTokens: null,
+      outputTokens: null,
+      usageAvailable: false,
+      durationMs: Date.now() - startedAtMs,
+      errorCategory: `http_${formatted.status}`,
+      errorMessage: formatted.message,
+    });
+    res.status(formatted.status).json({ error: formatted.message });
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
+router.post('/youtube/produce', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 15, 60_000)) {
+    res.status(429).json({ error: 'Too many YouTube production requests. Please wait briefly.' });
+    return;
+  }
+
+  const body = (req.body || {}) as {
+    channelProfile?: unknown;
+    topic?: unknown;
+    format?: unknown;
+    promptType?: unknown;
+    visualStyle?: unknown;
+    language?: unknown;
+    customDemand?: unknown;
+  };
+
+  if (typeof body.topic !== 'string' || body.topic.trim().length < 3 || body.topic.length > 500) {
+    res.status(400).json({ error: 'Provide a clear video topic (3 to 500 characters).' });
+    return;
+  }
+
+  const format: 'shorts' | 'long' = body.format === 'shorts' ? 'shorts' : 'long';
+  const promptType: YouTubePromptType =
+    body.promptType === 'image' || body.promptType === 'video' || body.promptType === 'both'
+      ? body.promptType
+      : 'both';
+  const visualStyle =
+    typeof body.visualStyle === 'string' && body.visualStyle.trim()
+      ? body.visualStyle.trim().slice(0, 120)
+      : 'Cinematic High-Contrast Storytelling';
+  const language =
+    typeof body.language === 'string' && body.language.trim()
+      ? body.language.trim().slice(0, 60)
+      : 'auto';
+  const customDemand =
+    typeof body.customDemand === 'string' ? body.customDemand.trim().slice(0, 800) : '';
+
+  const channelProfile: Partial<YouTubeChannelProfile> | undefined =
+    body.channelProfile && typeof body.channelProfile === 'object'
+      ? (body.channelProfile as Partial<YouTubeChannelProfile>)
+      : undefined;
+
+  const exec = await prepareAiExecution(req, CLAVION_MODELS.primary, 'youtube_produce');
+  if (!exec.allowed) {
+    res.status(exec.statusCode).json({ error: exec.error });
+    return;
+  }
+
+  const startedAtMs = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('YouTube production timed out.')), 55_000);
+  req.on('close', () => {
+    if (!res.writableFinished) controller.abort();
+  });
+
+  let modelUsed: string = CLAVION_MODELS.primary;
+  try {
+    const result = await produceYouTubeVideoPackage({
+      channelProfile,
+      topic: body.topic.trim(),
+      format,
+      promptType,
+      visualStyle,
+      language,
+      customDemand,
+      signal: controller.signal,
+    });
+    modelUsed = result.modelUsed;
+
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/youtube/produce',
+      model: modelUsed,
+      mode: 'youtube_produce',
+      inputTokens: result.usage.inputTokens,
+      outputTokens: result.usage.outputTokens,
+      usageAvailable: result.usage.inputTokens !== null,
+      status: 'success',
+      durationMs: Date.now() - startedAtMs,
+    });
+
+    res.json({ production: result.production, modelUsed });
+  } catch (error) {
+    const formatted = formatGeminiError(error);
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/youtube/produce',
+      model: modelUsed,
+      mode: 'youtube_produce',
+      status: 'failed',
+      inputTokens: null,
+      outputTokens: null,
+      usageAvailable: false,
+      durationMs: Date.now() - startedAtMs,
+      errorCategory: `http_${formatted.status}`,
+      errorMessage: formatted.message,
+    });
+    res.status(formatted.status).json({ error: formatted.message });
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
 export default router;
+

@@ -316,4 +316,106 @@ describe('Clavion API Security & Input Validation Integration Tests', () => {
     const isMpegSync = encoded.buffer[0] === 0xff && (encoded.buffer[1] & 0xe0) === 0xe0;
     assert.ok(isId3 || isMpegSync, 'Expected valid ID3 or MPEG sync header on encoded MP3 buffer');
   });
+
+  it('normalizes YouTube handles/URLs, parses Atom RSS feeds, and enforces strict YouTube-only SSRF guards', async () => {
+    const { normalizeYouTubeChannelUrl, parseYouTubeAtomFeed } = await import(
+      '../server/ai/youtube.ts'
+    );
+    const { buildSystemInstruction } = await import('../server/ai/engine.ts');
+
+    const handleRes = normalizeYouTubeChannelUrl('@MrBeast');
+    assert.equal(handleRes.ok, true);
+    if (handleRes.ok) {
+      assert.equal(handleRes.url, 'https://www.youtube.com/@MrBeast');
+      assert.equal(handleRes.handle, '@MrBeast');
+    }
+
+    const cidRes = normalizeYouTubeChannelUrl('UCX6OQ3DkcsbYNE6H8uQQuVA');
+    assert.equal(cidRes.ok, true);
+    if (cidRes.ok) {
+      assert.equal(cidRes.url, 'https://www.youtube.com/channel/UCX6OQ3DkcsbYNE6H8uQQuVA');
+    }
+
+    const ssrfRes = normalizeYouTubeChannelUrl('http://127.0.0.1:8080/@evil');
+    assert.equal(ssrfRes.ok, false);
+
+    const nonYtRes = normalizeYouTubeChannelUrl('https://evil.example.com/@channel');
+    assert.equal(nonYtRes.ok, false);
+
+    const sampleXml = `<?xml version="1.0" encoding="UTF-8"?>
+      <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/">
+        <author><name>Dark Mystery Studio</name></author>
+        <entry>
+          <yt:videoId>abc123XYZ99</yt:videoId>
+          <title>Haunted Mystery #shorts</title>
+          <link rel="alternate" href="https://www.youtube.com/shorts/abc123XYZ99"/>
+          <published>2026-10-01T12:00:00+00:00</published>
+          <media:group>
+            <media:description>A chilling urban legend</media:description>
+            <media:community><media:statistics views="42000"/></media:community>
+          </media:group>
+        </entry>
+      </feed>`;
+    const parsed = parseYouTubeAtomFeed(sampleXml);
+    assert.equal(parsed.feedChannelName, 'Dark Mystery Studio');
+    assert.equal(parsed.videos.length, 1);
+    assert.equal(parsed.videos[0].isShort, true);
+    assert.equal(parsed.videos[0].views, 42000);
+
+    const sysPrompt = buildSystemInstruction({
+      resolvedMode: 'creative',
+      intent: 'youtube growth',
+      complexity: 'high',
+      includeBrief: false,
+      memories: [],
+      pastThreads: [],
+      customInstructions: '',
+      hasSearch: false,
+      hasUrls: false,
+      hasMaps: false,
+      hasPython: false,
+      isBookQuery: false,
+      isGrowthQuery: true,
+      isCreatorQuery: false,
+      allowMemoryTag: false,
+      youtubeChannelContext: {
+        channelTitle: 'Dark Mystery Studio',
+        channelUrl: 'https://www.youtube.com/@DarkMysteryStudio',
+        coreNiche: 'Supernatural Storytelling',
+        subNiches: ['Urban Legends'],
+        detectedLanguage: 'Bengali',
+        audiencePersona: 'Young horror fans',
+        voiceAndHookSignature: 'Whispered tension hooks',
+        winningPatterns: ['0-2s visual shock'],
+        growthBottlenecks: ['Weak mid-video retention'],
+        topRecentTitles: ['Haunted Mystery'],
+      },
+    });
+    assert.match(sysPrompt, /ACTIVE CLONED YOUTUBE CHANNEL ASSISTANT PROFILE/);
+    assert.match(sysPrompt, /Dark Mystery Studio/);
+  });
+
+  it('validates /api/youtube/clone and /api/youtube/produce inputs cleanly with 400', async () => {
+    const emptyClone = await fetch(`${baseUrl}/api/youtube/clone`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ channelUrl: '' }),
+    });
+    assert.equal(emptyClone.status, 400);
+
+    const nonYtClone = await fetch(`${baseUrl}/api/youtube/clone`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ channelUrl: 'https://example.com/@fake' }),
+    });
+    assert.equal(nonYtClone.status, 400);
+
+    const emptyProduce = await fetch(`${baseUrl}/api/youtube/produce`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ topic: 'hi', format: 'shorts', promptType: 'video' }),
+    });
+    assert.equal(emptyProduce.status, 400);
+  });
 });
+

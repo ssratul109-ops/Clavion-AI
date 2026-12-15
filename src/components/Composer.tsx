@@ -20,6 +20,7 @@ import {
   Volume2,
   Wand2,
   X,
+  Youtube,
 } from 'lucide-react';
 import {
   useEffect,
@@ -198,6 +199,12 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
     template: '',
   },
   {
+    cmd: '/youtube',
+    label: 'YouTube Channel Cloner',
+    hint: 'Clone a YouTube channel, find viral topics, scripts, prompts & SEO',
+    template: '__OPEN_YOUTUBE__',
+  },
+  {
     cmd: '/tts',
     label: 'Text to Speech (MP3)',
     hint: 'Open Voice Studio with 2,000+ voices and MP3 download',
@@ -257,7 +264,7 @@ interface ComposerProps {
   onToolPresetChange: (preset: ToolPreset) => void;
   onLocationResolved?: (loc: { latitude: number; longitude: number } | undefined) => void;
   onOpenLiveStudio: () => void;
-  onOpenWorkbench: (tab?: 'tts' | 'deep_research' | 'visual_studio') => void;
+  onOpenWorkbench: (tab?: 'tts' | 'deep_research' | 'visual_studio' | 'youtube') => void;
   externalAppendText?: { id: number; text: string } | null;
   isStreaming: boolean;
   onStopStreaming: () => void;
@@ -391,6 +398,13 @@ export function Composer({
       setSlashDismissed(false);
       setSlashIndex(0);
       onOpenWorkbench('tts');
+      return;
+    }
+    if (item.template === '__OPEN_YOUTUBE__') {
+      setText('');
+      setSlashDismissed(false);
+      setSlashIndex(0);
+      onOpenWorkbench('youtube');
       return;
     }
     if (item.mode) onModeChange(item.mode);
@@ -1046,6 +1060,25 @@ export function Composer({
                     })}
 
                     <div className="my-1 border-t border-[var(--clavion-border)]" />
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="tools-open-youtube"
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        onOpenWorkbench('youtube');
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] transition-colors cursor-pointer"
+                    >
+                      <Youtube className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium leading-tight">YouTube Cloner</div>
+                        <div className="text-[11px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
+                          Clone channel DNA, scripts, prompts &amp; SEO
+                        </div>
+                      </div>
+                    </button>
 
                     <button
                       type="button"

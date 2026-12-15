@@ -10,6 +10,7 @@ import type {
   RecentThreadContext,
   StreamEvent,
   ToolPreset,
+  YouTubeAssistantContext,
 } from '../../src/types/clavion.ts';
 import {
   CLAVION_FALLBACK_MODELS,
@@ -66,6 +67,7 @@ export interface OrchestrationRequest {
   toolPreset?: ToolPreset;
   userLocation?: { latitude: number; longitude: number };
   thinkingOverride?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
+  youtubeChannelContext?: YouTubeAssistantContext;
   signal?: AbortSignal;
   onTelemetry?: (telemetry: OrchestrationTelemetry) => void;
 }
@@ -623,6 +625,7 @@ export function buildSystemInstruction(params: {
   isGrowthQuery: boolean;
   isCreatorQuery: boolean;
   allowMemoryTag: boolean;
+  youtubeChannelContext?: YouTubeAssistantContext;
 }): string {
   const profile = MODE_PROFILES[params.resolvedMode];
   const currentDate = new Date().toISOString().slice(0, 10);
@@ -774,6 +777,26 @@ export function buildSystemInstruction(params: {
   if (params.customInstructions.trim().length > 0) {
     sections.push(
       `User Custom Instructions:\n${params.customInstructions.trim().slice(0, 2000)}`,
+    );
+  }
+
+  if (params.youtubeChannelContext?.channelTitle) {
+    const yt = params.youtubeChannelContext;
+    sections.push(
+      [
+        `ACTIVE CLONED YOUTUBE CHANNEL ASSISTANT PROFILE:`,
+        `- Channel: ${yt.channelTitle} (${yt.channelUrl})`,
+        `- Core Niche: ${yt.coreNiche}${yt.subNiches.length > 0 ? ` | Sub-niches: ${yt.subNiches.join(', ')}` : ''}`,
+        `- Primary Spoken Language: ${yt.detectedLanguage}`,
+        `- Target Audience: ${yt.audiencePersona}`,
+        `- Cloned Voice & Hook DNA: ${yt.voiceAndHookSignature}`,
+        yt.winningPatterns.length > 0 ? `- Winning Patterns: ${yt.winningPatterns.join('; ')}` : '',
+        yt.growthBottlenecks.length > 0 ? `- Growth Bottlenecks: ${yt.growthBottlenecks.join('; ')}` : '',
+        yt.topRecentTitles.length > 0 ? `- Recent Observed Titles: ${yt.topRecentTitles.join(' | ')}` : '',
+        `- Operating Role: Whenever the user asks about content ideas, scripts (Shorts or Long-form), hooks, image/video prompts, thumbnails, titles, tags, or channel growth, respond AS THEIR DEDICATED YOUTUBE CHANNEL GROWTH ASSISTANT tailored strictly to this cloned channel DNA — delivering ultra-high-retention scripts (zero generic AI filler), scene-by-scene visual prompts, and CTR-optimized metadata.`,
+      ]
+        .filter(Boolean)
+        .join('\n'),
     );
   }
 
@@ -1344,6 +1367,7 @@ export async function runClavionStream(
     isGrowthQuery,
     isCreatorQuery: isCreatorInquiryPrompt(request.prompt),
     allowMemoryTag,
+    youtubeChannelContext: request.youtubeChannelContext,
   });
 
   const baseContents = buildContents(request.history, request.prompt, request.attachments);

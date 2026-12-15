@@ -187,3 +187,112 @@ export interface ArtifactItem {
   language?: string;
 }
 
+export interface YouTubeRecentVideo {
+  title: string;
+  videoId: string;
+  url: string;
+  publishedAt: string;
+  views: number | null;
+  descriptionExcerpt: string;
+  isShort?: boolean;
+}
+
+export interface YouTubeViralTopic {
+  id: string;
+  title: string;
+  subNiche: string;
+  recommendedFormat: 'shorts' | 'long';
+  viralScore: number;
+  hookAngle: string;
+  whyItWorks: string;
+  searchKeywords: string[];
+}
+
+export interface YouTubeChannelProfile {
+  channelId: string | null;
+  channelTitle: string;
+  channelUrl: string;
+  handle?: string;
+  description: string;
+  avatarUrl?: string;
+  coreNiche: string;
+  subNiches: string[];
+  detectedLanguage: string;
+  audiencePersona: string;
+  voiceAndHookSignature: string;
+  winningPatterns: string[];
+  growthBottlenecks: string[];
+  dominantFormat: 'shorts' | 'long' | 'hybrid';
+  recentVideos: YouTubeRecentVideo[];
+  avgViewsRecentUploads: number | null;
+  avgUploadIntervalDays: number | null;
+  viralTopics: YouTubeViralTopic[];
+  clonedAtMs: number;
+}
+
+export type YouTubePromptType = 'image' | 'video' | 'both';
+
+export interface YouTubeProductionScene {
+  sceneNumber: number;
+  timecode: string;
+  sectionLabel: string;
+  voiceoverLine: string;
+  deliveryAndSfxCue: string;
+  onScreenText: string;
+  imagePrompt?: string;
+  videoPrompt?: string;
+}
+
+export interface YouTubeMetadataPackage {
+  viralTitles: Array<{
+    title: string;
+    angle: string;
+    ctrReason: string;
+  }>;
+  seoDescription: string;
+  tags: string[];
+  hashtags: string[];
+  pinnedComment: string;
+  chapters: Array<{
+    timestamp: string;
+    label: string;
+  }>;
+  thumbnailConcepts: Array<{
+    conceptTitle: string;
+    overlayText: string;
+    composition: string;
+    thumbnailImagePrompt: string;
+  }>;
+}
+
+export interface YouTubeProductionPackage {
+  topic: string;
+  format: 'shorts' | 'long';
+  promptType: YouTubePromptType;
+  language: string;
+  visualStyle: string;
+  estimatedDuration: string;
+  hookVariations: Array<{
+    style: string;
+    hookLine: string;
+  }>;
+  fullScriptMarkdown: string;
+  cleanVoiceoverText: string;
+  scenes: YouTubeProductionScene[];
+  metadata: YouTubeMetadataPackage;
+  generatedAtMs: number;
+}
+
+export interface YouTubeAssistantContext {
+  channelTitle: string;
+  channelUrl: string;
+  coreNiche: string;
+  subNiches: string[];
+  detectedLanguage: string;
+  audiencePersona: string;
+  voiceAndHookSignature: string;
+  winningPatterns: string[];
+  growthBottlenecks: string[];
+  topRecentTitles: string[];
+}
+
