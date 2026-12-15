@@ -19,22 +19,22 @@ export const CLAVION_FALLBACK_MODELS = {
   primaryChain: Array.from(
     new Set([
       CLAVION_MODELS.primary,
-      'gemini-3.8-flash',
-      'gemini-3.7-flash',
-      'gemini-3.6-flash',
       'gemini-3.5-flash',
       'gemini-3.1-flash-lite',
       'gemini-3.5-flash-lite',
+      'gemini-3.8-flash',
+      'gemini-3.7-flash',
+      'gemini-3.6-flash',
       'gemma-4-31b-it',
     ]),
   ),
   fastChain: Array.from(
     new Set([
       'gemini-3.1-flash-lite',
-      'gemini-3.6-flash',
+      'gemini-3.5-flash-lite',
       'gemini-3.5-flash',
-      'gemini-3.8-flash',
       CLAVION_MODELS.primary,
+      'gemini-3.8-flash',
       'gemma-4-31b-it',
     ]),
   ),
@@ -42,15 +42,14 @@ export const CLAVION_FALLBACK_MODELS = {
     new Set([
       CLAVION_MODELS.lite,
       'gemini-3.5-flash-lite',
-      'gemini-3.6-flash',
       'gemini-3.5-flash',
       'gemma-4-31b-it',
     ]),
   ),
   transcribeChain: [
     CLAVION_MODELS.transcribe,
-    'gemini-3.6-flash',
     'gemini-3.5-flash',
+    'gemini-3.1-flash-lite',
   ],
 } as const;
 
@@ -82,7 +81,11 @@ export function isTransientGeminiError(error: unknown): boolean {
     raw.includes('502') ||
     raw.includes('504') ||
     raw.includes('ECONNRESET') ||
-    raw.includes('ETIMEDOUT')
+    raw.includes('ETIMEDOUT') ||
+    raw.includes('TIMED OUT') ||
+    raw.includes('TIMEOUT') ||
+    raw.includes('DEADLINE_EXCEEDED') ||
+    raw.includes('ATTEMPT_TIMEOUT')
   );
 }
 
@@ -90,11 +93,20 @@ export async function generateContentWithModelFallback<T>(
   models: readonly string[],
   invoke: (model: string) => Promise<T>,
   onSuccessModel?: (model: string) => void,
+  perAttemptTimeoutMs = 24_000,
 ): Promise<T> {
   let lastError: unknown;
   for (let i = 0; i < models.length; i++) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const result = await invoke(models[i]);
+      const result = await Promise.race([
+        invoke(models[i]),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error(`ATTEMPT_TIMEOUT: ${models[i]} exceeded ${perAttemptTimeoutMs}ms`));
+          }, perAttemptTimeoutMs);
+        }),
+      ]);
       onSuccessModel?.(models[i]);
       return result;
     } catch (error) {
@@ -102,6 +114,8 @@ export async function generateContentWithModelFallback<T>(
       if (i === models.length - 1 || !isTransientGeminiError(error)) {
         throw error;
       }
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
   throw lastError;

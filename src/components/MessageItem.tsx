@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Download,
   ExternalLink,
   FileText,
   Headphones,
@@ -26,7 +27,7 @@ import type {
   DecisionAuditResult,
   IntelligenceMode,
 } from '../types/clavion';
-import { ActivityTimeline } from './ActivityTimeline';
+import { ActivityTimeline, SupernaturalThinkingSigil } from './ActivityTimeline';
 import { ClavionLogo } from './ClavionLogo';
 import { authFetch } from '../lib/adminApi';
 
@@ -89,6 +90,11 @@ export function MessageItem({
   const [audioPlaying, setAudioPlaying] = useState(false);
   const [podcastLoading, setPodcastLoading] = useState(false);
   const [podcastPlaying, setPodcastPlaying] = useState(false);
+  const [generatedAudio, setGeneratedAudio] = useState<{
+    mode: 'tts' | 'podcast';
+    src: string;
+    ext: 'mp3' | 'wav';
+  } | null>(null);
   const [audioError, setAudioError] = useState<string | null>(null);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditResult, setAuditResult] = useState<DecisionAuditResult | null>(null);
@@ -99,19 +105,53 @@ export function MessageItem({
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current.currentTime = 0;
-        setAudioPlaying(false);
-        setPodcastPlaying(false);
       }
+      setAudioPlaying(false);
+      setPodcastPlaying(false);
     };
     window.addEventListener('clavion-stop-audio', stopOwnAudio);
     return () => {
       window.removeEventListener('clavion-stop-audio', stopOwnAudio);
       if (audioRef.current) {
         audioRef.current.pause();
-        audioRef.current = null;
       }
     };
   }, []);
+
+  useEffect(() => {
+    const currentSrc = generatedAudio?.src;
+    return () => {
+      if (currentSrc && currentSrc.startsWith('blob:')) {
+        URL.revokeObjectURL(currentSrc);
+      }
+    };
+  }, [generatedAudio?.src]);
+
+  const attemptAudioPlayback = async (mode: 'tts' | 'podcast') => {
+    const el = audioRef.current;
+    if (!el) return;
+    try {
+      await el.play();
+      setAudioPlaying(mode === 'tts');
+      setPodcastPlaying(mode === 'podcast');
+    } catch (err) {
+      // Mobile Safari/Chrome or headless contexts block autoplay after async fetch;
+      // the inline <audio controls> player remains visible for instant 1-tap playback.
+      const name = err instanceof Error ? err.name : '';
+      if (name === 'NotAllowedError' || name === 'AbortError') {
+        setAudioPlaying(false);
+        setPodcastPlaying(false);
+        return;
+      }
+      setAudioError(err instanceof Error ? err.message : 'Speech playback failed.');
+    }
+  };
+
+  useEffect(() => {
+    if (!generatedAudio || !audioRef.current) return;
+    audioRef.current.currentTime = 0;
+    void attemptAudioPlayback(generatedAudio.mode);
+  }, [generatedAudio]);
 
   const handleCopy = async () => {
     try {
@@ -130,11 +170,27 @@ export function MessageItem({
     onEditUserMessage(message.id, trimmed);
   };
 
+  const createAudioBlobUrl = (base64: string, mimeType: string) => {
+    const binary = window.atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return URL.createObjectURL(new Blob([bytes], { type: mimeType }));
+  };
+
   const handleToggleSpeak = async () => {
     if (audioPlaying && audioRef.current) {
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
       setAudioPlaying(false);
+      return;
+    }
+
+    if (generatedAudio?.mode === 'tts' && audioRef.current) {
+      window.dispatchEvent(new CustomEvent('clavion-stop-audio'));
+      setAudioError(null);
+      await attemptAudioPlayback('tts');
       return;
     }
 
@@ -145,25 +201,24 @@ export function MessageItem({
       const response = await authFetch('/api/audio/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: message.content, voiceName }),
+        body: JSON.stringify({ text: message.content, voiceName, format: 'mp3' }),
       });
       const data = (await response.json()) as {
         audioBase64?: string;
         mimeType?: string;
+        format?: 'mp3' | 'wav';
         error?: string;
       };
       if (!response.ok || !data.audioBase64) {
         throw new Error(data.error || 'Unable to generate audio.');
       }
-      const audio = new Audio(`data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`);
-      audioRef.current = audio;
-      audio.onended = () => setAudioPlaying(false);
-      audio.onerror = () => {
-        setAudioPlaying(false);
-        setAudioError('Audio playback failed.');
-      };
-      await audio.play();
-      setAudioPlaying(true);
+      const mimeType = data.mimeType || 'audio/mpeg';
+      const ext: 'mp3' | 'wav' = data.format === 'wav' || mimeType.includes('wav') ? 'wav' : 'mp3';
+      setGeneratedAudio({
+        mode: 'tts',
+        src: createAudioBlobUrl(data.audioBase64, mimeType),
+        ext,
+      });
     } catch (err) {
       setAudioError(err instanceof Error ? err.message : 'Speech playback failed.');
     } finally {
@@ -179,6 +234,13 @@ export function MessageItem({
       return;
     }
 
+    if (generatedAudio?.mode === 'podcast' && audioRef.current) {
+      window.dispatchEvent(new CustomEvent('clavion-stop-audio'));
+      setAudioError(null);
+      await attemptAudioPlayback('podcast');
+      return;
+    }
+
     window.dispatchEvent(new CustomEvent('clavion-stop-audio'));
     setAudioError(null);
     setPodcastLoading(true);
@@ -190,25 +252,25 @@ export function MessageItem({
           text: message.content,
           hostVoice: 'Puck',
           coHostVoice: voiceName || 'Kore',
+          format: 'mp3',
         }),
       });
       const data = (await response.json()) as {
         audioBase64?: string;
         mimeType?: string;
+        format?: 'mp3' | 'wav';
         error?: string;
       };
       if (!response.ok || !data.audioBase64) {
         throw new Error(data.error || 'Unable to generate audio overview.');
       }
-      const audio = new Audio(`data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`);
-      audioRef.current = audio;
-      audio.onended = () => setPodcastPlaying(false);
-      audio.onerror = () => {
-        setPodcastPlaying(false);
-        setAudioError('Audio overview playback failed.');
-      };
-      await audio.play();
-      setPodcastPlaying(true);
+      const mimeType = data.mimeType || 'audio/mpeg';
+      const ext: 'mp3' | 'wav' = data.format === 'wav' || mimeType.includes('wav') ? 'wav' : 'mp3';
+      setGeneratedAudio({
+        mode: 'podcast',
+        src: createAudioBlobUrl(data.audioBase64, mimeType),
+        ext,
+      });
     } catch (err) {
       setAudioError(err instanceof Error ? err.message : 'Podcast generation failed.');
     } finally {
@@ -249,7 +311,7 @@ export function MessageItem({
   if (message.role === 'user') {
     return (
       <div className="group flex flex-col items-end">
-        <div className="max-w-[90%] sm:max-w-[78%] rounded-3xl bg-[var(--clavion-surface-subtle)] border border-[var(--clavion-border)] px-4 py-2.5 text-[15px] leading-relaxed text-[var(--clavion-ink)]">
+        <div className="clavion-glass-card max-w-[90%] sm:max-w-[78%] rounded-3xl bg-[var(--clavion-surface)] border border-[var(--clavion-border)] px-4 py-2.5 text-[15px] leading-relaxed text-[var(--clavion-ink)] shadow-sm">
           {message.attachments.length > 0 && (
             <div className="flex flex-wrap gap-2 mb-2.5">
               {message.attachments.map((att, idx) => (
@@ -383,14 +445,11 @@ export function MessageItem({
               className="inline-flex items-center gap-2.5 py-1 text-xs text-[var(--clavion-ink-muted)]"
               aria-live="polite"
             >
-              <span
-                className="w-2.5 h-2.5 rounded-full bg-[var(--clavion-ink)] animate-pulse shrink-0"
-                aria-hidden="true"
-              />
+              <SupernaturalThinkingSigil size={16} />
               <span>
                 {streamingStage && streamingStage !== 'Understanding request'
                   ? streamingStage
-                  : 'Thinking…'}
+                  : 'Channeling intelligence…'}
               </span>
             </div>
           ) : (
@@ -699,6 +758,79 @@ export function MessageItem({
             {audioError && (
               <span className="text-[var(--clavion-error-accent)] px-2">{audioError}</span>
             )}
+          </div>
+        )}
+
+        {!isStreaming && generatedAudio && (
+          <div
+            data-testid="message-audio-player"
+            className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3.5 py-2.5 space-y-2"
+          >
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-[var(--clavion-ink)] flex items-center gap-1.5">
+                {generatedAudio.mode === 'podcast' ? (
+                  <>
+                    <Headphones className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
+                    <span>2-Host Audio Overview</span>
+                  </>
+                ) : (
+                  <>
+                    <Volume2 className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
+                    <span>Voice Readout</span>
+                  </>
+                )}
+              </span>
+              <div className="flex items-center gap-2">
+                <a
+                  href={generatedAudio.src}
+                  download={
+                    generatedAudio.mode === 'podcast'
+                      ? `clavion-overview.${generatedAudio.ext}`
+                      : `clavion-voice.${generatedAudio.ext}`
+                  }
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--clavion-accent-ink)] hover:underline"
+                >
+                  <Download className="w-3 h-3" />
+                  <span>{generatedAudio.ext.toUpperCase()}</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    audioRef.current?.pause();
+                    setAudioPlaying(false);
+                    setPodcastPlaying(false);
+                    setGeneratedAudio(null);
+                  }}
+                  aria-label="Close audio player"
+                  className="p-1 rounded text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+            <audio
+              ref={audioRef}
+              controls
+              src={generatedAudio.src}
+              onPlay={() => {
+                setAudioPlaying(generatedAudio.mode === 'tts');
+                setPodcastPlaying(generatedAudio.mode === 'podcast');
+              }}
+              onPause={() => {
+                setAudioPlaying(false);
+                setPodcastPlaying(false);
+              }}
+              onEnded={() => {
+                setAudioPlaying(false);
+                setPodcastPlaying(false);
+              }}
+              onError={() => {
+                setAudioPlaying(false);
+                setPodcastPlaying(false);
+                setAudioError('Audio playback failed.');
+              }}
+              className="w-full h-9"
+            />
           </div>
         )}
 

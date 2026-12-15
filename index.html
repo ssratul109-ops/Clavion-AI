@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
     />
-    <meta name="theme-color" content="#0A0A0A" />
+    <meta name="theme-color" content="#050507" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -15,15 +15,27 @@
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
     <title>Clavion AI</title>
-    <meta name="description" content="An intelligent, structured all-in-one AI assistant with deep analysis, live web research, memory, and multimodal reasoning." />
+    <meta name="description" content="THE UNKNOWN — Where Intelligence Meets the Supernatural. Deep analysis, live web research, memory, and multimodal reasoning." />
     <meta property="og:title" content="Clavion AI" />
-    <meta property="og:description" content="An intelligent, structured all-in-one AI assistant with deep analysis, live web research, memory, and multimodal reasoning." />
+    <meta property="og:description" content="THE UNKNOWN — Where Intelligence Meets the Supernatural. Deep analysis, live web research, memory, and multimodal reasoning." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <script>
+      (function () {
+        try {
+          var raw = window.localStorage.getItem('clavion_workspace_prefs_v1');
+          var parsed = raw ? JSON.parse(raw) : null;
+          var pref = parsed && parsed.theme ? parsed.theme : 'dark';
+          var useDark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          if (useDark) document.documentElement.classList.add('dark');
+          else if (pref === 'golden') document.documentElement.classList.add('golden');
+        } catch (e) {
+          document.documentElement.classList.add('dark');
+        }
+      })();
       window.__clavionInstallPrompt = null;
       window.__clavionAppInstalled = false;
       window.addEventListener('beforeinstallprompt', function (e) {

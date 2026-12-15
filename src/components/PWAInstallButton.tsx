@@ -1,5 +1,6 @@
 import { Check, Copy, Download, ExternalLink, Share, Smartphone, X } from 'lucide-react';
 import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
 interface PWAInstallButtonProps {
@@ -212,10 +213,10 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
         onClick={() => void handleAction()}
         aria-label="Install Clavion mobile app"
         title={isInstallable ? 'Install Clavion App in 1 click' : 'Install Clavion Phone App'}
-        className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[38px] rounded-xl border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
+        className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 min-h-[36px] sm:min-h-[38px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
           isInstallable
-            ? 'border-[var(--clavion-accent)] bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)]'
-            : 'border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-border-strong)] text-[var(--clavion-ink)]'
+            ? 'border border-[var(--clavion-accent)] bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)]'
+            : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]'
         }`}
       >
         {isInstallable ? (
@@ -290,7 +291,7 @@ function GuideModal({
     }
   };
 
-  return (
+  const modalContent = (
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4"
       style={{ backgroundColor: 'var(--clavion-overlay)' }}
@@ -417,4 +418,6 @@ function GuideModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 }

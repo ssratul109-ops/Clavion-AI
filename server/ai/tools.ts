@@ -330,7 +330,19 @@ export async function searchWebSources(
         const data = (await res.json()) as {
           query?: { search?: Array<{ title: string; snippet: string }> };
         };
-        const hits = data.query?.search ?? [];
+        const rawHits = data.query?.search ?? [];
+        const qTokens = lower
+          .replace(/[^a-z0-9\u0980-\u09FF\s]/g, ' ')
+          .split(/\s+/)
+          .filter((w) => w.length >= 3 && !/^(what|where|when|which|who|how|the|and|for|with|from|into|are|was|were|is|latest|official|sources|cite|reply|short|sentence)$/.test(w));
+        const relevantHits =
+          qTokens.length > 0
+            ? rawHits.filter((item) => {
+                const titleLower = item.title.toLowerCase();
+                return qTokens.some((tok) => titleLower.includes(tok));
+              })
+            : rawHits;
+        const hits = (relevantHits.length > 0 ? relevantHits : rawHits.slice(0, 1)).slice(0, 3);
         for (const item of hits) {
           const cleanSnippet = item.snippet.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
           const pageUrl = `https://${host}/wiki/${encodeURIComponent(item.title.replace(/ /g, '_'))}`;
@@ -2078,3 +2090,102 @@ export async function executeClavionToolCallAsync(
   }
   return executeClavionToolCall(name, args, memories);
 }
+
+export async function searchPlacesAndMaps(
+  rawQuery: string,
+  userLocation?: { latitude: number; longitude: number },
+): Promise<{
+  ok: boolean;
+  summary: string;
+  places: Array<{ title: string; url: string; snippets: string[] }>;
+  rawRecords: Array<Record<string, unknown>>;
+}> {
+  const cleaned = rawQuery
+    .replace(/\b(find|top|best|near me|around me|nearby|show|list|recommend|directions to|map of|places|where|are|the|in|at|on|for|of|with|good|great)\b/gi, ' ')
+    .replace(/\bshops\b/gi, 'shop')
+    .replace(/\bcafes\b/gi, 'cafe')
+    .replace(/\brestaurants\b/gi, 'restaurant')
+    .replace(/\bhotels\b/gi, 'hotel')
+    .replace(/\bhospitals\b/gi, 'hospital')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 220);
+  const query = cleaned || rawQuery.trim().slice(0, 220);
+  if (!query) {
+    return { ok: false, summary: 'Empty place query', places: [], rawRecords: [] };
+  }
+
+  const places: Array<{ title: string; url: string; snippets: string[] }> = [];
+  const rawRecords: Array<Record<string, unknown>> = [];
+
+  try {
+    const viewboxParam =
+      userLocation && Number.isFinite(userLocation.latitude) && Number.isFinite(userLocation.longitude)
+        ? `&viewbox=${userLocation.longitude - 0.15},${userLocation.latitude + 0.15},${userLocation.longitude + 0.15},${userLocation.latitude - 0.15}`
+        : '';
+
+    const runNominatim = async (q: string) => {
+      const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=6${viewboxParam}&q=${encodeURIComponent(q)}`;
+      const res = await fetch(url, {
+        signal: AbortSignal.timeout(4500),
+        headers: {
+          'User-Agent': 'ClavionAI-Places/1.0 (https://clavion.ai)',
+          Accept: 'application/json',
+        },
+      });
+      if (!res.ok) return [];
+      return (await res.json()) as Array<{
+        name?: string;
+        display_name?: string;
+        lat?: string;
+        lon?: string;
+        type?: string;
+        class?: string;
+        address?: Record<string, string>;
+      }>;
+    };
+
+    let items = await runNominatim(query);
+    if (items.length === 0) {
+      const tokens = query.split(/\s+/).filter(Boolean);
+      if (tokens.length >= 3) {
+        items = await runNominatim(`${tokens[0]} ${tokens[tokens.length - 1]}`);
+      }
+    }
+    if (items.length > 0) {
+      for (const item of items.slice(0, 6)) {
+        const displayName = item.display_name || item.name || 'Place';
+        const title = (item.name && item.name.trim()) || displayName.split(',')[0].trim() || 'Place';
+        const mapUrl =
+          item.lat && item.lon
+            ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${title} ${item.lat},${item.lon}`)}`
+            : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(displayName)}`;
+        const category = [item.class, item.type].filter(Boolean).join(' / ');
+        const snippets = [
+          displayName.slice(0, 240),
+          ...(category ? [`Category: ${category}`] : []),
+          ...(item.lat && item.lon ? [`Coordinates: ${Number(item.lat).toFixed(4)}, ${Number(item.lon).toFixed(4)}`] : []),
+        ];
+        places.push({ title: title.slice(0, 180), url: mapUrl.slice(0, 500), snippets });
+        rawRecords.push({
+          name: title,
+          address: displayName,
+          category,
+          lat: item.lat,
+          lon: item.lon,
+          mapsUrl: mapUrl,
+        });
+      }
+    }
+  } catch {
+    // Best-effort Nominatim fallback
+  }
+
+  return {
+    ok: places.length > 0,
+    summary: places.length > 0 ? `Found ${places.length} live map place(s)` : 'No direct OpenStreetMap matches; using geographic synthesis',
+    places,
+    rawRecords,
+  };
+}
+

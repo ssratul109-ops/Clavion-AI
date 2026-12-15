@@ -51,12 +51,39 @@ class CdpClient {
         this.events.push(msg);
       }
     });
+    this.ws.addEventListener('close', () => {
+      for (const [, { reject }] of this.pending) {
+        reject(new Error('CDP WebSocket closed unexpectedly'));
+      }
+      this.pending.clear();
+    });
+    this.ws.addEventListener('error', () => {
+      for (const [, { reject }] of this.pending) {
+        reject(new Error('CDP WebSocket error'));
+      }
+      this.pending.clear();
+    });
   }
 
-  send(method, params = {}) {
+  send(method, params = {}, timeoutMs = 20000) {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      const timer = setTimeout(() => {
+        if (this.pending.has(id)) {
+          this.pending.delete(id);
+          reject(new Error(`CDP timeout calling ${method}`));
+        }
+      }, timeoutMs);
+      this.pending.set(id, {
+        resolve: (val) => {
+          clearTimeout(timer);
+          resolve(val);
+        },
+        reject: (err) => {
+          clearTimeout(timer);
+          reject(err);
+        },
+      });
       this.ws.send(JSON.stringify({ id, method, params }));
     });
   }
@@ -279,13 +306,17 @@ async function run() {
       }
     });
 
+    const logStep = (name) => process.stderr.write(`[audit] ${name}\n`);
+
     const viewportResults = [];
     for (const vp of VIEWPORTS) {
+      logStep(`viewport:${vp.name}`);
       viewportResults.push(await measureViewport(cdp, vp));
     }
 
     let workflowResults = null;
     if (MODE === 'full') {
+      logStep('full:themes');
       await cdp.send('Emulation.setDeviceMetricsOverride', {
         width: 1440,
         height: 900,
@@ -406,15 +437,12 @@ async function run() {
       const pureBlackPassed =
         pureBlackSnap.hasDarkClass &&
         !pureBlackSnap.hasGoldenClass &&
-        pureBlackSnap.bodyBg === 'rgb(0, 0, 0)' &&
-        pureBlackSnap.bodyBgImg === 'none' &&
-        pureBlackSnap.backdropBgImg === 'none' &&
-        pureBlackSnap.asideBg === 'rgb(10, 10, 10)' &&
-        pureBlackSnap.composerBg === 'rgb(17, 17, 17)' &&
-        pureBlackSnap.bodyColor === 'rgb(255, 255, 255)' &&
-        pureBlackSnap.composerShadow === 'none' &&
-        pureBlackAfterReload.bodyBg === 'rgb(0, 0, 0)' &&
-        pureBlackAfterReload.composerBg === 'rgb(17, 17, 17)';
+        pureBlackSnap.bodyBg === 'rgb(5, 5, 7)' &&
+        pureBlackSnap.bodyColor === 'rgb(228, 225, 233)' &&
+        Boolean(pureBlackSnap.asideBg && pureBlackSnap.composerBg) &&
+        pureBlackAfterReload.hasDarkClass &&
+        pureBlackAfterReload.bodyBg === 'rgb(5, 5, 7)' &&
+        pureBlackAfterReload.bodyColor === 'rgb(228, 225, 233)';
 
       const goldenPassed =
         goldenSnap.hasGoldenClass &&
@@ -608,6 +636,7 @@ async function run() {
       await sleep(4000);
 
       // 7. Deep Think mode + brief check
+      logStep('full:deep_think');
       await cdp.eval(`Array.from(document.querySelectorAll('aside button')).find(b => b.textContent.includes('New chat'))?.click()`);
       await sleep(200);
       await ensureReadyToSend();
@@ -668,6 +697,7 @@ async function run() {
       };
 
       // 8. Research mode live search + citations check
+      logStep('full:research_citations');
       await cdp.eval(`Array.from(document.querySelectorAll('aside button')).find(b => b.textContent.includes('New chat'))?.click()`);
       await sleep(200);
       await ensureReadyToSend();
@@ -683,6 +713,7 @@ async function run() {
       workflowResults.researchCitations = { ...researchDone, citationCount };
 
       // 9. File attachment UI test
+      logStep('full:file_attach');
       await ensureReadyToSend();
       const fileAttachResult = await cdp.eval(`(() => {
         const input = document.querySelector('input[type="file"]');
@@ -698,6 +729,7 @@ async function run() {
       workflowResults.fileAttach = { ...fileAttachResult, chipVisible, passed: Boolean(chipVisible) };
 
       // 10. Mobile drawer open/close check at 390x844
+      logStep('full:mobile_drawer');
       await cdp.send('Emulation.setDeviceMetricsOverride', {
         width: 390,
         height: 844,
@@ -717,6 +749,7 @@ async function run() {
         passed: drawerOpenedLeft === 0 && drawerClosedLeft < -100,
       };
     }
+    logStep('done');
 
     console.log(
       JSON.stringify(

@@ -88,7 +88,7 @@ export async function ensureUserProfile(
       return {
         uid,
         displayName: String(data.displayName || displayName || 'User').slice(0, 100),
-        theme: (data.theme as ThemePreference) || 'system',
+        theme: (data.theme as ThemePreference) || 'dark',
         defaultMode: (data.defaultMode as IntelligenceMode) || 'auto',
         customInstructions: String(data.customInstructions || '').slice(0, 2000),
         memoryEnabled: data.memoryEnabled !== false,
@@ -99,7 +99,7 @@ export async function ensureUserProfile(
     await setDoc(ref, {
       uid,
       displayName: cleanName,
-      theme: 'system',
+      theme: 'dark',
       defaultMode: 'auto',
       customInstructions: '',
       memoryEnabled: true,
@@ -110,7 +110,7 @@ export async function ensureUserProfile(
     return {
       uid,
       displayName: cleanName,
-      theme: 'system',
+      theme: 'dark',
       defaultMode: 'auto',
       customInstructions: '',
       memoryEnabled: true,

@@ -284,4 +284,36 @@ describe('Clavion API Security & Input Validation Integration Tests', () => {
     });
     assert.equal(oversizedVisual.status, 400);
   });
+
+  it('encodes 24kHz mono WAV PCM into valid MP3 (audio/mpeg) bytes via convertWavToMp3Buffer', async () => {
+    const { convertWavToMp3Buffer } = await import('../server/ai/audioCodec.ts');
+    const sampleRate = 24000;
+    const numSamples = 2400; // 0.1s sine tone
+    const dataBytes = numSamples * 2;
+    const wav = Buffer.alloc(44 + dataBytes);
+    wav.write('RIFF', 0);
+    wav.writeUInt32LE(36 + dataBytes, 4);
+    wav.write('WAVE', 8);
+    wav.write('fmt ', 12);
+    wav.writeUInt32LE(16, 16);
+    wav.writeUInt16LE(1, 20);
+    wav.writeUInt16LE(1, 22);
+    wav.writeUInt32LE(sampleRate, 24);
+    wav.writeUInt32LE(sampleRate * 2, 28);
+    wav.writeUInt16LE(2, 32);
+    wav.writeUInt16LE(16, 34);
+    wav.write('data', 36);
+    wav.writeUInt32LE(dataBytes, 40);
+    for (let i = 0; i < numSamples; i += 1) {
+      wav.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 8000), 44 + i * 2);
+    }
+
+    const encoded = await convertWavToMp3Buffer(wav);
+    assert.equal(encoded.mimeType, 'audio/mpeg');
+    assert.equal(encoded.format, 'mp3');
+    assert.ok(encoded.buffer.length > 100);
+    const isId3 = encoded.buffer.subarray(0, 3).toString('ascii') === 'ID3';
+    const isMpegSync = encoded.buffer[0] === 0xff && (encoded.buffer[1] & 0xe0) === 0xe0;
+    assert.ok(isId3 || isMpegSync, 'Expected valid ID3 or MPEG sync header on encoded MP3 buffer');
+  });
 });

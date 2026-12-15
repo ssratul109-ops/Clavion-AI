@@ -5,7 +5,7 @@
 @layer base {
   :root {
     color-scheme: light;
-    --font-display: 'Bricolage Grotesque', system-ui, -apple-system, sans-serif;
+    --font-display: 'Cinzel', Georgia, serif;
     --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
@@ -44,37 +44,40 @@
 
   html.dark {
     color-scheme: dark;
-    /* Pure Black Theme — Solid #000000 Canvas & Charcoal Surfaces */
-    --clavion-bg: #000000;
-    --clavion-rail: #0A0A0A;
-    --clavion-surface: #111111;
-    --clavion-surface-subtle: #161616;
-    --clavion-surface-hover: #1C1C1C;
-    --clavion-surface-elevated: #161616;
-    --clavion-border: #242424;
-    --clavion-border-strong: #323232;
-    --clavion-ink: #FFFFFF;
-    --clavion-ink-muted: #A1A1AA;
-    --clavion-ink-subtle: #71717A;
-    --clavion-accent: #3B82F6;
-    --clavion-accent-hover: #2563EB;
-    --clavion-accent-soft: rgba(59, 130, 246, 0.14);
-    --clavion-accent-ink: #60A5FA;
-    --clavion-accent-contrast: #FFFFFF;
-    --clavion-success: #16A34A;
-    --clavion-error: #EF4444;
-    --clavion-error-bg: #1A0B0B;
-    --clavion-error-border: #4B1919;
-    --clavion-error-ink: #FCA5A5;
-    --clavion-error-accent: #EF4444;
-    --clavion-warning-bg: #1A1408;
-    --clavion-warning-border: #4A3712;
+    /* THE UNKNOWN — Supernatural Midnight Black (#050507) & Dark Obsidian (#0B0A10) */
+    --clavion-bg: #050507;
+    --clavion-rail: rgba(11, 10, 16, 0.9);
+    --clavion-surface: rgba(11, 10, 16, 0.74);
+    --clavion-surface-subtle: rgba(18, 16, 28, 0.8);
+    --clavion-surface-hover: rgba(118, 84, 184, 0.14);
+    --clavion-surface-elevated: rgba(13, 11, 20, 0.94);
+    --clavion-border: rgba(228, 225, 233, 0.12);
+    --clavion-border-strong: rgba(228, 225, 233, 0.24);
+    --clavion-ink: #E4E1E9;
+    --clavion-ink-muted: #A9A3B8;
+    --clavion-ink-subtle: #7A738C;
+    --clavion-accent: #7654B8;
+    --clavion-accent-hover: #8766C9;
+    --clavion-accent-soft: rgba(118, 84, 184, 0.18);
+    --clavion-accent-ink: #A6CFFF;
+    --clavion-accent-contrast: #F4F2F8;
+    --clavion-crimson: #8B0000;
+    --clavion-crimson-glow: rgba(139, 0, 0, 0.34);
+    --clavion-spectral: #A6CFFF;
+    --clavion-success: #34D399;
+    --clavion-error: #8B0000;
+    --clavion-error-bg: rgba(45, 8, 12, 0.85);
+    --clavion-error-border: rgba(139, 0, 0, 0.55);
+    --clavion-error-ink: #F5B8B8;
+    --clavion-error-accent: #DC2626;
+    --clavion-warning-bg: rgba(34, 21, 12, 0.85);
+    --clavion-warning-border: rgba(180, 120, 48, 0.38);
     --clavion-warning-ink: #FDE68A;
-    --clavion-overlay: rgba(0, 0, 0, 0.72);
-    --clavion-scrollbar: rgba(161, 161, 170, 0.24);
-    --clavion-scrollbar-hover: rgba(161, 161, 170, 0.42);
-    --clavion-shadow: none;
-    --clavion-shadow-elevated: none;
+    --clavion-overlay: rgba(2, 2, 4, 0.82);
+    --clavion-scrollbar: rgba(166, 207, 255, 0.16);
+    --clavion-scrollbar-hover: rgba(118, 84, 184, 0.36);
+    --clavion-shadow: 0 10px 34px rgba(0, 0, 0, 0.65), 0 0 24px rgba(118, 84, 184, 0.06);
+    --clavion-shadow-elevated: 0 22px 54px rgba(0, 0, 0, 0.84), 0 0 36px rgba(118, 84, 184, 0.12);
   }
 
   html.golden {
@@ -305,6 +308,59 @@
 
 .animate-clavion-caret {
   animation: clavion-caret 1s steps(1, end) infinite;
+}
+
+@keyframes clavion-portal-drift {
+  0%,
+  100% {
+    transform: translate(-50%, -50%) scale(1) rotate(0deg);
+    opacity: 0.36;
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.06) rotate(180deg);
+    opacity: 0.62;
+  }
+}
+
+.clavion-portal-ring {
+  animation: clavion-portal-drift 26s linear infinite;
+}
+
+.clavion-castle-plate {
+  background-position: 56% 12%;
+  -webkit-mask-image: linear-gradient(to bottom, #000 58%, rgba(0, 0, 0, 0.35) 84%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 58%, rgba(0, 0, 0, 0.35) 84%, transparent 100%);
+}
+
+@media (min-width: 640px) {
+  .clavion-castle-plate {
+    background-position: 50% 18%;
+    -webkit-mask-image: linear-gradient(to bottom, #000 72%, rgba(0, 0, 0, 0.38) 94%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 72%, rgba(0, 0, 0, 0.38) 94%, transparent 100%);
+  }
+}
+
+.clavion-forest-plate {
+  -webkit-mask-image:
+    linear-gradient(to top, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.55) 45%, transparent 92%);
+  mask-image:
+    linear-gradient(to top, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.55) 45%, transparent 92%);
+}
+
+.clavion-ghost-plate {
+  mix-blend-mode: screen;
+  -webkit-mask-image: radial-gradient(ellipse 64% 68% at 54% 52%, #000 28%, transparent 74%);
+  mask-image: radial-gradient(ellipse 64% 68% at 54% 52%, #000 28%, transparent 74%);
+}
+
+.clavion-glass-card {
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.dark .clavion-prompt-card:hover {
+  border-color: rgba(139, 0, 0, 0.78);
+  box-shadow: 0 0 28px rgba(139, 0, 0, 0.22), 0 0 18px rgba(118, 84, 184, 0.16);
 }
 
 /* Subtle editorial scrollbars */

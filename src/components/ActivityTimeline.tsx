@@ -1,4 +1,4 @@
-import { Check, Loader2 } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 interface ActivityTimelineProps {
@@ -6,6 +6,44 @@ interface ActivityTimelineProps {
   activeStage: string;
   hasStreamingText: boolean;
   startedAtMs: number;
+}
+
+export function SupernaturalThinkingSigil({ size = 16 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      className="shrink-0"
+      aria-hidden="true"
+    >
+      <circle
+        cx="12"
+        cy="12"
+        r="10"
+        stroke="var(--clavion-accent)"
+        strokeOpacity="0.55"
+        strokeWidth="1.2"
+        strokeDasharray="6 4"
+        className="animate-clavion-orbit"
+      />
+      <path
+        d="M12 4.5 L19.5 12 L12 19.5 L4.5 12 Z"
+        stroke="var(--clavion-accent-ink)"
+        strokeOpacity="0.65"
+        strokeWidth="1.1"
+        className="animate-clavion-orbit-reverse"
+      />
+      <circle
+        cx="12"
+        cy="12"
+        r="2.6"
+        fill="var(--clavion-crimson, var(--clavion-accent))"
+        className="animate-clavion-breathe"
+      />
+    </svg>
+  );
 }
 
 export function ActivityTimeline({
@@ -33,17 +71,14 @@ export function ActivityTimeline({
 
   return (
     <div
-      className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3.5 py-2.5 space-y-2"
+      className="clavion-glass-card rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3.5 py-2.5 space-y-2"
       aria-live="polite"
     >
       <div className="flex items-center justify-between gap-3 text-xs">
         <div className="flex items-center gap-2 text-[var(--clavion-ink)] font-medium min-w-0">
-          <span
-            className="w-1.5 h-1.5 rounded-full bg-[var(--clavion-accent)] animate-pulse shrink-0"
-            aria-hidden="true"
-          />
+          <SupernaturalThinkingSigil size={16} />
           <span className="truncate">
-            {hasStreamingText ? 'Generating response' : activeStage || 'Processing request'}
+            {hasStreamingText ? 'Channeling response' : activeStage || 'Channeling intelligence…'}
           </span>
         </div>
         <span className="text-[11.5px] font-mono-code text-[var(--clavion-ink-subtle)] tabular-nums shrink-0">
@@ -61,7 +96,7 @@ export function ActivityTimeline({
                 className="flex items-center gap-2 text-xs text-[var(--clavion-ink-muted)]"
               >
                 {isCurrent ? (
-                  <Loader2 className="w-3 h-3 text-[var(--clavion-accent)] animate-spin shrink-0" />
+                  <SupernaturalThinkingSigil size={13} />
                 ) : (
                   <Check className="w-3 h-3 text-[var(--clavion-success)] shrink-0" />
                 )}

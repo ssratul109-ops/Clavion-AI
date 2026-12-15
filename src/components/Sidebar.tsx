@@ -258,7 +258,7 @@ export function Sidebar({
       )}
 
       <aside
-        className={`fixed lg:static inset-y-0 left-0 z-40 w-[264px] shrink-0 flex flex-col border-r border-[var(--clavion-border)] bg-[var(--clavion-rail)] transition-transform duration-200 ease-out ${
+        className={`clavion-glass-card fixed lg:static inset-y-0 left-0 z-40 w-[264px] shrink-0 flex flex-col border-r border-[var(--clavion-border)] bg-[var(--clavion-rail)] transition-transform duration-200 ease-out ${
           open ? 'translate-x-0' : '-translate-x-full lg:hidden'
         }`}
         aria-label="Conversation workspace sidebar"
@@ -273,7 +273,7 @@ export function Sidebar({
             className="flex items-center gap-2.5 text-left rounded-lg focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] cursor-pointer"
           >
             <ClavionLogo size={26} />
-            <span className="font-display text-[17px] font-semibold tracking-tight text-[var(--clavion-ink)] whitespace-nowrap">
+            <span className="font-display text-[17px] font-semibold tracking-wide text-[var(--clavion-ink)] whitespace-nowrap">
               Clavion
             </span>
           </button>
@@ -300,7 +300,7 @@ export function Sidebar({
               onCloseMobile();
             }}
             style={{ boxShadow: 'var(--clavion-shadow)' }}
-            className="w-full flex items-center justify-between px-3.5 py-2 min-h-[40px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-[13px] font-medium text-[var(--clavion-ink)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] cursor-pointer"
+            className="clavion-glass-card w-full flex items-center justify-between px-3.5 py-2 min-h-[40px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-[13px] font-medium text-[var(--clavion-ink)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] cursor-pointer"
           >
             <span className="inline-flex items-center gap-2">
               <Plus className="w-4 h-4 text-[var(--clavion-accent-ink)]" />

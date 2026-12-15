@@ -413,7 +413,7 @@ describe('Clavion AI Intelligence Engine Helpers', () => {
     const fallbackPhase = plan.filter((a) => a.disableBuiltInSearch);
     assert.equal(nativePhase.length, 3);
     assert.ok(fallbackPhase.some((a) => a.model === 'gemini-3.1-flash-lite' && a.useThinking && a.includeFunctions));
-    assert.ok(fallbackPhase.some((a) => a.model === 'gemma-4-31b-it' && !a.useThinking && a.includeFunctions));
+    assert.ok(fallbackPhase.some((a) => a.model === 'gemma-4-31b-it' && !a.useThinking && !a.includeFunctions));
   });
 
   it('routes books, politics, history, spirituality, and YouTube/Facebook URLs to web-first research and cleans Banglish search queries', async () => {
@@ -462,7 +462,7 @@ describe('Clavion AI Intelligence Engine Helpers', () => {
     assert.equal(gemmaPlan[0]?.model, 'gemma-4-31b-it');
     assert.equal(gemmaPlan[0]?.disableBuiltInSearch, true);
     assert.equal(gemmaPlan[0]?.useThinking, false);
-    assert.equal(gemmaPlan[0]?.includeFunctions, true);
+    assert.equal(gemmaPlan[0]?.includeFunctions, false);
   });
 
   it('injects Active Project Workspace Instructions into system instructions when projectContext is provided', () => {

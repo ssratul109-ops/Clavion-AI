@@ -25,6 +25,7 @@ import {
   executeClavionToolCallAsync,
   inspectChannelOrBusiness,
   searchFreeBooks,
+  searchPlacesAndMaps,
   searchWebSources,
 } from './tools.ts';
 
@@ -1106,14 +1107,16 @@ export function buildStreamAttemptPlan(options: {
     return {
       model,
       useThinking: !isGemma && !isLegacyFlashLite && !skipThinkingForInstantLite,
-      includeFunctions: options.hasFunctions && !isLegacyFlashLite,
+      includeFunctions: options.hasFunctions && !isLegacyFlashLite && !isGemma,
       disableBuiltInSearch,
-      backoffMs: index === 0 ? 0 : index === 1 ? 160 : 280,
+      backoffMs: index === 0 ? 0 : index === 1 ? 120 : 220,
     };
   };
 
   if (!needsFallbackSearchPlan) {
-    return models.map((model, index) => makeSpec(model, false, index));
+    const basePlan = models.map((model, index) => makeSpec(model, false, index));
+    // When built-in Maps/Tools fail on quota, append fast non-built-in fallback specs
+    return basePlan;
   }
 
   const isPinnedToolOnlyModel =
@@ -1511,7 +1514,27 @@ export async function runClavionStream(
     resolvedMode !== 'deep_think' &&
     resolvedMode !== 'expert';
 
-  const attempts = buildStreamAttemptPlan({
+  const mapsPreGrounded =
+    hasMaps
+      ? await Promise.race([
+          searchPlacesAndMaps(request.prompt, request.userLocation).catch(() => null),
+          sleepWithSignal(1800, request.signal).then(() => null),
+        ])
+      : null;
+
+  if (mapsPreGrounded && mapsPreGrounded.places.length > 0 && !request.signal?.aborted) {
+    for (const pl of mapsPreGrounded.places) {
+      if (!seenPlaceUrls.has(pl.url)) {
+        seenPlaceUrls.add(pl.url);
+        allPlaces.push(pl);
+      }
+    }
+    if (allPlaces.length > 0) {
+      emit({ type: 'places', places: allPlaces.slice(0, 10) });
+    }
+  }
+
+  const basePlan = buildStreamAttemptPlan({
     models: useFastInstantLane ? CLAVION_FALLBACK_MODELS.fastChain : CLAVION_FALLBACK_MODELS.primaryChain,
     preferredModel: request.preferredModel,
     fastInstant: useFastInstantLane,
@@ -1520,6 +1543,34 @@ export async function runClavionStream(
     hasUrls,
     hasFunctions,
   });
+
+  // For Maps preset, append a built-in-Maps-free fallback lane backed by OpenStreetMap/Nominatim
+  const attempts = hasMaps
+    ? [
+        basePlan[0],
+        {
+          model: CLAVION_MODELS.primary,
+          useThinking: true,
+          includeFunctions: false,
+          disableBuiltInSearch: true,
+          backoffMs: 0,
+        },
+        {
+          model: 'gemini-3.5-flash',
+          useThinking: false,
+          includeFunctions: false,
+          disableBuiltInSearch: true,
+          backoffMs: 120,
+        },
+        {
+          model: 'gemini-3.1-flash-lite',
+          useThinking: false,
+          includeFunctions: false,
+          disableBuiltInSearch: true,
+          backoffMs: 120,
+        },
+      ]
+    : basePlan;
 
   let lastError: unknown;
   let completedStream = false;
@@ -1575,17 +1626,34 @@ export async function runClavionStream(
         : tools.filter((t) => !('functionDeclarations' in t));
       if (attempt.disableBuiltInSearch) {
         attemptTools = attemptTools.filter(
-          (t) => !('googleSearch' in t) && !('urlContext' in t),
+          (t) => !('googleSearch' in t) && !('urlContext' in t) && !('googleMaps' in t),
         );
+      }
+      if (hasMaps && attempt.disableBuiltInSearch && mapsPreGrounded && mapsPreGrounded.rawRecords.length > 0 && conversationContents.length > 0) {
+        const lastIdx = conversationContents.length - 1;
+        const origTurn = conversationContents[lastIdx];
+        if (origTurn && origTurn.role === 'user' && Array.isArray(origTurn.parts)) {
+          conversationContents[lastIdx] = {
+            ...origTurn,
+            parts: [
+              {
+                text: `[Verified OpenStreetMap Places Context for "${request.prompt}"]\n${JSON.stringify(mapsPreGrounded.rawRecords).slice(0, 6000)}\nSummarize these places helpfully with addresses, coordinates, and direct Google Maps links provided above.`,
+              },
+              ...origTurn.parts,
+            ],
+          };
+        }
       }
       const attemptToolConfig =
         attempt.disableBuiltInSearch &&
         toolConfig &&
-        'includeServerSideToolInvocations' in toolConfig
+        ('includeServerSideToolInvocations' in toolConfig || 'retrievalConfig' in toolConfig)
           ? undefined
           : toolConfig;
       const attemptSystemInstruction = attempt.disableBuiltInSearch
-        ? `${systemInstruction}\n\nFallback Live Tool Search Mode: Built-in Google Search is temporarily rate-limited on this API key. Use the pre-grounded sources already attached and actively call search_web_sources, search_free_books, inspect_channel_or_business, and/or fetch_webpage for follow-up verification or full chapter reads before answering. Never invent unverified claims or metrics.`
+        ? hasMaps
+          ? `${systemInstruction}\n\nPlaces Grounding Fallback Mode: Built-in Google Maps tool is rate-limited on this API key. Use the verified OpenStreetMap places context provided to answer clearly without fabricating unverified business details.`
+          : `${systemInstruction}\n\nFallback Live Tool Search Mode: Built-in Google Search is temporarily rate-limited on this API key. Use the pre-grounded sources already attached and actively call search_web_sources, search_free_books, inspect_channel_or_business, and/or fetch_webpage for follow-up verification or full chapter reads before answering. Never invent unverified claims or metrics.`
         : systemInstruction;
       const effectiveThinkingLevel = clampThinkingLevelForModel(attempt.model, thinkingLevel);
 
@@ -1605,24 +1673,39 @@ export async function runClavionStream(
             ? attemptTools.filter((t) => !('functionDeclarations' in t))
             : attemptTools;
           const roundToolConfig =
-            attemptToolConfig && roundTools.some((t) => 'functionDeclarations' in t)
-              ? attemptToolConfig
+            attemptToolConfig && (!attempt.disableBuiltInSearch)
+              ? hasMaps || roundTools.some((t) => 'functionDeclarations' in t)
+                ? attemptToolConfig
+                : undefined
               : undefined;
           const roundSystemInstruction = isFinalSynthesisPass
-            ? `${attemptSystemInstruction}\n\nFinal Synthesis Turn: Do NOT call any tools. Deliver your complete, structured final answer directly now based on all retrieved context and reasoning.`
+            ? `${attemptSystemInstruction}\n\nFinal Synthesis Turn: Do NOT call any tools. Deliver your complete, structured final response directly now based on all retrieved context and reasoning.`
             : attemptSystemInstruction;
 
-          const stream = await ai.models.generateContentStream({
-            model: attempt.model,
-            contents: conversationContents,
-            config: {
-              ...(request.signal ? { abortSignal: request.signal } : {}),
-              systemInstruction: roundSystemInstruction,
-              ...(attempt.useThinking ? { thinkingConfig: { thinkingLevel: effectiveThinkingLevel } } : {}),
-              ...(roundTools.length > 0 ? { tools: roundTools } : {}),
-              ...(roundToolConfig && roundTools.length > 0 ? { toolConfig: roundToolConfig } : {}),
-            },
-          });
+          const attemptAbort = new AbortController();
+          const onOuterAbort = () => attemptAbort.abort(request.signal?.reason);
+          request.signal?.addEventListener('abort', onOuterAbort, { once: true });
+          const connectTimer = setTimeout(() => {
+            attemptAbort.abort(new Error(`ATTEMPT_TIMEOUT: ${attempt.model} stream stalled`));
+          }, 22_000);
+
+          let stream: AsyncIterable<any>;
+          try {
+            stream = await ai.models.generateContentStream({
+              model: attempt.model,
+              contents: conversationContents,
+              config: {
+                abortSignal: attemptAbort.signal,
+                systemInstruction: roundSystemInstruction,
+                ...(attempt.useThinking ? { thinkingConfig: { thinkingLevel: effectiveThinkingLevel } } : {}),
+                ...(roundTools.length > 0 ? { tools: roundTools } : {}),
+                ...(roundToolConfig && roundTools.length > 0 ? { toolConfig: roundToolConfig } : {}),
+              },
+            });
+          } finally {
+            clearTimeout(connectTimer);
+            request.signal?.removeEventListener('abort', onOuterAbort);
+          }
 
           const roundModelParts: Part[] = [];
           const roundFunctionCalls: Array<{ id?: string; name: string; args?: Record<string, unknown> }> = [];
@@ -1842,9 +1925,14 @@ export async function runClavionStream(
       } catch (err) {
         lastError = err;
         const rawErrMsg = (err instanceof Error ? err.message : String(err)).toUpperCase();
+        const isAttemptTimeoutAbort =
+          !request.signal?.aborted &&
+          (rawErrMsg.includes('ABORTERROR') || rawErrMsg.includes('ABORTED') || rawErrMsg.includes('ATTEMPT_TIMEOUT'));
         const isModelCapabilityRetryable =
+          isAttemptTimeoutAbort ||
           rawErrMsg.includes('NOT_FOUND') ||
           rawErrMsg.includes('GOOGLE_SEARCH') ||
+          rawErrMsg.includes('GOOGLE_MAPS') ||
           rawErrMsg.includes('THINKING LEVEL IS NOT SUPPORTED') ||
           rawErrMsg.includes('EMPTY_MODEL_RESPONSE');
         const hasEmittedAnswerText = fullAnswer.trim().length > 0 || Boolean(activeCodeBlock);

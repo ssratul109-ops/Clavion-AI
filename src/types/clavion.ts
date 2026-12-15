@@ -55,6 +55,8 @@ export interface VoiceCatalogItem {
   gender?: string;
   language_code?: string;
   accent?: string;
+  persona?: string;
+  pitch?: string;
 }
 
 export interface DecisionAuditResult {

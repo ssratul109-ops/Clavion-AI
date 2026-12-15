@@ -9,12 +9,15 @@ import {
   Plus,
   RotateCcw,
   Share2,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ClavionLogo } from './components/ClavionLogo';
 import { Composer } from './components/Composer';
 import { EmptyState, type ClavionPillarId } from './components/EmptyState';
+import { HauntedWorldBackdrop } from './components/HauntedWorldBackdrop';
 import { MessageItem } from './components/MessageItem';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -23,6 +26,7 @@ import { ThreadSkeleton } from './components/SkeletonLoader';
 import type { LabTab } from './components/WorkbenchModal';
 import { useAuth } from './hooks/useAuth';
 import { authFetch } from './lib/adminApi';
+import { supernaturalAudio } from './lib/supernaturalAudio';
 import {
   createChatMessage,
   createConversation,
@@ -138,6 +142,8 @@ interface LocalPrefs {
 }
 
 const PREFS_STORAGE_KEY = 'clavion_workspace_prefs_v1';
+const THEME_EXPLICIT_STORAGE_KEY = 'clavion_theme_explicit_v1';
+const HAUNTED_DEFAULT_MIGRATED_KEY = 'clavion_haunted_v2_theme_migrated';
 const GUEST_CONVS_STORAGE_KEY = 'clavion_guest_conversations_v1';
 const GUEST_MSGS_STORAGE_KEY = 'clavion_guest_messages_v1';
 const GUEST_MEMS_STORAGE_KEY = 'clavion_guest_memories_v1';
@@ -205,7 +211,7 @@ const THEME_MENU_OPTIONS: Array<{
   label: string;
   swatch?: string;
 }> = [
-  { id: 'dark', label: 'Pure Black', swatch: '#000000' },
+  { id: 'dark', label: 'The Unknown', swatch: '#050507' },
   { id: 'light', label: 'Classic Light', swatch: '#FAF8F4' },
   { id: 'golden', label: 'Golden Light', swatch: '#F4E3B5' },
   { id: 'system', label: 'System' },
@@ -213,7 +219,7 @@ const THEME_MENU_OPTIONS: Array<{
 
 function loadInitialPrefs(): LocalPrefs {
   const defaults: LocalPrefs = {
-    theme: 'system',
+    theme: 'dark',
     defaultMode: 'auto',
     preferredModel: 'auto',
     customInstructions: '',
@@ -221,17 +227,24 @@ function loadInitialPrefs(): LocalPrefs {
     voiceName: 'Kore',
   };
   try {
+    const migrated = window.localStorage.getItem(HAUNTED_DEFAULT_MIGRATED_KEY) === '1';
     const raw = window.localStorage.getItem(PREFS_STORAGE_KEY);
+    if (!migrated) {
+      window.localStorage.setItem(HAUNTED_DEFAULT_MIGRATED_KEY, '1');
+      window.localStorage.removeItem(THEME_EXPLICIT_STORAGE_KEY);
+    }
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<LocalPrefs>;
+    const resolvedTheme: ThemePreference = !migrated
+      ? 'dark'
+      : parsed.theme === 'light' ||
+          parsed.theme === 'dark' ||
+          parsed.theme === 'golden' ||
+          parsed.theme === 'system'
+        ? parsed.theme
+        : 'dark';
     return {
-      theme:
-        parsed.theme === 'light' ||
-        parsed.theme === 'dark' ||
-        parsed.theme === 'golden' ||
-        parsed.theme === 'system'
-          ? parsed.theme
-          : 'system',
+      theme: resolvedTheme,
       defaultMode:
         parsed.defaultMode && parsed.defaultMode in MODE_LABELS ? parsed.defaultMode : 'auto',
       preferredModel:
@@ -330,7 +343,19 @@ export default function App() {
   const [activeArtifact, setActiveArtifact] = useState<ArtifactItem | null>(null);
   const [followUpsByMsgId, setFollowUpsByMsgId] = useState<Record<string, string[]>>({});
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const [ambientAudioEnabled, setAmbientAudioEnabled] = useState(false);
   const themeMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      supernaturalAudio.destroy();
+    };
+  }, []);
+
+  const handleToggleAmbientAudio = async () => {
+    const next = await supernaturalAudio.toggle();
+    setAmbientAudioEnabled(next);
+  };
 
   // Projects, Workspaces & Temporary Chat state
   const [projects, setProjects] = useState<ProjectWorkspace[]>(() =>
@@ -409,12 +434,25 @@ export default function App() {
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
 
-  // Sync profile preferences when signed in (preserve local golden theme when Firestore stores light)
+  // Sync profile preferences when signed in (preserve haunted dark world until user explicitly picks another theme)
   useEffect(() => {
     if (profile) {
-      setThemePref((prev) =>
-        prev === 'golden' && profile.theme === 'light' ? 'golden' : profile.theme,
-      );
+      setThemePref((prev) => {
+        let explicitChoice: string | null = null;
+        try {
+          explicitChoice = window.localStorage.getItem(THEME_EXPLICIT_STORAGE_KEY);
+        } catch {
+          explicitChoice = null;
+        }
+        if (!explicitChoice) {
+          return prev;
+        }
+        if (explicitChoice === 'golden' && profile.theme === 'light') return 'golden';
+        if (profile.theme === 'system' && explicitChoice !== 'system') {
+          return prev === 'light' || prev === 'golden' ? prev : 'dark';
+        }
+        return profile.theme;
+      });
       setMode(profile.defaultMode);
       setCustomInstructions(profile.customInstructions);
       setMemoryEnabled(profile.memoryEnabled);
@@ -501,7 +539,7 @@ export default function App() {
       if (metaTheme) {
         metaTheme.setAttribute(
           'content',
-          shouldBeDark ? '#000000' : shouldBeGolden ? '#F4E3B5' : '#FAF8F4',
+          shouldBeDark ? '#050507' : shouldBeGolden ? '#F4E3B5' : '#FAF8F4',
         );
       }
     };
@@ -717,6 +755,12 @@ export default function App() {
   };
 
   const selectTheme = (next: ThemePreference) => {
+    try {
+      window.localStorage.setItem(HAUNTED_DEFAULT_MIGRATED_KEY, '1');
+      window.localStorage.setItem(THEME_EXPLICIT_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage restrictions
+    }
     setThemePref(next);
     setThemeMenuOpen(false);
     if (user) {
@@ -737,6 +781,7 @@ export default function App() {
     setStreamError(null);
     setLastRetryContext(null);
     setMemorySuggestion(null);
+    setActiveArtifact(null);
     setActiveConversationId(null);
   };
 
@@ -1595,6 +1640,12 @@ export default function App() {
     memoryEnabled: boolean;
     voiceName: string;
   }) => {
+    try {
+      window.localStorage.setItem(HAUNTED_DEFAULT_MIGRATED_KEY, '1');
+      window.localStorage.setItem(THEME_EXPLICIT_STORAGE_KEY, settings.theme);
+    } catch {
+      // Ignore storage restrictions
+    }
     setThemePref(settings.theme);
     setMode(settings.defaultMode);
     setCustomInstructions(settings.customInstructions);
@@ -1738,40 +1789,75 @@ export default function App() {
       />
 
       <div className="relative flex-1 flex flex-col min-w-0 min-h-0 clavion-ambient-backdrop">
-        {/* Clean Solid Top Workspace Header */}
-        <header className="relative z-10 h-[52px] shrink-0 flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-6 border-b border-[var(--clavion-border)] bg-[var(--clavion-bg)]">
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+        <HauntedWorldBackdrop dimmed={displayedMessages.length > 0} />
+
+        {/* Translucent Obsidian Workspace Header */}
+        <header className="relative z-20 h-[52px] shrink-0 flex items-center justify-between gap-1.5 sm:gap-4 px-2.5 sm:px-6 border-b border-[var(--clavion-border)]">
+          <div
+            className="clavion-glass-card pointer-events-none absolute inset-0 -z-10 bg-[var(--clavion-rail)]"
+            aria-hidden="true"
+          />
+          <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
             {!sidebarOpen && (
               <button
                 type="button"
                 onClick={() => setSidebarOpen(true)}
-                className="p-2 min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer shrink-0"
+                className="p-1.5 sm:p-2 min-w-[34px] sm:min-w-[38px] min-h-[36px] sm:min-h-[38px] flex items-center justify-center rounded-xl text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer shrink-0"
                 aria-label="Open sidebar"
               >
                 <Menu className="w-4 h-4" />
               </button>
             )}
-            <div className="flex items-center gap-2 min-w-0">
-              {!sidebarOpen && <ClavionLogo size={22} />}
-              <span className="font-display text-sm sm:text-[15px] font-semibold tracking-tight text-[var(--clavion-ink)] truncate">
-                {isTemporaryChat
-                  ? 'Temporary Chat'
-                  : activeConversation
-                    ? activeConversation.title
-                    : activeProject
-                      ? `${activeProject.name} · Clavion AI`
-                      : 'Clavion AI'}
+            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+              {!sidebarOpen && (
+                <span className="hidden sm:inline-flex shrink-0">
+                  <ClavionLogo size={20} />
+                </span>
+              )}
+              <span className="font-display text-[13.5px] sm:text-[15px] font-semibold tracking-normal sm:tracking-wide text-[var(--clavion-ink)] truncate">
+                {isTemporaryChat ? (
+                  'Temporary Chat'
+                ) : activeConversation ? (
+                  activeConversation.title
+                ) : activeProject ? (
+                  `${activeProject.name} · Clavion`
+                ) : (
+                  <>
+                    <span className="sm:hidden">Clavion</span>
+                    <span className="hidden sm:inline">Clavion AI</span>
+                  </>
+                )}
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+            <button
+              type="button"
+              data-testid="ambient-audio-toggle"
+              onClick={() => void handleToggleAmbientAudio()}
+              aria-pressed={ambientAudioEnabled}
+              aria-label={ambientAudioEnabled ? 'Mute atmospheric ambient sound' : 'Enable atmospheric ambient sound'}
+              title={ambientAudioEnabled ? 'Mute haunted ambient audio' : 'Play atmospheric sanctuary sound'}
+              className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 min-h-[36px] sm:min-h-[38px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
+                ambientAudioEnabled
+                  ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                  : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]'
+              }`}
+            >
+              {ambientAudioEnabled ? (
+                <Volume2 className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <VolumeX className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span className="hidden md:inline">{ambientAudioEnabled ? 'Sound On' : 'Muted'}</span>
+            </button>
             <PWAInstallButton variant="header" />
             <div className="relative" ref={themeMenuRef}>
               <button
                 type="button"
                 onClick={() => setThemeMenuOpen((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[38px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-border-strong)] text-xs font-medium text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 min-h-[36px] sm:min-h-[38px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
                 aria-label="Select color theme"
                 aria-haspopup="menu"
                 aria-expanded={themeMenuOpen}
@@ -1781,7 +1867,7 @@ export default function App() {
                   <Monitor className="w-3.5 h-3.5 text-[var(--clavion-ink-muted)] shrink-0" />
                 ) : (
                   <span
-                    className="w-3 h-3 rounded-sm border border-[var(--clavion-border-strong)] shrink-0"
+                    className="w-2.5 h-2.5 rounded-sm border border-[var(--clavion-border-strong)] shrink-0"
                     style={{
                       backgroundColor:
                         THEME_MENU_OPTIONS.find((o) => o.id === themePref)?.swatch || '#FAF8F4',
@@ -1842,7 +1928,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShareModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[38px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2 sm:px-3 min-h-[36px] sm:min-h-[38px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 aria-label="Share or export conversation"
                 title="Share / Export (.md or .html)"
               >
@@ -1851,13 +1937,16 @@ export default function App() {
               </button>
             )}
 
+            <div className="h-4 w-px bg-[var(--clavion-border)] mx-0.5 sm:mx-1 hidden sm:block" aria-hidden="true" />
+
             <button
               type="button"
               onClick={handleNewChat}
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 min-h-[38px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 min-h-[36px] sm:min-h-[38px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
-              <span>New chat</span>
+              <span className="hidden sm:inline">New chat</span>
+              <span className="sm:hidden">New</span>
             </button>
           </div>
         </header>
@@ -2038,8 +2127,8 @@ export default function App() {
               onToolPresetChange={setToolPreset}
               onLocationResolved={setUserLocation}
               onOpenLiveStudio={() => setLiveStudioOpen(true)}
-              onOpenWorkbench={() => {
-                setWorkbenchInitialTab('deep_research');
+              onOpenWorkbench={(requestedTab) => {
+                setWorkbenchInitialTab(requestedTab || 'deep_research');
                 setWorkbenchOpen(true);
               }}
               externalAppendText={externalDraft}

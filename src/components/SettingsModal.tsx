@@ -44,15 +44,15 @@ interface ThemeCardOption {
 const THEME_PREVIEWS: ThemeCardOption[] = [
   {
     id: 'dark',
-    name: 'Pure Black',
-    subtitle: 'True black & charcoal',
-    bg: '#000000',
-    rail: '#0A0A0A',
-    surface: '#111111',
-    border: '#242424',
-    ink: '#FFFFFF',
-    muted: '#71717A',
-    accent: '#3B82F6',
+    name: 'The Unknown',
+    subtitle: 'Midnight void & crimson',
+    bg: '#050507',
+    rail: '#0B0A10',
+    surface: '#12101C',
+    border: '#2B253B',
+    ink: '#E4E1E9',
+    muted: '#A9A3B8',
+    accent: '#7654B8',
   },
   {
     id: 'light',
@@ -112,6 +112,10 @@ export function SettingsModal({
         .then((data: { voices?: VoiceCatalogItem[] } | null) => {
           if (active && data?.voices && data.voices.length > 0) {
             setVoices(data.voices);
+            const matched = data.voices.find(
+              (v) => v.id.toLowerCase() === voiceName.toLowerCase(),
+            );
+            if (matched) setDraftVoice(matched.id);
           }
         })
         .catch(() => {

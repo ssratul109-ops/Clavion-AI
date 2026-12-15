@@ -17,6 +17,7 @@ import {
   Square,
   Terminal,
   Upload,
+  Volume2,
   Wand2,
   X,
 } from 'lucide-react';
@@ -197,6 +198,12 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
     template: '',
   },
   {
+    cmd: '/tts',
+    label: 'Text to Speech (MP3)',
+    hint: 'Open Voice Studio with 2,000+ voices and MP3 download',
+    template: '__OPEN_TTS__',
+  },
+  {
     cmd: '/bangla',
     label: 'বাংলা মোড',
     hint: 'Respond naturally in fluent Bengali (বাংলা)',
@@ -250,7 +257,7 @@ interface ComposerProps {
   onToolPresetChange: (preset: ToolPreset) => void;
   onLocationResolved?: (loc: { latitude: number; longitude: number } | undefined) => void;
   onOpenLiveStudio: () => void;
-  onOpenWorkbench: () => void;
+  onOpenWorkbench: (tab?: 'tts' | 'deep_research' | 'visual_studio') => void;
   externalAppendText?: { id: number; text: string } | null;
   isStreaming: boolean;
   onStopStreaming: () => void;
@@ -379,6 +386,13 @@ export function Composer({
   const slashMenuOpen = isSlashQuery && !slashDismissed && filteredSlashCommands.length > 0;
 
   const applySlashCommand = (item: SlashCommandOption) => {
+    if (item.template === '__OPEN_TTS__') {
+      setText('');
+      setSlashDismissed(false);
+      setSlashIndex(0);
+      onOpenWorkbench('tts');
+      return;
+    }
     if (item.mode) onModeChange(item.mode);
     if (item.tool) onToolPresetChange(item.tool);
     setText(item.template);
@@ -665,7 +679,7 @@ export function Composer({
   const ActiveToolIcon = activeToolObj.icon;
 
   return (
-    <div className="shrink-0 px-2.5 sm:px-6 pb-2 sm:pb-3.5 pt-1.5 bg-[var(--clavion-bg)]">
+    <div className="relative z-10 shrink-0 px-2.5 sm:px-6 pb-2 sm:pb-3.5 pt-1.5 bg-transparent">
       <div className="max-w-[760px] mx-auto space-y-1.5">
         <div
           onDragOver={(e) => {
@@ -675,10 +689,10 @@ export function Composer({
           onDragLeave={() => setDragging(false)}
           onDrop={handleDrop}
           style={{ boxShadow: 'var(--clavion-shadow)' }}
-          className={`relative rounded-2xl border transition-colors duration-150 bg-[var(--clavion-surface)] ${
+          className={`clavion-glass-card relative rounded-2xl border transition-all duration-200 bg-[var(--clavion-surface)] ${
             dragging
               ? 'border-[var(--clavion-accent)] bg-[var(--clavion-surface-subtle)]'
-              : 'border-[var(--clavion-border)] focus-within:border-[var(--clavion-border-strong)]'
+              : 'border-[var(--clavion-border)] focus-within:border-[var(--clavion-accent)]'
           }`}
         >
           {dragging && (
@@ -1036,10 +1050,29 @@ export function Composer({
                     <button
                       type="button"
                       role="menuitem"
+                      data-testid="tools-open-tts"
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        onOpenWorkbench('tts');
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] transition-colors cursor-pointer"
+                    >
+                      <Volume2 className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium leading-tight">Text to Speech (MP3)</div>
+                        <div className="text-[11px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
+                          2,000+ studio voices &amp; MP3 export
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
                       data-testid="tools-open-lab"
                       onClick={() => {
                         setToolsMenuOpen(false);
-                        onOpenWorkbench();
+                        onOpenWorkbench('deep_research');
                       }}
                       className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] transition-colors cursor-pointer"
                     >

@@ -97,7 +97,7 @@ const CLAVION_PILLARS: Array<{
 }> = [
   { id: 'brain', label: 'Clavion Brain', title: 'Intelligent multi-engine routing & deep analysis', icon: Cpu },
   { id: 'research', label: 'Clavion Research', title: 'Live Google Search & multi-wave research', icon: Compass },
-  { id: 'studio', label: 'Clavion Studio', title: 'Visual generator, image enhancer & audio overview', icon: Palette },
+  { id: 'studio', label: 'Clavion Studio', title: 'Text-to-Speech MP3 studio, visual generator & audio overview', icon: Palette },
   { id: 'code', label: 'Clavion Code', title: 'Full-stack coding & live Canvas workspace', icon: Code2 },
 ];
 
@@ -142,40 +142,56 @@ export function EmptyState({
 
   return (
     <div className="clavion-home-shell relative z-10 min-h-full w-full flex flex-col px-4 sm:px-6">
-      <div className="clavion-home-stack my-auto max-w-[760px] w-full mx-auto flex flex-col">
-        <div className="clavion-home-hero flex flex-col items-center text-center">
+      <div className="clavion-home-stack my-auto max-w-[740px] w-full mx-auto flex flex-col">
+        <div className="clavion-home-hero relative flex flex-col items-center text-center">
+          {/* Quiet feathered radial glow framing the eyes without geometric wireframe clutter */}
+          <div
+            className="pointer-events-none absolute left-1/2 top-[28%] -translate-x-1/2 -translate-y-1/2 w-[240px] h-[110px] rounded-full blur-2xl -z-10 opacity-0 dark:opacity-70"
+            style={{
+              background:
+                'radial-gradient(ellipse at center, rgba(139, 0, 0, 0.28) 0%, rgba(118, 84, 184, 0.12) 55%, transparent 100%)',
+            }}
+            aria-hidden="true"
+          />
+
           <IntelligenceOrb mode={activeMode} />
 
-          <div className="text-[10.5px] sm:text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--clavion-accent-ink)]">
-            Clavion AI · One AI. Infinite Possibilities.
-          </div>
-
-          <h1
-            className="clavion-home-title font-display font-semibold tracking-[-0.025em] text-[var(--clavion-ink)] mx-auto max-w-xl"
-            style={{ textWrap: 'balance' }}
-          >
-            {firstName
-              ? `What are we building, ${firstName}?`
-              : 'Think, create, research & build.'}
-          </h1>
-
-          <p className="clavion-home-subtitle text-[var(--clavion-ink-muted)] max-w-xl mx-auto">
-            An intelligent workspace for Clavion Brain, Research, Studio, and Code.
+          <p className="text-[11px] font-medium tracking-[0.14em] uppercase text-[var(--clavion-accent-ink)]/90 dark:drop-shadow-[0_2px_8px_rgba(5,5,7,0.9)]">
+            The Unknown · Supernatural Intelligence
           </p>
 
+          <h1
+            className="clavion-home-title font-display font-bold tracking-[0.04em] text-[var(--clavion-ink)] mx-auto max-w-2xl dark:drop-shadow-[0_4px_20px_rgba(5,5,7,0.92)]"
+            style={{ textWrap: 'balance' }}
+          >
+            ENTER THE UNKNOWN.
+          </h1>
+
+          <p className="clavion-home-subtitle text-[var(--clavion-ink-muted)] max-w-lg mx-auto dark:drop-shadow-[0_2px_12px_rgba(5,5,7,0.95)]">
+            One intelligence. Infinite dimensions. Beyond the imaginable.
+          </p>
+
+          {/* Clean single architectural segmented control bar instead of cluttered pill islands */}
           <div
-            className="flex flex-wrap items-center justify-center gap-1 sm:gap-1.5 pt-0.5"
+            className="mt-1 inline-grid grid-cols-2 sm:inline-flex items-stretch rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)]/90 backdrop-blur-md overflow-hidden"
             aria-label="Clavion workspace pillars"
           >
-            {CLAVION_PILLARS.map((pillar) => {
+            {CLAVION_PILLARS.map((pillar, idx) => {
               const Icon = pillar.icon;
+              const borderClasses = [
+                idx >= 2 ? 'border-t border-[var(--clavion-border)] sm:border-t-0' : '',
+                idx % 2 === 1 ? 'border-l border-[var(--clavion-border)]' : '',
+                idx > 0 && idx % 2 === 0 ? 'sm:border-l sm:border-[var(--clavion-border)]' : '',
+              ]
+                .filter(Boolean)
+                .join(' ');
               return (
                 <button
                   key={pillar.id}
                   type="button"
                   onClick={() => handlePillarClick(pillar.id)}
                   title={pillar.title}
-                  className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg text-[11px] sm:text-[11.5px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] border border-transparent hover:border-[var(--clavion-border)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className={`inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-1.5 text-[11.5px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${borderClasses}`}
                 >
                   <Icon className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
                   <span>{pillar.label}</span>
@@ -184,9 +200,10 @@ export function EmptyState({
             })}
           </div>
 
-          {(isTemporaryChat || activeProjectName || activeMemoryCount > 0) && (
-            <p className="text-[11.5px] text-[var(--clavion-ink-subtle)] tabular-nums">
+          {(firstName || isTemporaryChat || activeProjectName || activeMemoryCount > 0) && (
+            <p className="pt-0.5 text-[11.5px] text-[var(--clavion-ink-subtle)] tabular-nums">
               {[
+                firstName ? `Welcome back, ${firstName}` : null,
                 isTemporaryChat ? 'Temporary chat · Not saved to history or memory' : null,
                 activeProjectName ? `Project: ${activeProjectName}` : null,
                 !isTemporaryChat && activeMemoryCount > 0
@@ -202,7 +219,7 @@ export function EmptyState({
         <div className="space-y-3">
           <div className="flex justify-center max-w-full">
             <div
-              className="flex items-center justify-center sm:justify-start gap-2.5 sm:gap-6 border-b border-[var(--clavion-border)] overflow-x-auto no-scrollbar max-w-full px-1"
+              className="flex items-center justify-center sm:justify-start gap-3 sm:gap-6 border-b border-[var(--clavion-border)] overflow-x-auto no-scrollbar max-w-full px-1"
               role="tablist"
               aria-label="Prompt shortcut categories"
             >
@@ -215,7 +232,7 @@ export function EmptyState({
                     role="tab"
                     aria-selected={selected}
                     onClick={() => setCategory(tab.id)}
-                    className={`inline-flex items-center gap-1 sm:gap-1.5 pb-2.5 -mb-px text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
+                    className={`inline-flex items-center gap-1.5 pb-2.5 -mb-px text-[11.5px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
                       selected
                         ? 'text-[var(--clavion-ink)] border-[var(--clavion-accent)]'
                         : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] border-transparent'
@@ -235,7 +252,7 @@ export function EmptyState({
                 key={item.title}
                 type="button"
                 onClick={() => onSelectStarter(item.prompt, item.mode)}
-                className="clavion-prompt-card group text-left rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] hover:bg-[var(--clavion-surface-elevated)] transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] flex flex-col justify-start cursor-pointer"
+                className="clavion-prompt-card group text-left rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)]/92 backdrop-blur-md hover:border-[var(--clavion-accent)] hover:bg-[var(--clavion-surface-elevated)] transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] flex flex-col justify-start cursor-pointer"
               >
                 <div className="flex items-start justify-between gap-2.5 w-full">
                   <div className="text-[13.5px] sm:text-[14px] font-medium text-[var(--clavion-ink)] group-hover:text-[var(--clavion-accent-ink)] transition-colors leading-snug">
@@ -243,7 +260,7 @@ export function EmptyState({
                   </div>
                   <ArrowUpRight className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] group-hover:text-[var(--clavion-accent-ink)] transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 shrink-0 mt-0.5" />
                 </div>
-                <p className="clavion-prompt-desc text-xs text-[var(--clavion-ink-muted)] leading-relaxed line-clamp-2">
+                <p className="clavion-prompt-desc text-xs text-[var(--clavion-ink-muted)] leading-relaxed line-clamp-1 sm:line-clamp-2">
                   {item.description}
                 </p>
               </button>

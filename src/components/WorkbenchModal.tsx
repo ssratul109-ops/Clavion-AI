@@ -12,23 +12,74 @@ import {
   Palette,
   PanelRightOpen,
   Scale,
+  Search,
   Sparkles,
   Table2,
+  Volume2,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type ChangeEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { authFetch } from '../lib/adminApi';
-import type { ArtifactItem, CitationItem, StreamEvent } from '../types/clavion';
+import type { ArtifactItem, CitationItem, StreamEvent, VoiceCatalogItem } from '../types/clavion';
 import { CodeSandboxPanel } from './CodeSandbox';
 
 export type LabTab =
   | 'deep_research'
+  | 'tts'
   | 'visual_studio'
   | 'structured'
   | 'decision'
   | 'podcast'
   | 'agents'
   | 'vision_ui';
+
+const FALLBACK_STUDIO_VOICES: VoiceCatalogItem[] = [
+  { id: 'kore', display_name: 'Kore', gender: 'female', language_code: 'en-US', accent: 'General American', persona: 'News & Podcast Host', description: 'Firm, direct, and authoritative voice.' },
+  { id: 'puck', display_name: 'Puck', gender: 'male', language_code: 'en-US', accent: 'General American', persona: 'Upbeat Conversationalist', description: 'Lively, expressive, and clear conversational voice.' },
+  { id: 'charon', display_name: 'Charon', gender: 'male', language_code: 'en-US', accent: 'General American', persona: 'Informative Narrator', description: 'Steady, deep, composed studio voice.' },
+  { id: 'fenrir', display_name: 'Fenrir', gender: 'male', language_code: 'en-US', accent: 'General American', persona: 'Dramatic Storyteller', description: 'Bold, resonant, and cinematic presence.' },
+  { id: 'zephyr', display_name: 'Zephyr', gender: 'female', language_code: 'en-US', accent: 'General American', persona: 'Bright Assistant', description: 'Warm, luminous, and welcoming tone.' },
+  { id: 'aoede', display_name: 'Aoede', gender: 'female', language_code: 'en-US', accent: 'General American', persona: 'Breezy Presenter', description: 'Natural, smooth, and articulate delivery.' },
+];
+
+const TTS_STYLE_PRESETS: Array<{ id: string; label: string; style: string }> = [
+  { id: 'studio', label: 'Natural Studio', style: 'Clear, warm, articulate studio narration' },
+  { id: 'supernatural', label: 'The Unknown (Cinematic)', style: 'Haunting, atmospheric, mysterious cinematic narrator' },
+  { id: 'storyteller', label: 'Audiobook Storyteller', style: 'Expressive, immersive, nuanced storytelling voice' },
+  { id: 'news', label: 'News & Documentary', style: 'Authoritative, crisp, balanced broadcast anchor' },
+  { id: 'calm', label: 'Calm & Meditative', style: 'Soft, slow, tranquil, soothing voice' },
+  { id: 'energetic', label: 'Energetic Presenter', style: 'Lively, enthusiastic, bright presenter voice' },
+];
+
+function createAudioBlobUrlFromBase64(base64: string, mimeType: string): string {
+  const binary = window.atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return URL.createObjectURL(new Blob([bytes], { type: mimeType }));
+}
+
+function formatLangLabel(code: string): string {
+  const labels: Record<string, string> = {
+    'bn-IN': 'Bengali (bn-IN)',
+    'en-US': 'English US (en-US)',
+    'en-GB': 'English UK (en-GB)',
+    'en-IN': 'English India (en-IN)',
+    'en-AU': 'English AU (en-AU)',
+    'hi-IN': 'Hindi (hi-IN)',
+    'ar-EG': 'Arabic Egypt (ar-EG)',
+    'ar-001': 'Arabic Modern (ar-001)',
+    'es-ES': 'Spanish (es-ES)',
+    'fr-FR': 'French (fr-FR)',
+    'de-DE': 'German (de-DE)',
+    'ja-JP': 'Japanese (ja-JP)',
+    'ko-KR': 'Korean (ko-KR)',
+    'pt-BR': 'Portuguese BR (pt-BR)',
+    'zh-CN': 'Chinese (zh-CN)',
+  };
+  return labels[code] || code;
+}
 type StructuredPreset = 'action_plan' | 'decision_matrix' | 'data_table' | 'code_audit';
 type DecisionQuestionType = 'noul' | 'choice' | 'score';
 
@@ -75,12 +126,32 @@ export function WorkbenchModal({
   const [decLoading, setDecLoading] = useState(false);
   const [decResult, setDecResult] = useState<Record<string, unknown> | null>(null);
 
+  // Full Voice Directory + Text-to-Speech Generator state
+  const [voices, setVoices] = useState<VoiceCatalogItem[]>(FALLBACK_STUDIO_VOICES);
+  const [voiceLanguages, setVoiceLanguages] = useState<string[]>(['en-US', 'bn-IN']);
+  const [voicesLoading, setVoicesLoading] = useState(false);
+
+  const [ttsText, setTtsText] = useState('');
+  const [ttsVoice, setTtsVoice] = useState('kore');
+  const [ttsSearch, setTtsSearch] = useState('');
+  const [ttsLangFilter, setTtsLangFilter] = useState<string>('all');
+  const [ttsGenderFilter, setTtsGenderFilter] = useState<string>('all');
+  const [ttsStylePreset, setTtsStylePreset] = useState('studio');
+  const [ttsStyle, setTtsStyle] = useState(TTS_STYLE_PRESETS[0].style);
+  const [ttsFormat, setTtsFormat] = useState<'mp3' | 'wav'>('mp3');
+  const [ttsLoading, setTtsLoading] = useState(false);
+  const [ttsResult, setTtsResult] = useState<{
+    src: string;
+    ext: 'mp3' | 'wav';
+    voiceName: string;
+  } | null>(null);
+
   // Podcast Audio Overview state (gemini-3.8-flash-tts)
   const [podSource, setPodSource] = useState('');
-  const [podHostVoice, setPodHostVoice] = useState('Puck');
-  const [podCoHostVoice, setPodCoHostVoice] = useState('Kore');
+  const [podHostVoice, setPodHostVoice] = useState('puck');
+  const [podCoHostVoice, setPodCoHostVoice] = useState('kore');
   const [podLoading, setPodLoading] = useState(false);
-  const [podAudioB64, setPodAudioB64] = useState<string | null>(null);
+  const [podAudio, setPodAudio] = useState<{ src: string; ext: 'mp3' | 'wav' } | null>(null);
   const [podScript, setPodScript] = useState<Array<{ speaker: string; line: string }>>([]);
 
   // Multi-Agent Pipeline state (Pillar 3)
@@ -129,6 +200,86 @@ export function WorkbenchModal({
     if (!open) return;
     setTab(initialTab);
   }, [open, initialTab]);
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    setVoicesLoading(true);
+    fetch('/api/audio/voices')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { voices?: VoiceCatalogItem[]; languages?: string[] } | null) => {
+        if (!active || !data?.voices || data.voices.length === 0) return;
+        setVoices(data.voices);
+        if (data.languages && data.languages.length > 0) {
+          setVoiceLanguages(data.languages);
+        }
+        setTtsVoice((prev) => {
+          const found = data.voices!.find((v) => v.id.toLowerCase() === prev.toLowerCase());
+          return found ? found.id : data.voices![0].id;
+        });
+        setPodHostVoice((prev) => {
+          const found = data.voices!.find((v) => v.id.toLowerCase() === prev.toLowerCase());
+          return found ? found.id : data.voices![0].id;
+        });
+        setPodCoHostVoice((prev) => {
+          const found = data.voices!.find((v) => v.id.toLowerCase() === prev.toLowerCase());
+          return found ? found.id : data.voices![0].id;
+        });
+      })
+      .catch(() => {
+        // Keep fallback studio voices
+      })
+      .finally(() => {
+        if (active) setVoicesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open]);
+
+  useEffect(() => {
+    const src = ttsResult?.src;
+    return () => {
+      if (src && src.startsWith('blob:')) URL.revokeObjectURL(src);
+    };
+  }, [ttsResult?.src]);
+
+  useEffect(() => {
+    const src = podAudio?.src;
+    return () => {
+      if (src && src.startsWith('blob:')) URL.revokeObjectURL(src);
+    };
+  }, [podAudio?.src]);
+
+  const filteredVoices = useMemo(() => {
+    const q = ttsSearch.trim().toLowerCase();
+    return voices.filter((v) => {
+      if (ttsGenderFilter !== 'all' && (v.gender || '').toLowerCase() !== ttsGenderFilter) {
+        return false;
+      }
+      if (ttsLangFilter === 'signature') {
+        if (v.id.includes('-')) return false;
+      } else if (ttsLangFilter !== 'all' && (v.language_code || '').toLowerCase() !== ttsLangFilter.toLowerCase()) {
+        return false;
+      }
+      if (q) {
+        const hay = `${v.id} ${v.display_name} ${v.language_code || ''} ${v.accent || ''} ${v.persona || ''} ${v.description || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [voices, ttsGenderFilter, ttsLangFilter, ttsSearch]);
+
+  useEffect(() => {
+    if (filteredVoices.length > 0 && !filteredVoices.some((v) => v.id === ttsVoice)) {
+      setTtsVoice(filteredVoices[0].id);
+    }
+  }, [filteredVoices, ttsVoice]);
+
+  const selectedTtsVoiceObj = useMemo(
+    () => voices.find((v) => v.id === ttsVoice) || filteredVoices[0] || voices[0],
+    [voices, filteredVoices, ttsVoice],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -201,6 +352,45 @@ export function WorkbenchModal({
     }
   };
 
+  const runTextToSpeech = async () => {
+    if (!ttsText.trim() || ttsLoading) return;
+    setError(null);
+    setTtsLoading(true);
+    try {
+      const res = await authFetch('/api/audio/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: ttsText.trim(),
+          voiceName: ttsVoice,
+          style: ttsStyle.trim(),
+          format: ttsFormat,
+        }),
+      });
+      const data = (await res.json()) as {
+        audioBase64?: string;
+        mimeType?: string;
+        format?: 'mp3' | 'wav';
+        voiceName?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.audioBase64) {
+        throw new Error(data.error || 'Speech generation failed.');
+      }
+      const mimeType = data.mimeType || (ttsFormat === 'wav' ? 'audio/wav' : 'audio/mpeg');
+      const ext: 'mp3' | 'wav' = data.format === 'wav' || mimeType.includes('wav') ? 'wav' : 'mp3';
+      setTtsResult({
+        src: createAudioBlobUrlFromBase64(data.audioBase64, mimeType),
+        ext,
+        voiceName: data.voiceName || ttsVoice,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Speech generation failed.');
+    } finally {
+      setTtsLoading(false);
+    }
+  };
+
   const runPodcastOverview = async () => {
     if (!podSource.trim()) return;
     setError(null);
@@ -213,17 +403,25 @@ export function WorkbenchModal({
           text: podSource,
           hostVoice: podHostVoice,
           coHostVoice: podCoHostVoice,
+          format: 'mp3',
         }),
       });
       const data = (await res.json()) as {
         audioBase64?: string;
+        mimeType?: string;
+        format?: 'mp3' | 'wav';
         script?: Array<{ speaker: string; line: string }>;
         error?: string;
       };
       if (!res.ok || !data.audioBase64) {
         throw new Error(data.error || 'Podcast overview generation failed.');
       }
-      setPodAudioB64(data.audioBase64);
+      const mimeType = data.mimeType || 'audio/mpeg';
+      const ext: 'mp3' | 'wav' = data.format === 'wav' || mimeType.includes('wav') ? 'wav' : 'mp3';
+      setPodAudio({
+        src: createAudioBlobUrlFromBase64(data.audioBase64, mimeType),
+        ext,
+      });
       setPodScript(data.script ?? []);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Podcast generation failed.');
@@ -259,7 +457,7 @@ export function WorkbenchModal({
       const processBlock = (block: string) => {
         const line = block.split(/\r?\n/).find((l) => l.startsWith('data: '));
         if (!line) return;
-        const ev = JSON.parse(line.slice(6)) as {
+        let ev: {
           type?: string;
           stage?: string;
           queries?: Array<{ angle: string; query: string }>;
@@ -269,6 +467,11 @@ export function WorkbenchModal({
           reportMarkdown?: string;
           error?: string;
         };
+        try {
+          ev = JSON.parse(line.slice(6)) as typeof ev;
+        } catch {
+          return;
+        }
         if (ev.type === 'research_stage' && ev.stage) {
           setResearchStage(ev.stage);
         } else if (ev.type === 'research_plan' && ev.queries) {
@@ -341,7 +544,7 @@ export function WorkbenchModal({
       const handleBlock = (block: string) => {
         const line = block.split(/\r?\n/).find((l) => l.startsWith('data: '));
         if (!line) return;
-        const ev = JSON.parse(line.slice(6)) as {
+        let ev: {
           type?: string;
           agent?: string;
           output?: string;
@@ -349,6 +552,11 @@ export function WorkbenchModal({
           citations?: CitationItem[];
           error?: string;
         };
+        try {
+          ev = JSON.parse(line.slice(6)) as typeof ev;
+        } catch {
+          return;
+        }
         if (ev.type === 'agent_stage' && ev.agent) {
           setActiveAgentStage(`${ev.agent} Agent working…`);
         } else if (ev.type === 'agent_output' && ev.agent && ev.output) {
@@ -448,6 +656,18 @@ export function WorkbenchModal({
       const decoder = new TextDecoder();
       let buf = '';
       let rawText = '';
+      const handleVisionBlock = (block: string) => {
+        const line = block.split(/\r?\n/).find((l) => l.startsWith('data: '));
+        if (!line) return;
+        let ev: StreamEvent;
+        try {
+          ev = JSON.parse(line.slice(6)) as StreamEvent;
+        } catch {
+          return;
+        }
+        if (ev.type === 'token' && ev.text) rawText += ev.text;
+        if (ev.type === 'error') throw new Error(ev.error || 'UI generation error.');
+      };
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -455,12 +675,12 @@ export function WorkbenchModal({
         const blocks = buf.split(/\r?\n\r?\n/);
         buf = blocks.pop() || '';
         for (const block of blocks) {
-          const line = block.split(/\r?\n/).find((l) => l.startsWith('data: '));
-          if (!line) continue;
-          const ev = JSON.parse(line.slice(6)) as StreamEvent;
-          if (ev.type === 'token' && ev.text) rawText += ev.text;
-          if (ev.type === 'error') throw new Error(ev.error || 'UI generation error.');
+          handleVisionBlock(block);
         }
+      }
+      buf += decoder.decode();
+      if (buf.trim()) {
+        handleVisionBlock(buf);
       }
       const htmlMatch = /```(?:html|htm)?\s*([\s\S]*?)```/i.exec(rawText);
       setVisionHtml((htmlMatch ? htmlMatch[1] : rawText).trim());
@@ -718,6 +938,7 @@ export function WorkbenchModal({
         <div className="px-6 pt-3 pb-2 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)] flex items-center gap-1.5 overflow-x-auto">
           {(
             [
+              { id: 'tts', label: 'Text to Speech', icon: <Volume2 className="w-3.5 h-3.5" /> },
               { id: 'deep_research', label: 'Deep Research', icon: <Compass className="w-3.5 h-3.5" /> },
               { id: 'visual_studio', label: 'Visual Studio', icon: <Palette className="w-3.5 h-3.5" /> },
               { id: 'agents', label: 'Multi-Agent Team', icon: <Bot className="w-3.5 h-3.5" /> },
@@ -732,6 +953,7 @@ export function WorkbenchModal({
               <button
                 key={item.id}
                 type="button"
+                data-testid={`lab-tab-${item.id}`}
                 onClick={() => {
                   setTab(item.id);
                   setError(null);
@@ -753,6 +975,248 @@ export function WorkbenchModal({
           {error && (
             <div className="rounded-xl border border-[var(--clavion-error-border)] bg-[var(--clavion-error-bg)] px-3.5 py-2.5 text-xs text-[var(--clavion-error-ink)]">
               {error}
+            </div>
+          )}
+
+          {tab === 'tts' && (
+            <div className="space-y-3.5" data-testid="tts-studio-panel">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-medium text-[var(--clavion-ink)]">
+                  Clavion Voice &amp; Speech Generator
+                </span>
+                <span className="text-[11px] text-[var(--clavion-ink-muted)] tabular-nums">
+                  {voicesLoading
+                    ? 'Loading voice catalog…'
+                    : `${voices.length.toLocaleString()} voices available (${filteredVoices.length.toLocaleString()} shown)`}
+                </span>
+              </div>
+
+              {/* Voice filters: Search + Language + Gender */}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                <div className="relative sm:col-span-5">
+                  <Search className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={ttsSearch}
+                    onChange={(e) => setTtsSearch(e.target.value)}
+                    placeholder="Search voice, language (bn-IN, en-US)…"
+                    aria-label="Filter voices"
+                    className="w-full pl-8 pr-2.5 py-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                  />
+                </div>
+                <select
+                  value={ttsLangFilter}
+                  onChange={(e) => setTtsLangFilter(e.target.value)}
+                  aria-label="Filter by language"
+                  className="sm:col-span-4 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-2.5 py-2 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                >
+                  <option value="all">All Languages ({voices.length})</option>
+                  <option value="signature">Signature Studio (Best)</option>
+                  {voiceLanguages.map((lang) => (
+                    <option key={lang} value={lang}>
+                      {formatLangLabel(lang)}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={ttsGenderFilter}
+                  onChange={(e) => setTtsGenderFilter(e.target.value)}
+                  aria-label="Filter by gender"
+                  className="sm:col-span-3 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-2.5 py-2 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                >
+                  <option value="all">All Genders</option>
+                  <option value="female">Female</option>
+                  <option value="male">Male</option>
+                </select>
+              </div>
+
+              {/* Voice select + Delivery format */}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                <div className="sm:col-span-8 space-y-1">
+                  <label
+                    htmlFor="tts-voice-select"
+                    className="block text-[11px] font-medium text-[var(--clavion-ink-muted)]"
+                  >
+                    Voice Actor / Persona
+                  </label>
+                  <select
+                    id="tts-voice-select"
+                    value={ttsVoice}
+                    onChange={(e) => setTtsVoice(e.target.value)}
+                    className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                  >
+                    {filteredVoices.length === 0 ? (
+                      <option value={ttsVoice}>No matching voices — clear search</option>
+                    ) : (
+                      filteredVoices.slice(0, 600).map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.display_name}
+                          {v.language_code ? ` · ${v.language_code}` : ''}
+                          {v.gender ? ` · ${v.gender}` : ''}
+                          {v.accent ? ` (${v.accent})` : ''}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+
+                <div className="sm:col-span-4 space-y-1">
+                  <label
+                    htmlFor="tts-format-select"
+                    className="block text-[11px] font-medium text-[var(--clavion-ink-muted)]"
+                  >
+                    Download Format
+                  </label>
+                  <select
+                    id="tts-format-select"
+                    value={ttsFormat}
+                    onChange={(e) => setTtsFormat(e.target.value as 'mp3' | 'wav')}
+                    className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                  >
+                    <option value="mp3">MP3 (192kbps Audio)</option>
+                    <option value="wav">WAV (Lossless 24kHz)</option>
+                  </select>
+                </div>
+              </div>
+
+              {selectedTtsVoiceObj && (
+                <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-rail)] px-3 py-2 text-[11.5px] text-[var(--clavion-ink-muted)] flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <span className="font-semibold text-[var(--clavion-ink)]">
+                      {selectedTtsVoiceObj.display_name}
+                    </span>
+                    {selectedTtsVoiceObj.persona ? ` · ${selectedTtsVoiceObj.persona}` : ''}
+                    {selectedTtsVoiceObj.description ? ` — ${selectedTtsVoiceObj.description}` : ''}
+                  </div>
+                  <span className="text-[10.5px] font-mono-code text-[var(--clavion-ink-subtle)] shrink-0">
+                    {selectedTtsVoiceObj.id}
+                  </span>
+                </div>
+              )}
+
+              {/* Tone / Style direction */}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                <div className="sm:col-span-5 space-y-1">
+                  <label className="block text-[11px] font-medium text-[var(--clavion-ink-muted)]">
+                    Voice Tone Preset
+                  </label>
+                  <select
+                    value={ttsStylePreset}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setTtsStylePreset(nextId);
+                      const found = TTS_STYLE_PRESETS.find((p) => p.id === nextId);
+                      if (found) setTtsStyle(found.style);
+                    }}
+                    className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                  >
+                    {TTS_STYLE_PRESETS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="sm:col-span-7 space-y-1">
+                  <label className="block text-[11px] font-medium text-[var(--clavion-ink-muted)]">
+                    Delivery Direction
+                  </label>
+                  <input
+                    type="text"
+                    value={ttsStyle}
+                    onChange={(e) => setTtsStyle(e.target.value)}
+                    maxLength={200}
+                    placeholder="e.g. Deep cinematic narrator, warm friendly tone…"
+                    className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                  />
+                </div>
+              </div>
+
+              {/* Script input */}
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="font-medium text-[var(--clavion-ink-muted)]">
+                    Speech Script ({ttsText.length}/4500)
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTtsText(
+                          'Welcome to Clavion AI — The Unknown. Where human curiosity meets supernatural intelligence.',
+                        )
+                      }
+                      className="text-[var(--clavion-accent-ink)] hover:underline cursor-pointer"
+                    >
+                      English sample
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTtsLangFilter('bn-IN');
+                        setTtsText(
+                          'স্বাগতম ক্লাভিওন এআই স্টুডিওতে। আপনার যেকোনো বাংলা বা ইংরেজি লেখা মুহূর্তেই বাস্তবসম্মত কণ্ঠে রূপান্তর করুন এবং এমপিথ্রি ডাউনলোড করুন।',
+                        );
+                      }}
+                      className="text-[var(--clavion-accent-ink)] hover:underline cursor-pointer"
+                    >
+                      বাংলা স্যাম্পল
+                    </button>
+                  </div>
+                </div>
+                <textarea
+                  value={ttsText}
+                  onChange={(e) => setTtsText(e.target.value)}
+                  maxLength={4500}
+                  rows={4}
+                  placeholder="Write or paste any English, বাংলা, or multilingual text to convert into natural speech and download as MP3..."
+                  className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-3 text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                />
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  data-testid="tts-generate-btn"
+                  disabled={ttsLoading || !ttsText.trim()}
+                  onClick={() => void runTextToSpeech()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:opacity-50 text-[var(--clavion-accent-contrast)] text-xs font-medium cursor-pointer"
+                >
+                  {ttsLoading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Volume2 className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {ttsLoading
+                      ? 'Synthesizing Speech…'
+                      : `Generate Speech (${ttsFormat.toUpperCase()})`}
+                  </span>
+                </button>
+              </div>
+
+              {ttsResult && (
+                <div
+                  data-testid="tts-result-card"
+                  className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[var(--clavion-ink)]">
+                      Generated Audio · {ttsResult.voiceName} ({ttsResult.ext.toUpperCase()})
+                    </span>
+                    <a
+                      data-testid="tts-download-btn"
+                      href={ttsResult.src}
+                      download={`clavion-tts-${ttsResult.voiceName.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}.${ttsResult.ext}`}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--clavion-accent-soft)] text-xs font-semibold text-[var(--clavion-accent-ink)] hover:underline"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download .{ttsResult.ext.toUpperCase()}</span>
+                    </a>
+                  </div>
+                  <audio controls src={ttsResult.src} className="w-full h-10" />
+                </div>
+              )}
             </div>
           )}
 
@@ -1314,32 +1778,36 @@ export function WorkbenchModal({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div className="space-y-1">
                   <label className="text-[11.5px] font-medium text-[var(--clavion-ink-muted)]">
-                    Host Alex Voice
+                    Host Alex Voice ({voices.length})
                   </label>
                   <select
                     value={podHostVoice}
                     onChange={(e) => setPodHostVoice(e.target.value)}
                     className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 text-xs text-[var(--clavion-ink)]"
                   >
-                    {['Puck', 'Charon', 'Fenrir', 'Zephyr', 'Kore'].map((v) => (
-                      <option key={v} value={v}>
-                        {v}
+                    {voices.slice(0, 300).map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.display_name}
+                        {v.language_code ? ` · ${v.language_code}` : ''}
+                        {v.gender ? ` · ${v.gender}` : ''}
                       </option>
                     ))}
                   </select>
                 </div>
                 <div className="space-y-1">
                   <label className="text-[11.5px] font-medium text-[var(--clavion-ink-muted)]">
-                    Co-Host Sam Voice
+                    Co-Host Sam Voice ({voices.length})
                   </label>
                   <select
                     value={podCoHostVoice}
                     onChange={(e) => setPodCoHostVoice(e.target.value)}
                     className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 text-xs text-[var(--clavion-ink)]"
                   >
-                    {['Kore', 'Zephyr', 'Puck', 'Charon', 'Fenrir'].map((v) => (
-                      <option key={v} value={v}>
-                        {v}
+                    {voices.slice(0, 300).map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.display_name}
+                        {v.language_code ? ` · ${v.language_code}` : ''}
+                        {v.gender ? ` · ${v.gender}` : ''}
                       </option>
                     ))}
                   </select>
@@ -1362,28 +1830,28 @@ export function WorkbenchModal({
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:opacity-50 text-[var(--clavion-accent-contrast)] text-xs font-medium cursor-pointer"
                 >
                   {podLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{podLoading ? 'Synthesizing Hosts…' : 'Generate 2-Host Audio Overview'}</span>
+                  <span>{podLoading ? 'Synthesizing Hosts…' : 'Generate 2-Host Audio Overview (MP3)'}</span>
                 </button>
               </div>
 
-              {podAudioB64 && (
+              {podAudio && (
                 <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-[var(--clavion-ink)]">
-                      Audio Overview Ready
+                      Audio Overview Ready ({podAudio.ext.toUpperCase()})
                     </span>
                     <a
-                      href={`data:audio/wav;base64,${podAudioB64}`}
-                      download="clavion-audio-overview.wav"
-                      className="inline-flex items-center gap-1 text-xs text-[var(--clavion-accent-ink)] hover:underline"
+                      href={podAudio.src}
+                      download={`clavion-audio-overview.${podAudio.ext}`}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[var(--clavion-accent-soft)] text-xs font-semibold text-[var(--clavion-accent-ink)] hover:underline"
                     >
                       <Download className="w-3.5 h-3.5" />
-                      <span>Download .wav</span>
+                      <span>Download .{podAudio.ext.toUpperCase()}</span>
                     </a>
                   </div>
                   <audio
                     controls
-                    src={`data:audio/wav;base64,${podAudioB64}`}
+                    src={podAudio.src}
                     className="w-full h-9"
                   />
                   {podScript.length > 0 && (

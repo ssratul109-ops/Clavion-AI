@@ -28,6 +28,8 @@ import {
   type HistoryTurn,
   type MemoryContextItem,
 } from '../ai/engine.ts';
+import { convertWavToMp3Buffer } from '../ai/audioCodec.ts';
+import { searchWebSources } from '../ai/tools.ts';
 import {
   getClientIp,
   requireAuthenticatedUser,
@@ -1182,8 +1184,19 @@ router.post('/structured', async (req: Request, res: Response) => {
   }
 });
 
-// 4. Dynamic Gemini Preset Voice Directory (liveAi.voices.list)
-let cachedVoices: { items: VoiceCatalogItem[]; fetchedAt: number } | null = null;
+// 4. Dynamic Gemini Preset Voice Directory (liveAi.voices.list — full paginated catalog)
+let cachedVoices: { items: VoiceCatalogItem[]; languages: string[]; fetchedAt: number } | null = null;
+
+const FALLBACK_SIGNATURE_VOICES: VoiceCatalogItem[] = [
+  { id: 'kore', display_name: 'Kore', gender: 'female', language_code: 'en-US', accent: 'General American', persona: 'News & Podcast Host', description: 'Firm, direct, and authoritative studio voice.' },
+  { id: 'puck', display_name: 'Puck', gender: 'male', language_code: 'en-US', accent: 'General American', persona: 'Upbeat Conversationalist', description: 'Lively, expressive, and clear conversational voice.' },
+  { id: 'charon', display_name: 'Charon', gender: 'male', language_code: 'en-US', accent: 'General American', persona: 'Informative Narrator', description: 'Steady, deep, composed studio voice.' },
+  { id: 'fenrir', display_name: 'Fenrir', gender: 'male', language_code: 'en-US', accent: 'General American', persona: 'Dramatic Storyteller', description: 'Bold, resonant, and cinematic presence.' },
+  { id: 'zephyr', display_name: 'Zephyr', gender: 'female', language_code: 'en-US', accent: 'General American', persona: 'Bright Assistant', description: 'Warm, luminous, and welcoming tone.' },
+  { id: 'aoede', display_name: 'Aoede', gender: 'female', language_code: 'en-US', accent: 'General American', persona: 'Breezy Presenter', description: 'Natural, smooth, and articulate delivery.' },
+  { id: 'achernar', display_name: 'Achernar', gender: 'female', language_code: 'en-US', accent: 'General American', persona: 'Soft Narrator', description: 'Gentle, refined, and calm.' },
+  { id: 'orus', display_name: 'Orus', gender: 'male', language_code: 'en-US', accent: 'General American', persona: 'Firm Advisor', description: 'Crisp, grounded, and decisive.' },
+];
 
 router.get('/audio/voices', async (req: Request, res: Response) => {
   if (!checkRateLimit(req, 40, 60_000)) {
@@ -1193,37 +1206,82 @@ router.get('/audio/voices', async (req: Request, res: Response) => {
 
   const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
   const gender = typeof req.query.gender === 'string' ? req.query.gender.trim().toLowerCase() : '';
+  const lang = typeof req.query.lang === 'string' ? req.query.lang.trim().toLowerCase() : '';
 
   try {
     const now = Date.now();
-    if (!cachedVoices || now - cachedVoices.fetchedAt > 15 * 60_000) {
+    if (!cachedVoices || now - cachedVoices.fetchedAt > 30 * 60_000) {
       const liveAi = getLiveClient();
-      const resp = await liveAi.voices.list({
-        type: ['prebuilt'],
-        page_size: 100,
-      });
-      const items: VoiceCatalogItem[] = (resp.voices ?? []).map((v) => ({
-        id: String(v.id || v.display_name || ''),
-        display_name: String(v.display_name || v.id || ''),
-        description: v.description ? String(v.description) : undefined,
-        gender: v.gender ? String(v.gender) : undefined,
-        language_code: v.language_code ? String(v.language_code) : undefined,
-        accent: v.accent ? String(v.accent) : undefined,
-      })).filter((v) => Boolean(v.id));
+      const byId = new Map<string, VoiceCatalogItem>();
+      let pageToken: string | undefined;
 
-      cachedVoices = { items, fetchedAt: now };
+      for (let page = 0; page < 30; page += 1) {
+        const resp = await liveAi.voices.list({
+          type: ['prebuilt'],
+          page_size: 100,
+          ...(pageToken ? { page_token: pageToken } : {}),
+        });
+
+        for (const v of resp.voices ?? []) {
+          const id = String(v.id || v.display_name || '').trim();
+          if (!id || byId.has(id)) continue;
+          const extra = v as unknown as { persona?: unknown; pitch?: unknown };
+          byId.set(id, {
+            id,
+            display_name: String(v.display_name || id),
+            description: v.description ? String(v.description) : undefined,
+            gender: v.gender ? String(v.gender) : undefined,
+            language_code: v.language_code ? String(v.language_code) : undefined,
+            accent: v.accent ? String(v.accent) : undefined,
+            persona: extra.persona ? String(extra.persona) : undefined,
+            pitch: extra.pitch ? String(extra.pitch) : undefined,
+          });
+        }
+
+        pageToken = resp.next_page_token || undefined;
+        if (!pageToken) break;
+      }
+
+      const sorted = Array.from(byId.values()).sort((a, b) => {
+        const aSig = !a.id.includes('-');
+        const bSig = !b.id.includes('-');
+        if (aSig !== bSig) return aSig ? -1 : 1;
+        if (aSig && bSig) return a.display_name.localeCompare(b.display_name);
+        const langCmp = (a.language_code || '').localeCompare(b.language_code || '');
+        if (langCmp !== 0) return langCmp;
+        return a.display_name.localeCompare(b.display_name);
+      });
+
+      const languages = Array.from(
+        new Set(sorted.map((v) => v.language_code).filter((c): c is string => Boolean(c))),
+      ).sort((a, b) => a.localeCompare(b));
+
+      cachedVoices = {
+        items: sorted.length > 0 ? sorted : FALLBACK_SIGNATURE_VOICES,
+        languages: languages.length > 0 ? languages : ['en-US'],
+        fetchedAt: now,
+      };
     }
 
     const filtered = cachedVoices.items.filter((v) => {
       if (gender && (v.gender || '').toLowerCase() !== gender) return false;
+      if (lang === 'signature') {
+        if (v.id.includes('-')) return false;
+      } else if (lang && (v.language_code || '').toLowerCase() !== lang) {
+        return false;
+      }
       if (search) {
-        const hay = `${v.id} ${v.display_name} ${v.description || ''} ${v.accent || ''} ${v.language_code || ''}`.toLowerCase();
+        const hay = `${v.id} ${v.display_name} ${v.description || ''} ${v.accent || ''} ${v.language_code || ''} ${v.persona || ''}`.toLowerCase();
         if (!hay.includes(search)) return false;
       }
       return true;
     });
 
-    res.json({ voices: filtered });
+    res.json({
+      voices: filtered,
+      total: cachedVoices.items.length,
+      languages: cachedVoices.languages,
+    });
   } catch (error) {
     const formatted = formatGeminiError(error);
     res.status(formatted.status).json({ error: formatted.message });
@@ -1345,30 +1403,42 @@ router.post('/audio/transcribe', async (req: Request, res: Response) => {
   }
 });
 
-// 6. Single-Speaker Read-Aloud TTS (gemini-3.8-flash-lite-tts, v1beta)
+// 6. Single-Speaker Read-Aloud & Studio TTS (gemini-3.8-flash-lite-tts, v1beta -> MP3/WAV)
 router.post('/audio/tts', async (req: Request, res: Response) => {
   if (!checkRateLimit(req, 20, 60_000)) {
     res.status(429).json({ error: 'Too many speech synthesis requests.' });
     return;
   }
 
-  const { text, voiceName } = (req.body || {}) as { text?: unknown; voiceName?: unknown };
+  const { text, voiceName, style, format } = (req.body || {}) as {
+    text?: unknown;
+    voiceName?: unknown;
+    style?: unknown;
+    format?: unknown;
+  };
   if (typeof text !== 'string' || !text.trim()) {
     res.status(400).json({ error: 'Text is required for speech synthesis.' });
     return;
   }
 
   const selectedVoice =
-    typeof voiceName === 'string' && /^[A-Za-z0-9_-]{2,80}$/.test(voiceName.trim())
+    typeof voiceName === 'string' && /^[A-Za-z0-9_-]{2,100}$/.test(voiceName.trim())
       ? voiceName.trim()
       : 'Kore';
+
+  const deliveryStyle =
+    typeof style === 'string' && style.trim().length > 0
+      ? style.trim().slice(0, 200)
+      : 'Clear, calm, articulate studio voice';
+
+  const requestedFormat: 'mp3' | 'wav' = format === 'wav' ? 'wav' : 'mp3';
 
   const spokenText = text
     .replace(/```[\s\S]*?```/g, ' Code block omitted. ')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/[#*_>[\]]/g, '')
     .trim()
-    .slice(0, 3500);
+    .slice(0, 4500);
 
   if (!spokenText) {
     res.status(400).json({ error: 'No speakable text found.' });
@@ -1383,7 +1453,7 @@ router.post('/audio/tts', async (req: Request, res: Response) => {
 
   const startedAtMs = Date.now();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new Error('Speech synthesis timed out')), 25_000);
+  const timer = setTimeout(() => controller.abort(new Error('Speech synthesis timed out')), 30_000);
   try {
     const ttsAi = getTtsClient();
     const response = await ttsAi.models.generateContent({
@@ -1395,7 +1465,7 @@ router.post('/audio/tts', async (req: Request, res: Response) => {
             {
               text: spokenText,
               speechMetadata: {
-                style: 'Clear, calm, articulate assistant voice',
+                style: deliveryStyle,
               },
             },
           ],
@@ -1431,6 +1501,12 @@ router.post('/audio/tts', async (req: Request, res: Response) => {
       return;
     }
 
+    const wavBuffer = Buffer.from(base64Audio, 'base64');
+    const encoded =
+      requestedFormat === 'mp3'
+        ? await convertWavToMp3Buffer(wavBuffer)
+        : { buffer: wavBuffer, mimeType: 'audio/wav' as const, format: 'wav' as const };
+
     recordAiUsageEvent({
       requestId: exec.requestId,
       userId: exec.userId,
@@ -1442,7 +1518,12 @@ router.post('/audio/tts', async (req: Request, res: Response) => {
       status: 'success',
       durationMs: Date.now() - startedAtMs,
     });
-    res.json({ audioBase64: base64Audio, mimeType: 'audio/wav' });
+    res.json({
+      audioBase64: encoded.buffer.toString('base64'),
+      mimeType: encoded.mimeType,
+      format: encoded.format,
+      voiceName: selectedVoice,
+    });
   } catch (error) {
     const formatted = formatGeminiError(error);
     recordAiUsageEvent({
@@ -1473,10 +1554,11 @@ router.post('/audio/podcast', async (req: Request, res: Response) => {
     return;
   }
 
-  const { text, hostVoice, coHostVoice } = (req.body || {}) as {
+  const { text, hostVoice, coHostVoice, format } = (req.body || {}) as {
     text?: unknown;
     hostVoice?: unknown;
     coHostVoice?: unknown;
+    format?: unknown;
   };
   if (typeof text !== 'string' || !text.trim()) {
     res.status(400).json({ error: 'Source text is required to generate an audio overview.' });
@@ -1484,13 +1566,14 @@ router.post('/audio/podcast', async (req: Request, res: Response) => {
   }
 
   const voiceA =
-    typeof hostVoice === 'string' && /^[A-Za-z0-9_-]{2,80}$/.test(hostVoice.trim())
+    typeof hostVoice === 'string' && /^[A-Za-z0-9_-]{2,100}$/.test(hostVoice.trim())
       ? hostVoice.trim()
       : 'Puck';
   const voiceB =
-    typeof coHostVoice === 'string' && /^[A-Za-z0-9_-]{2,80}$/.test(coHostVoice.trim())
+    typeof coHostVoice === 'string' && /^[A-Za-z0-9_-]{2,100}$/.test(coHostVoice.trim())
       ? coHostVoice.trim()
       : 'Kore';
+  const requestedFormat: 'mp3' | 'wav' = format === 'wav' ? 'wav' : 'mp3';
 
   const cleanSource = text
     .replace(/```[\s\S]*?```/g, ' [code omitted] ')
@@ -1635,6 +1718,12 @@ router.post('/audio/podcast', async (req: Request, res: Response) => {
       return;
     }
 
+    const wavBuffer = Buffer.from(base64Audio, 'base64');
+    const encoded =
+      requestedFormat === 'mp3'
+        ? await convertWavToMp3Buffer(wavBuffer)
+        : { buffer: wavBuffer, mimeType: 'audio/wav' as const, format: 'wav' as const };
+
     recordAiUsageEvent({
       requestId: exec.requestId,
       userId: exec.userId,
@@ -1647,8 +1736,9 @@ router.post('/audio/podcast', async (req: Request, res: Response) => {
       durationMs: Date.now() - startedAtMs,
     });
     res.json({
-      audioBase64: base64Audio,
-      mimeType: 'audio/wav',
+      audioBase64: encoded.buffer.toString('base64'),
+      mimeType: encoded.mimeType,
+      format: encoded.format,
       script: validTurns,
     });
   } catch (error) {
@@ -1736,34 +1826,70 @@ router.post('/agent/orchestrate', async (req: Request, res: Response) => {
   try {
     // Agent 1: Researcher
     sendSse({ type: 'agent_stage', agent: 'Researcher', status: 'running' });
-    const researchResp = await generateContentWithModelFallback(
-      CLAVION_FALLBACK_MODELS.primaryChain,
-      (model) =>
-        ai.models.generateContent({
-          model,
-          contents: `Task Goal:\n${goal.trim()}\n\nExtract key facts, technical constraints, proven patterns, and open risks in crisp bullet points.`,
-          config: {
-            abortSignal: controller.signal,
-            systemInstruction:
-              'You are the Researcher Agent in a 4-agent team. Gather accurate facts, constraints, and edge cases concisely.',
-            ...(enableWebResearch ? { tools: [{ googleSearch: {} }] } : {}),
-          },
-        }),
-      (m) => {
-        modelUsed = m;
-      },
-    );
+    let citations: Array<{ title: string; url: string }> = [];
+    let preGroundedWebContext = '';
+    if (enableWebResearch) {
+      try {
+        const webRes = await searchWebSources(goal.trim());
+        citations = webRes.citations.slice(0, 8);
+        if (webRes.ok) {
+          preGroundedWebContext = `\n\nPre-Grounded Live Web Results:\n${JSON.stringify(webRes.payload).slice(0, 6000)}`;
+        }
+      } catch {
+        // Proceed with model knowledge
+      }
+    }
+    const callResearcher = (withBuiltInGoogleSearch: boolean) =>
+      generateContentWithModelFallback(
+        withBuiltInGoogleSearch ? [CLAVION_MODELS.primary] : CLAVION_FALLBACK_MODELS.fastChain,
+        (model) =>
+          ai.models.generateContent({
+            model,
+            contents: `Task Goal:\n${goal.trim()}${preGroundedWebContext}\n\nExtract key facts, technical constraints, proven patterns, and open risks in crisp bullet points.`,
+            config: {
+              abortSignal: controller.signal,
+              systemInstruction:
+                'You are the Researcher Agent in a 4-agent team. Gather accurate facts, constraints, and edge cases concisely.',
+              ...(withBuiltInGoogleSearch ? { tools: [{ googleSearch: {} }] } : {}),
+            },
+          }),
+        (m) => {
+          modelUsed = m;
+        },
+        withBuiltInGoogleSearch ? 8_000 : 14_000,
+      );
+
+    let researchResp;
+    if (enableWebResearch) {
+      try {
+        researchResp = await callResearcher(true);
+      } catch (err) {
+        if (clientClosed) throw err;
+        researchResp = await callResearcher(false);
+      }
+    } else {
+      researchResp = await callResearcher(false);
+    }
     trackMeta(researchResp);
     const researchText = (researchResp.text ?? '').trim();
-    const citations = extractCitationsFromUrls(researchResp);
-    sendSse({ type: 'agent_output', agent: 'Researcher', output: researchText, citations });
+    const modelCitations = extractCitationsFromUrls(researchResp);
+    if (modelCitations.length > 0) {
+      const seen = new Set(citations.map((c) => c.url));
+      for (const c of modelCitations) {
+        if (!seen.has(c.url)) {
+          seen.add(c.url);
+          citations.push(c);
+        }
+      }
+    }
+    sendSse({ type: 'agent_output', agent: 'Researcher', output: researchText, citations: citations.slice(0, 8) });
 
     if (clientClosed) return;
 
     // Agent 2: Coder & Architect
     sendSse({ type: 'agent_stage', agent: 'Architect', status: 'running' });
     const buildResp = await generateContentWithModelFallback(
-      CLAVION_FALLBACK_MODELS.primaryChain,
+      CLAVION_FALLBACK_MODELS.fastChain,
       (model) =>
         ai.models.generateContent({
           model,
@@ -1772,8 +1898,11 @@ router.post('/agent/orchestrate', async (req: Request, res: Response) => {
             abortSignal: controller.signal,
             systemInstruction:
               'You are the Architect & Coder Agent. Deliver concrete implementation steps, clean runnable code/HTML/TS where relevant, and explicit trade-offs.',
+            thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.LOW) },
           },
         }),
+      undefined,
+      16_000,
     );
     trackMeta(buildResp);
     const buildText = (buildResp.text ?? '').trim();
@@ -1795,6 +1924,8 @@ router.post('/agent/orchestrate', async (req: Request, res: Response) => {
               'You are an adversarial Principal Reviewer Agent. Identify real flaws, edge cases, and corrections concisely.',
           },
         }),
+      undefined,
+      14_000,
     );
     trackMeta(reviewResp);
     const reviewText = (reviewResp.text ?? '').trim();
@@ -1805,7 +1936,7 @@ router.post('/agent/orchestrate', async (req: Request, res: Response) => {
     // Agent 4: Synthesizer
     sendSse({ type: 'agent_stage', agent: 'Synthesizer', status: 'running' });
     const synthResp = await generateContentWithModelFallback(
-      CLAVION_FALLBACK_MODELS.primaryChain,
+      CLAVION_FALLBACK_MODELS.fastChain,
       (model) =>
         ai.models.generateContent({
           model,
@@ -1814,8 +1945,11 @@ router.post('/agent/orchestrate', async (req: Request, res: Response) => {
             abortSignal: controller.signal,
             systemInstruction:
               'You are the Synthesizer Agent. Merge the work into one authoritative, verified Markdown deliverable.',
+            thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.LOW) },
           },
         }),
+      undefined,
+      16_000,
     );
     trackMeta(synthResp);
     const finalText = (synthResp.text ?? '').trim();
@@ -2172,35 +2306,75 @@ router.post('/research/deep', async (req: Request, res: Response) => {
     sendSse({ type: 'research_plan', queries });
     if (clientClosed) return;
 
-    // Wave 2: Parallel Google Search Grounded Investigation
+    // Wave 2: Parallel Live Web Grounded Investigation (built-in Google Search + live web search fallback)
     sendSse({ type: 'research_stage', stage: `Searching live sources across ${queries.length} tracks…` });
     const searchResults = await Promise.allSettled(
       queries.map(async (item) => {
-        const resp = await generateContentWithModelFallback(
-          CLAVION_FALLBACK_MODELS.primaryChain,
-          (model) =>
-            ai.models.generateContent({
-              model,
-              contents: `Investigate rigorously using live Google Search.\nTopic: ${cleanTopic}\nAngle: ${item.angle}\nSearch Focus: ${item.query}\n\nRules:\n- Prioritize official, institutional, or primary sources.\n- Extract exact numbers, dates, versions, and entity names.\n- Flag any conflicting data or unverified claims explicitly instead of guessing.`,
-              config: {
-                abortSignal: controller.signal,
-                tools: [{ googleSearch: {} }],
-              },
-            }),
-          (m) => {
-            modelUsed = m;
-          },
-        );
+        const webGround = await searchWebSources(item.query).catch(() => ({
+          ok: false,
+          summary: '',
+          payload: {},
+          citations: [] as Array<{ title: string; url: string }>,
+        }));
+        const webContextBlock = webGround.ok
+          ? `\n\nRetrieved Live Web Sources:\n${JSON.stringify(webGround.payload).slice(0, 5000)}`
+          : '';
+
+        let resp;
+        try {
+          resp = await generateContentWithModelFallback(
+            [CLAVION_MODELS.primary, 'gemini-3.5-flash'],
+            (model) =>
+              ai.models.generateContent({
+                model,
+                contents: `Investigate rigorously using live Google Search.${webContextBlock}\nTopic: ${cleanTopic}\nAngle: ${item.angle}\nSearch Focus: ${item.query}\n\nRules:\n- Prioritize official, institutional, or primary sources.\n- Extract exact numbers, dates, versions, and entity names.\n- Flag any conflicting data or unverified claims explicitly instead of guessing.`,
+                config: {
+                  abortSignal: controller.signal,
+                  tools: [{ googleSearch: {} }],
+                },
+              }),
+            (m) => {
+              modelUsed = m;
+            },
+            10_000,
+          );
+        } catch {
+          if (clientClosed) throw new Error('Client disconnected');
+          resp = await generateContentWithModelFallback(
+            CLAVION_FALLBACK_MODELS.primaryChain,
+            (model) =>
+              ai.models.generateContent({
+                model,
+                contents: `Investigate rigorously from the verified retrieved sources.${webContextBlock}\nTopic: ${cleanTopic}\nAngle: ${item.angle}\nResearch Query: ${item.query}\n\nRules:\n- Synthesize concrete numbers, dates, versions, and engineering trade-offs concisely.\n- Flag unverified or missing details explicitly instead of guessing.`,
+                config: {
+                  abortSignal: controller.signal,
+                  thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.LOW) },
+                },
+              }),
+            (m) => {
+              modelUsed = m;
+            },
+            18_000,
+          );
+        }
         trackMeta(resp);
         const text = (resp.text ?? '').trim();
-        const cites = extractCitationsFromUrls(resp);
+        const modelCites = extractCitationsFromUrls(resp);
+        const seenTrack = new Set<string>();
+        const cites: Array<{ title: string; url: string }> = [];
+        for (const c of [...modelCites, ...webGround.citations]) {
+          if (c.url && !seenTrack.has(c.url)) {
+            seenTrack.add(c.url);
+            cites.push(c);
+          }
+        }
         sendSse({
           type: 'research_finding',
           angle: item.angle,
           summary: text.slice(0, 600),
-          citations: cites,
+          citations: cites.slice(0, 8),
         });
-        return { angle: item.angle, text, citations: cites };
+        return { angle: item.angle, text, citations: cites.slice(0, 8) };
       }),
     );
 
@@ -2236,12 +2410,13 @@ router.post('/research/deep', async (req: Request, res: Response) => {
           ].join('\n\n'),
           config: {
             abortSignal: controller.signal,
-            thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.XHIGH) },
+            thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.HIGH) },
           },
         }),
       (m) => {
         modelUsed = m;
       },
+      22_000,
     );
     trackMeta(synthResp);
     const reportMarkdown = (synthResp.text ?? '').trim();
@@ -2369,11 +2544,13 @@ router.post('/studio/visual', async (req: Request, res: Response) => {
           config: {
             systemInstruction:
               'You are a Principal Brand & Vector Graphics Designer. Output only clean, rich, production-grade standalone <svg> artwork.',
+            thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.LOW) },
           },
         }),
       (m) => {
         modelUsed = m;
       },
+      22_000,
     );
 
     const svg = sanitizeGeneratedSvg(response.text ?? '');

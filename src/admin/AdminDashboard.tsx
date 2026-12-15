@@ -77,7 +77,7 @@ const THEME_MENU_OPTIONS: Array<{
   label: string;
   swatch?: string;
 }> = [
-  { id: 'dark', label: 'Pure Black', swatch: '#000000' },
+  { id: 'dark', label: 'The Unknown', swatch: '#050507' },
   { id: 'light', label: 'Classic Light', swatch: '#FAF8F4' },
   { id: 'golden', label: 'Golden Light', swatch: '#F4E3B5' },
   { id: 'system', label: 'System' },
