@@ -317,32 +317,22 @@ async function readFileAsAttachment(file: File): Promise<AttachmentPayload> {
     };
   }
 
-  if (isImage || isPdf) {
-    const dataUrl = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || ''));
-      reader.onerror = () => reject(new Error('Failed to read file.'));
-      reader.readAsDataURL(file);
-    });
-    const base64 = dataUrl.split(',')[1] || '';
-    return {
-      name: file.name,
-      mimeType: isPdf ? 'application/pdf' : file.type,
-      size: file.size,
-      dataBase64: base64,
-      previewUrl: isImage ? dataUrl : undefined,
-    };
-  }
-
-  if (ext === 'doc' || ext === 'xls') {
-    throw new Error(
-      `Legacy binary .${ext} files are not supported directly. Please save ${file.name} as .${ext}x, .pdf, or .csv.`,
-    );
-  }
-
-  throw new Error(
-    `Unsupported file type: ${file.name}. Attach images, PDFs, DOCX, XLSX, CSV, or code files.`,
-  );
+  // Support any file format (Images, Audio MP3/WAV, Video MP4/WebM, PDFs, Documents, Code)
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read file.'));
+    reader.readAsDataURL(file);
+  });
+  const base64 = dataUrl.split(',')[1] || '';
+  const fileIsImage = file.type.startsWith('image/') && file.type !== 'image/svg+xml';
+  return {
+    name: file.name,
+    mimeType: file.type || 'application/octet-stream',
+    size: file.size,
+    dataBase64: base64,
+    previewUrl: fileIsImage ? dataUrl : undefined,
+  };
 }
 
 export function Composer({
@@ -830,7 +820,7 @@ export function Composer({
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.docx,.xlsx,.txt,.md,.csv,.json,.ts,.tsx,.js,.jsx,.py,.go,.rs,.sql,.html,.css,.yaml,.yml,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                accept="*"
                 onChange={handleFileChange}
                 className="hidden"
               />

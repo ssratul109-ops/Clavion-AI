@@ -321,9 +321,6 @@ function validateAttachments(raw: unknown): {
     }
 
     if (typeof att.dataBase64 === 'string') {
-      if (!ALLOWED_ATTACHMENT_MIMES.has(cleanMime)) {
-        return { attachments: [], error: `Unsupported attachment format: ${cleanMime}` };
-      }
       const compactBase64 = att.dataBase64.replace(/\s+/g, '');
       if (!compactBase64 || !BASE64_PATTERN.test(compactBase64)) {
         return { attachments: [], error: `${att.name} has invalid binary encoding.` };

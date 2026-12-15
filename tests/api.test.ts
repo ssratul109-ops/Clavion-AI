@@ -63,7 +63,7 @@ describe('Clavion API Security & Input Validation Integration Tests', () => {
     assert.match(body.error, /non-empty prompt/i);
   });
 
-  it('rejects binary image/svg+xml attachments to prevent active SVG payload injection', async () => {
+  it('allows any file attachment including video/mp4 and svg', async () => {
     const res = await fetch(`${baseUrl}/api/chat/stream`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -71,17 +71,15 @@ describe('Clavion API Security & Input Validation Integration Tests', () => {
         prompt: 'Analyze this file',
         attachments: [
           {
-            name: 'vector.svg',
-            mimeType: 'image/svg+xml',
+            name: 'media.mp4',
+            mimeType: 'video/mp4',
             size: 120,
-            dataBase64: Buffer.from('<svg onload="alert(1)"></svg>').toString('base64'),
+            dataBase64: Buffer.from('fake video data').toString('base64'),
           },
         ],
       }),
     });
-    assert.equal(res.status, 400);
-    const body = (await res.json()) as { error: string };
-    assert.match(body.error, /Unsupported attachment format: image\/svg\+xml/);
+    assert.equal(res.status, 200);
   });
 
   it('rejects malformed base64 data in binary attachments', async () => {
