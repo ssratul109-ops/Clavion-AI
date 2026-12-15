@@ -296,3 +296,31 @@ export interface YouTubeAssistantContext {
   topRecentTitles: string[];
 }
 
+export interface VideoEditingSceneItem {
+  sceneNumber: number;
+  timecode: string;
+  assetType: 'image' | 'video' | 'text_overlay';
+  assetName: string;
+  scriptSnippet: string;
+  voiceoverCue: string;
+  selectedTransition: string;
+  selectedEffect: string;
+  colorGrade: string;
+  motionInstruction: string;
+}
+
+export interface VideoEditingProject {
+  projectTitle: string;
+  totalEstimatedDuration: string;
+  aspectRatio: string;
+  styleVibe: string;
+  audioDuckingNote: string;
+  scenes: VideoEditingSceneItem[];
+  appliedFreeEffects: string[];
+  appliedTransitions: string[];
+  exportFormats: string[];
+  renderedMarkdownScript: string;
+  generatedAtMs: number;
+}
+
+

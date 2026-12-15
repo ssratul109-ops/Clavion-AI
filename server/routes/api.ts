@@ -39,6 +39,7 @@ import {
   normalizeYouTubeChannelUrl,
   produceYouTubeVideoPackage,
 } from '../ai/youtube.ts';
+import { produceAiVideoEditProject } from '../ai/videoEditor.ts';
 import {
   getClientIp,
   requireAuthenticatedUser,
@@ -2807,6 +2808,113 @@ router.post('/youtube/produce', async (req: Request, res: Response) => {
       endpoint: '/api/youtube/produce',
       model: modelUsed,
       mode: 'youtube_produce',
+      status: 'failed',
+      inputTokens: null,
+      outputTokens: null,
+      usageAvailable: false,
+      durationMs: Date.now() - startedAtMs,
+      errorCategory: `http_${formatted.status}`,
+      errorMessage: formatted.message,
+    });
+    res.status(formatted.status).json({ error: formatted.message });
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
+router.post('/video/edit', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 15, 60_000)) {
+    res.status(429).json({ error: 'Too many video editing requests. Please wait briefly.' });
+    return;
+  }
+
+  const body = (req.body || {}) as {
+    script?: unknown;
+    voiceoverInfo?: unknown;
+    instructions?: unknown;
+    images?: unknown;
+    videos?: unknown;
+    aspectRatio?: unknown;
+    styleVibe?: unknown;
+  };
+
+  if (typeof body.script !== 'string' || body.script.trim().length < 5 || body.script.length > 20000) {
+    res.status(400).json({ error: 'Provide a valid script or voiceover narration (5 to 20,000 characters).' });
+    return;
+  }
+
+  const script = body.script.trim();
+  const voiceoverInfo = typeof body.voiceoverInfo === 'string' ? body.voiceoverInfo.trim().slice(0, 1000) : '';
+  const instructions = typeof body.instructions === 'string' ? body.instructions.trim().slice(0, 1500) : '';
+  const aspectRatio = typeof body.aspectRatio === 'string' ? body.aspectRatio.trim().slice(0, 60) : '16:9';
+  const styleVibe = typeof body.styleVibe === 'string' ? body.styleVibe.trim().slice(0, 100) : 'Cinematic High-Retention';
+
+  const images = Array.isArray(body.images)
+    ? body.images.map((img: any) => ({
+        name: String(img?.name || 'Image').slice(0, 120),
+        url: typeof img?.url === 'string' ? img.url.slice(0, 400) : undefined,
+        description: typeof img?.description === 'string' ? img.description.slice(0, 200) : undefined,
+      })).slice(0, 30)
+    : [];
+
+  const videos = Array.isArray(body.videos)
+    ? body.videos.map((vid: any) => ({
+        name: String(vid?.name || 'Video Clip').slice(0, 120),
+        url: typeof vid?.url === 'string' ? vid.url.slice(0, 400) : undefined,
+        durationSec: typeof vid?.durationSec === 'number' ? vid.durationSec : undefined,
+      })).slice(0, 20)
+    : [];
+
+  const exec = await prepareAiExecution(req, CLAVION_MODELS.primary, 'video_edit');
+  if (!exec.allowed) {
+    res.status(exec.statusCode).json({ error: exec.error });
+    return;
+  }
+
+  const startedAtMs = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('Video editing timed out.')), 60_000);
+  req.on('close', () => {
+    if (!res.writableFinished) controller.abort();
+  });
+
+  let modelUsed: string = CLAVION_MODELS.primary;
+  try {
+    const result = await produceAiVideoEditProject({
+      script,
+      voiceoverInfo,
+      instructions,
+      images,
+      videos,
+      aspectRatio,
+      styleVibe,
+    });
+    modelUsed = result.modelUsed;
+
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/video/edit',
+      model: modelUsed,
+      mode: 'video_edit',
+      inputTokens: null,
+      outputTokens: null,
+      usageAvailable: false,
+      status: 'success',
+      durationMs: Date.now() - startedAtMs,
+    });
+
+    res.json({ project: result.project, modelUsed });
+  } catch (error) {
+    const formatted = formatGeminiError(error);
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/video/edit',
+      model: modelUsed,
+      mode: 'video_edit',
       status: 'failed',
       inputTokens: null,
       outputTokens: null,

@@ -5,6 +5,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Film,
   FlaskConical,
   Headphones,
   Image as ImageIcon,
@@ -30,9 +31,11 @@ import type {
 } from '../types/clavion';
 import { CodeSandboxPanel } from './CodeSandbox';
 import { YouTubeClonerPanel } from './YouTubeClonerPanel';
+import { VideoEditorPanel } from './VideoEditorPanel';
 
 export type LabTab =
   | 'youtube'
+  | 'video_editor'
   | 'deep_research'
   | 'tts'
   | 'visual_studio'
@@ -967,6 +970,7 @@ export function WorkbenchModal({
           {(
             [
               { id: 'youtube', label: 'YouTube Cloner', icon: <Youtube className="w-3.5 h-3.5" /> },
+              { id: 'video_editor', label: 'AI Video Editor', icon: <Film className="w-3.5 h-3.5" /> },
               { id: 'tts', label: 'Text to Speech', icon: <Volume2 className="w-3.5 h-3.5" /> },
               { id: 'deep_research', label: 'Deep Research', icon: <Compass className="w-3.5 h-3.5" /> },
               { id: 'visual_studio', label: 'Visual Studio', icon: <Palette className="w-3.5 h-3.5" /> },
@@ -1006,6 +1010,8 @@ export function WorkbenchModal({
               {error}
             </div>
           )}
+
+          {tab === 'video_editor' && <VideoEditorPanel onClose={onClose} />}
 
           {tab === 'youtube' && (
             <YouTubeClonerPanel
