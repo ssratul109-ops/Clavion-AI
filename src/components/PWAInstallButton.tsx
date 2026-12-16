@@ -63,14 +63,22 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
     return null;
   }
 
-  const handleAction = async (defaultTab?: 'install' | 'apk') => {
-    const resolvedTab = defaultTab ?? (isAndroid && apkStatus.available ? 'apk' : 'install');
-    if (resolvedTab === 'install' && isInstallable) {
+  const handleAction = async () => {
+    if (apkStatus.available && apkStatus.downloadUrl) {
+      window.location.href = apkStatus.downloadUrl;
+      return;
+    }
+    if (isInstallable) {
       const accepted = await install();
       if (accepted) return;
     }
-    setInitialModalTab(resolvedTab);
-    setShowGuideModal(true);
+    const fallbackUrl = apkStatus.downloadUrl || '/downloads/clavion-ai.apk';
+    const a = document.createElement('a');
+    a.href = fallbackUrl;
+    a.download = 'Clavion-AI.apk';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
   };
 
   const dismissBanner = () => {
@@ -138,7 +146,7 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
             ) : isInstallable ? (
               <button
                 type="button"
-                onClick={() => void handleAction('install')}
+                onClick={() => void handleAction()}
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl font-medium bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] transition-colors cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
@@ -166,7 +174,7 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
             ) : (
               <button
                 type="button"
-                onClick={() => void handleAction(apkStatus.available ? 'apk' : 'install')}
+                onClick={() => void handleAction()}
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl font-medium bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] transition-colors cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
@@ -244,7 +252,7 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
           ) : (
             <button
               type="button"
-              onClick={() => void handleAction('install')}
+              onClick={() => void handleAction()}
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
                 apkStatus.available
                   ? 'border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] hover:border-[var(--clavion-accent)] text-[var(--clavion-ink)]'
@@ -260,14 +268,11 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
             <button
               type="button"
               data-testid="settings-apk-hub-btn"
-              onClick={() => {
-                setInitialModalTab('apk');
-                setShowGuideModal(true);
-              }}
+              onClick={() => void handleAction()}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] hover:border-[var(--clavion-accent)] text-[var(--clavion-ink)] whitespace-nowrap transition-colors cursor-pointer"
             >
-              <Package className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
-              <span>Android .APK</span>
+              <Download className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
+              <span>Download APK</span>
             </button>
           )}
         </div>
@@ -295,14 +300,7 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
     <>
       <button
         type="button"
-        onClick={() => {
-          setInitialModalTab(apkStatus.available && isAndroid ? 'apk' : 'install');
-          if (!apkStatus.available && isInstallable) {
-            void handleAction('install');
-          } else {
-            setShowGuideModal(true);
-          }
-        }}
+        onClick={() => void handleAction()}
         aria-label="Install Clavion mobile app or download Android APK"
         title={apkStatus.available ? 'Download Clavion App (.APK) or Install' : isInstallable ? 'Install Clavion App' : 'Get Clavion App'}
         className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 min-h-[36px] sm:min-h-[38px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
