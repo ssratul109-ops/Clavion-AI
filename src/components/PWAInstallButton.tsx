@@ -64,21 +64,13 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
   }
 
   const handleAction = async () => {
-    if (apkStatus.available && apkStatus.downloadUrl) {
-      window.location.href = apkStatus.downloadUrl;
-      return;
-    }
     if (isInstallable) {
       const accepted = await install();
       if (accepted) return;
     }
-    const fallbackUrl = apkStatus.downloadUrl || '/downloads/clavion-ai.apk';
-    const a = document.createElement('a');
-    a.href = fallbackUrl;
-    a.download = 'Clavion-AI.apk';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://clavion-ai-1.onrender.com';
+    const pwabuilderUrl = `https://www.pwabuilder.com/reportcard?site=${encodeURIComponent(origin)}`;
+    window.open(pwabuilderUrl, '_blank');
   };
 
   const dismissBanner = () => {
