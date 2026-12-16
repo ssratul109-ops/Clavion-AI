@@ -7,6 +7,7 @@ import {
   Download,
   ExternalLink,
   FileText,
+  Globe,
   Headphones,
   Image as ImageIcon,
   MapPin,
@@ -16,6 +17,7 @@ import {
   ShieldCheck,
   Square,
   Terminal,
+  Video,
   Volume2,
   Wrench,
   X,
@@ -314,19 +316,33 @@ export function MessageItem({
         <div className="clavion-glass-card max-w-[90%] sm:max-w-[78%] rounded-3xl bg-[var(--clavion-surface)] border border-[var(--clavion-border)] px-4 py-2.5 text-[15px] leading-relaxed text-[var(--clavion-ink)] shadow-sm">
           {message.attachments.length > 0 && (
             <div className="flex flex-wrap gap-2 mb-2.5">
-              {message.attachments.map((att, idx) => (
-                <div
-                  key={`${att.name}_${idx}`}
-                  className="inline-flex items-center gap-1.5 text-xs text-[var(--clavion-ink-muted)] bg-[var(--clavion-surface)] border border-[var(--clavion-border)] rounded-lg px-2.5 py-1"
-                >
-                  {att.mimeType.startsWith('image/') ? (
-                    <ImageIcon className="w-3.5 h-3.5 shrink-0" />
-                  ) : (
-                    <FileText className="w-3.5 h-3.5 shrink-0" />
-                  )}
-                  <span className="truncate max-w-[180px]">{att.name}</span>
-                </div>
-              ))}
+              {message.attachments.map((att, idx) => {
+                const mime = att.mimeType?.toLowerCase() || '';
+                const ext = att.name.split('.').pop()?.toLowerCase() || '';
+                const isImg =
+                  mime.startsWith('image/') ||
+                  ['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'svg', 'bmp'].includes(ext) ||
+                  Boolean((att as { previewUrl?: string }).previewUrl);
+                const isAudio = mime.startsWith('audio/') || ['mp3', 'wav', 'aac', 'm4a', 'ogg', 'flac'].includes(ext);
+                const isVideo = mime.startsWith('video/') || ['mp4', 'webm', 'mov', 'mkv', 'avi'].includes(ext);
+                return (
+                  <div
+                    key={`${att.name}_${idx}`}
+                    className="inline-flex items-center gap-1.5 text-xs text-[var(--clavion-ink-muted)] bg-[var(--clavion-surface)] border border-[var(--clavion-border)] rounded-lg px-2.5 py-1"
+                  >
+                    {isImg ? (
+                      <ImageIcon className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                    ) : isAudio ? (
+                      <Volume2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                    ) : isVideo ? (
+                      <Video className="w-3.5 h-3.5 text-purple-500 shrink-0" />
+                    ) : (
+                      <FileText className="w-3.5 h-3.5 text-[var(--clavion-ink-muted)] shrink-0" />
+                    )}
+                    <span className="truncate max-w-[180px] font-medium">{att.name}</span>
+                  </div>
+                );
+              })}
             </div>
           )}
 
@@ -543,6 +559,36 @@ export function MessageItem({
                 </Suspense>
               </div>
             )}
+          </div>
+        )}
+
+        {webCitations.length > 0 && (
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--clavion-ink-muted)] tabular-nums">
+              <Globe className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
+              <span>Verified Sources ({webCitations.length})</span>
+            </div>
+            <div className="flex items-stretch gap-2 overflow-x-auto no-scrollbar pb-0.5">
+              {webCitations.slice(0, 4).map((cit, idx) => {
+                const host = formatCitationDomain(cit.url, cit.title);
+                return (
+                  <a
+                    key={`top_${cit.url}_${idx}`}
+                    href={cit.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-w-[155px] max-w-[205px] shrink-0 flex flex-col justify-between gap-1 px-2.5 py-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] hover:bg-[var(--clavion-surface-elevated)] transition-colors text-xs"
+                  >
+                    <div className="text-[11.5px] font-medium text-[var(--clavion-ink)] line-clamp-2 leading-snug">
+                      {cit.title}
+                    </div>
+                    <div className="text-[10.5px] text-[var(--clavion-ink-subtle)] truncate tabular-nums">
+                      {idx + 1} · {host}
+                    </div>
+                  </a>
+                );
+              })}
+            </div>
           </div>
         )}
 

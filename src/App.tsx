@@ -8,13 +8,16 @@ import {
   Monitor,
   Plus,
   RotateCcw,
+  Search,
   Share2,
+  Sparkles,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ClavionLogo } from './components/ClavionLogo';
+import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { Composer } from './components/Composer';
 import { EmptyState, type ClavionPillarId } from './components/EmptyState';
 import { HauntedWorldBackdrop } from './components/HauntedWorldBackdrop';
@@ -26,6 +29,13 @@ import { ThreadSkeleton } from './components/SkeletonLoader';
 import type { LabTab } from './components/WorkbenchModal';
 import { useAuth } from './hooks/useAuth';
 import { authFetch } from './lib/adminApi';
+import {
+  loadLocalMetaRules,
+  probeEdgeCapabilities,
+  runEdgeLocalInference,
+  upsertLocalMetaRule,
+} from './lib/edgeCompute';
+import { getActivePluginDirectives } from './lib/pluginStore';
 import { supernaturalAudio } from './lib/supernaturalAudio';
 import {
   createChatMessage,
@@ -343,6 +353,7 @@ export default function App() {
   const [workbenchInitialTab, setWorkbenchInitialTab] = useState<LabTab>('deep_research');
   const [projectModalOpen, setProjectModalOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [activeArtifact, setActiveArtifact] = useState<ArtifactItem | null>(null);
   const [followUpsByMsgId, setFollowUpsByMsgId] = useState<Record<string, string[]>>({});
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
@@ -612,10 +623,13 @@ export default function App() {
     }
   }, []);
 
-  // Keyboard shortcut Cmd/Ctrl + K for New Chat
+  // Keyboard shortcuts: Cmd/Ctrl + K opens Command Center; Cmd/Ctrl + Shift + O starts a clean New Chat
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((prev) => !prev);
+      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'o') {
         e.preventDefault();
         setActiveConversationId(null);
         setStreamError(null);
@@ -1134,9 +1148,40 @@ export default function App() {
                 };
               });
 
+        const edgeCaps = probeEdgeCapabilities();
+        if (!edgeCaps.online) {
+          const edgeRes = runEdgeLocalInference(params.userPrompt, activeMemories);
+          accumulatedText = edgeRes.replyMarkdown;
+          resolvedIntent = 'edge offline synthesis';
+          resolvedModelUsed = edgeRes.deviceTier;
+          const offlineAssistantRecord: ChatMessageRecord = {
+            id: assistantId,
+            userId: user?.uid || 'guest',
+            role: 'assistant',
+            content: accumulatedText,
+            mode: params.selectedMode,
+            detectedIntent: resolvedIntent,
+            reasoningSummary: '',
+            citations: [],
+            attachments: [],
+            createdAtMs: Date.now(),
+            modelUsed: resolvedModelUsed,
+          };
+          await persistCompletedTurn(params, offlineAssistantRecord);
+          return;
+        }
+
         const projectContext = activeProject?.instructions
           ? `Project: ${activeProject.name}${activeProject.description ? ` — ${activeProject.description}` : ''}\n${activeProject.instructions}`
           : undefined;
+
+        const sensorContext = {
+          timezone: edgeCaps.timezone,
+          locale: edgeCaps.locale,
+          webGpuAvailable: edgeCaps.webGpuAvailable,
+          cores: edgeCaps.hardwareConcurrency,
+          online: edgeCaps.online,
+        };
 
         const response = await authFetch('/api/chat/stream', {
           method: 'POST',
@@ -1165,6 +1210,9 @@ export default function App() {
             customInstructions,
             memoryEnabled: useSavedMemory,
             youtubeChannelContext: activeYoutubeChannelContext,
+            metaRules: loadLocalMetaRules(),
+            sensorContext,
+            activePlugins: getActivePluginDirectives(),
           }),
         });
 
@@ -1277,6 +1325,25 @@ export default function App() {
             });
           }
         } else {
+          if (accumulatedText.trim().length >= 80) {
+            const recoveredRecord: ChatMessageRecord = {
+              id: assistantId,
+              userId: user?.uid || 'guest',
+              role: 'assistant',
+              content: `${accumulatedText}\n\n*[Self-Healing Recovery: Preserved streamed checkpoint cleanly.]*`,
+              mode: resolvedMode,
+              detectedIntent: resolvedIntent,
+              reasoningSummary: briefText,
+              citations,
+              attachments: [],
+              createdAtMs: Date.now(),
+              codeExecutions,
+              places,
+              toolSteps,
+              modelUsed: resolvedModelUsed,
+            };
+            await persistCompletedTurn(params, recoveredRecord).catch(() => undefined);
+          }
           setStreamError(formatUserFacingError(err, 'Unable to complete response.'));
         }
       } finally {
@@ -1535,7 +1602,31 @@ export default function App() {
     if (userIdx < 0) return;
 
     const userTurn = displayedMessages[userIdx];
+    const previousDraft = displayedMessages[idx]?.content || '';
     const historyBefore = displayedMessages.slice(0, userIdx);
+
+    if (previousDraft.trim().length >= 20 && navigator.onLine) {
+      void authFetch('/api/apex/meta-learn', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: userTurn.content.slice(0, 600),
+          previousAnswer: previousDraft.slice(0, 400),
+          feedbackNote: 'User requested regeneration: deliver stronger depth, clearer formatting, and direct actionable insight.',
+        }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((rule) => {
+          if (rule?.lesson) {
+            upsertLocalMetaRule({
+              lesson: rule.lesson,
+              category: rule.category || 'reasoning',
+              confidence: rule.confidence || 0.82,
+            });
+          }
+        })
+        .catch(() => undefined);
+    }
 
     await streamAssistantTurn({
       convId: isTemporaryChat ? 'temp_session' : activeConversationId!,
@@ -1770,15 +1861,16 @@ export default function App() {
   };
 
   const handleSelectPillar = (pillar: ClavionPillarId) => {
-    if (pillar === 'brain') {
-      setMode('deep_think');
-    } else if (pillar === 'research') {
-      setMode('research');
-      setToolPreset('search');
-    } else if (pillar === 'studio') {
-      setWorkbenchInitialTab('visual_studio');
+    if (pillar === 'video') {
+      setWorkbenchInitialTab('video_editor');
       setWorkbenchOpen(true);
-    } else if (pillar === 'code') {
+    } else if (pillar === 'youtube') {
+      setWorkbenchInitialTab('youtube');
+      setWorkbenchOpen(true);
+    } else if (pillar === 'tts') {
+      setWorkbenchInitialTab('tts');
+      setWorkbenchOpen(true);
+    } else if (pillar === 'canvas') {
       setMode('expert');
     }
   };
@@ -1815,8 +1907,9 @@ export default function App() {
         onOpenMemory={() => setMemoryModalOpen(true)}
         onOpenSettings={() => setSettingsModalOpen(true)}
         onOpenLiveStudio={() => setLiveStudioOpen(true)}
-        onOpenWorkbench={() => {
-          setWorkbenchInitialTab('deep_research');
+        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+        onOpenWorkbench={(requestedTab) => {
+          setWorkbenchInitialTab(requestedTab || 'deep_research');
           setWorkbenchOpen(true);
         }}
         user={user}
@@ -1873,12 +1966,25 @@ export default function App() {
           <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
             <button
               type="button"
+              onClick={() => setCommandPaletteOpen(true)}
+              data-testid="header-command-btn"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 min-h-[36px] sm:min-h-[38px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+              aria-label="Open Command Center and quick search"
+              title="Command Center & Quick Search (⌘K)"
+            >
+              <Search className="w-3.5 h-3.5 shrink-0" />
+              <kbd className="hidden lg:inline-block px-1.5 py-0.5 text-[10px] font-mono-code rounded border border-[var(--clavion-border)] text-[var(--clavion-ink-subtle)]">
+                ⌘K
+              </kbd>
+            </button>
+            <button
+              type="button"
               data-testid="ambient-audio-toggle"
               onClick={() => void handleToggleAmbientAudio()}
               aria-pressed={ambientAudioEnabled}
               aria-label={ambientAudioEnabled ? 'Mute atmospheric ambient sound' : 'Enable atmospheric ambient sound'}
               title={ambientAudioEnabled ? 'Mute haunted ambient audio' : 'Play atmospheric sanctuary sound'}
-              className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 min-h-[36px] sm:min-h-[38px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
+              className={`inline-flex items-center justify-center w-9 h-9 rounded-xl text-xs font-medium transition-colors shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
                 ambientAudioEnabled
                   ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
                   : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]'
@@ -1889,7 +1995,6 @@ export default function App() {
               ) : (
                 <VolumeX className="w-3.5 h-3.5 shrink-0" />
               )}
-              <span className="hidden md:inline">{ambientAudioEnabled ? 'Sound On' : 'Muted'}</span>
             </button>
             <PWAInstallButton variant="header" />
             <div className="relative" ref={themeMenuRef}>
@@ -1976,6 +2081,20 @@ export default function App() {
               </button>
             )}
 
+            <button
+              type="button"
+              data-testid="header-studio-btn"
+              onClick={() => {
+                setWorkbenchInitialTab('video_editor');
+                setWorkbenchOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[36px] sm:min-h-[38px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="Open Studios: AI Video Editor, YouTube Cloner & Voice Lab"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
+              <span className="hidden sm:inline">Studios</span>
+            </button>
+
             <div className="h-4 w-px bg-[var(--clavion-border)] mx-0.5 sm:mx-1 hidden sm:block" aria-hidden="true" />
 
             <button
@@ -2043,6 +2162,10 @@ export default function App() {
                     void handleSend(starterPrompt, [], starterMode);
                   }}
                   onSelectPillar={handleSelectPillar}
+                  onOpenWorkbench={(tab) => {
+                    setWorkbenchInitialTab(tab || 'deep_research');
+                    setWorkbenchOpen(true);
+                  }}
                 />
               ) : (
                 <div className="max-w-[760px] mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-8">
@@ -2261,6 +2384,12 @@ export default function App() {
               setYoutubeCloneState({ profile: null, active: false })
             }
             onSendPromptToChat={(chatPrompt) => void handleSend(chatPrompt, [])}
+            memories={memories}
+            recentTurns={displayedMessages.slice(-6).map((m) => ({
+              role: m.role,
+              content: m.content,
+            }))}
+            activeYoutubeContext={activeYoutubeChannelContext}
           />
         </Suspense>
       )}
@@ -2293,6 +2422,35 @@ export default function App() {
           />
         </Suspense>
       )}
+
+      <CommandPaletteModal
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        conversations={conversations}
+        activeConversationId={activeConversationId}
+        preferredModel={preferredModel}
+        themePref={themePref}
+        onNewChat={handleNewChat}
+        onStartTemporaryChat={handleStartTemporaryChat}
+        onSelectConversation={(id) => {
+          setIsTemporaryChat(false);
+          setTempMessages([]);
+          setActiveConversationId(id);
+          setStreamError(null);
+          setLastRetryContext(null);
+          setMemorySuggestion(null);
+        }}
+        onOpenWorkbench={(tab) => {
+          setWorkbenchInitialTab(tab);
+          setWorkbenchOpen(true);
+        }}
+        onOpenLiveStudio={() => setLiveStudioOpen(true)}
+        onOpenProjects={() => setProjectModalOpen(true)}
+        onOpenMemory={() => setMemoryModalOpen(true)}
+        onOpenSettings={() => setSettingsModalOpen(true)}
+        onSelectEngine={setPreferredModel}
+        onSelectTheme={selectTheme}
+      />
 
       <PWAInstallButton variant="banner" />
       <OfflineIndicator />

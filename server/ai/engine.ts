@@ -1,5 +1,6 @@
 import { ThinkingLevel, Type, type Content, type Part } from '@google/genai';
 import type {
+  ApexMetaRule,
   AttachmentPayload,
   CitationItem,
   CodeExecutionBlock,
@@ -13,6 +14,10 @@ import type {
   YouTubeAssistantContext,
 } from '../../src/types/clavion.ts';
 import {
+  auditContentSafety,
+  rankMemoriesWithVectorNetwork,
+} from './apexCore.ts';
+import {
   CLAVION_FALLBACK_MODELS,
   CLAVION_MODELS,
   MODE_PROFILES,
@@ -20,6 +25,9 @@ import {
   generateContentWithModelFallback,
   getAiClient,
   isTransientGeminiError,
+  rankHealthyModels,
+  recordModelFailure,
+  recordModelSuccess,
 } from './config.ts';
 import {
   buildClavionFunctionDeclarations,
@@ -68,6 +76,9 @@ export interface OrchestrationRequest {
   userLocation?: { latitude: number; longitude: number };
   thinkingOverride?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
   youtubeChannelContext?: YouTubeAssistantContext;
+  metaRules?: ApexMetaRule[];
+  sensorContext?: Record<string, unknown>;
+  activePlugins?: Array<{ id: string; name: string; directive: string }>;
   signal?: AbortSignal;
   onTelemetry?: (telemetry: OrchestrationTelemetry) => void;
 }
@@ -626,6 +637,9 @@ export function buildSystemInstruction(params: {
   isCreatorQuery: boolean;
   allowMemoryTag: boolean;
   youtubeChannelContext?: YouTubeAssistantContext;
+  metaRules?: ApexMetaRule[];
+  sensorContext?: Record<string, unknown>;
+  activePlugins?: Array<{ id: string; name: string; directive: string }>;
 }): string {
   const profile = MODE_PROFILES[params.resolvedMode];
   const currentDate = new Date().toISOString().slice(0, 10);
@@ -722,6 +736,7 @@ export function buildSystemInstruction(params: {
       '- When asked to build any web page, UI, tool, calculator, 2D/3D game, simulation, dashboard, chart, or visual diagram, output ONE complete, polished, self-contained ```html``` or ```svg``` fenced code block so Clavion Canvas renders it live immediately.',
       '- Native 3D WebGL & Charting Support: Clavion Canvas natively provides local ES modules for `"three"` (`import * as THREE from "three"`) and `"three/addons/"` (e.g. `import { OrbitControls } from "three/addons/controls/OrbitControls.js"`) inside `<script type="module">` (prefer `performance.now()` / `requestAnimationFrame` delta or `THREE.Timer` instead of deprecated `THREE.Clock`), AND automatically loads global `Chart` (`new Chart(...)`) for interactive Chart.js visualizations. Never apologize for missing 3D/chart libraries—build full 3D WebGL scenes and interactive data charts directly!',
       '- Use ```csv``` for numeric datasets. Always prefer calling fetch_webpage, search_free_books, inspect_channel_or_business, solve_finance_math, evaluate_math, analyze_dataset_stats, or validate_regex_and_diff over guessing.',
+      '- AI Video Editing & Timeline Director Rule: When the user attaches images, video clips, or audio/MP3 voiceovers and asks to edit a video right in chat, inspect every attached visual/audio asset, map each filename chronologically to the script & voiceover beats in a clean frame-accurate Markdown Edit Decision Table (Timecode | Asset File | Script Line | Free Transition e.g. Whip Pan / Light Leak / Zoom Punch / Luma Fade | Visual Effect & Color Grade | Motion / Audio Ducking Cue), and match the pacing strictly to their instructions.',
     ].join('\n'),
   );
 
@@ -800,6 +815,30 @@ export function buildSystemInstruction(params: {
     );
   }
 
+  if (params.metaRules && params.metaRules.length > 0) {
+    const ruleLines = params.metaRules
+      .slice(0, 10)
+      .map((r) => `- [${r.category}] ${r.lesson}`);
+    sections.push(
+      `Recursive Meta-Learning Playbook (refined from past interactions — strictly apply these learned optimizations):\n${ruleLines.join('\n')}`,
+    );
+  }
+
+  if (params.sensorContext && Object.keys(params.sensorContext).length > 0) {
+    sections.push(
+      `Native Omni-Modal Environment & Device Stream Context: ${JSON.stringify(params.sensorContext).slice(0, 800)}`,
+    );
+  }
+
+  if (params.activePlugins && params.activePlugins.length > 0) {
+    const pluginLines = params.activePlugins
+      .slice(0, 30)
+      .map((p) => `- [${p.name}] ${p.directive}`);
+    sections.push(
+      `Enabled Free Clavion Plugins & Extensions (use and respect these active capabilities seamlessly when helpful):\n${pluginLines.join('\n')}`,
+    );
+  }
+
   return sections.join('\n\n');
 }
 
@@ -862,6 +901,43 @@ export function buildRelevantDocumentExcerpt(
   return combined.slice(0, maxOutputChars);
 }
 
+function normalizeGeminiMimeType(mimeType: string, name: string): string | null {
+  const clean = (mimeType || '').split(';')[0].trim().toLowerCase();
+  const ext = (name.split('.').pop() || '').toLowerCase();
+
+  // Images
+  if (clean.startsWith('image/')) {
+    if (clean === 'image/svg+xml') return null;
+    return clean;
+  }
+  if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'].includes(ext)) {
+    return ext === 'jpg' ? 'image/jpeg' : `image/${ext}`;
+  }
+
+  // Audio
+  if (clean.startsWith('audio/')) {
+    return clean;
+  }
+  if (['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac'].includes(ext)) {
+    return ext === 'mp3' ? 'audio/mp3' : ext === 'm4a' ? 'audio/mp4' : `audio/${ext}`;
+  }
+
+  // Video
+  if (clean.startsWith('video/')) {
+    return clean;
+  }
+  if (['mp4', 'webm', 'mov', 'avi', 'mkv'].includes(ext)) {
+    return ext === 'mov' ? 'video/quicktime' : ext === 'mkv' ? 'video/mp4' : `video/${ext}`;
+  }
+
+  // PDF
+  if (clean === 'application/pdf' || ext === 'pdf') {
+    return 'application/pdf';
+  }
+
+  return null;
+}
+
 export function buildContents(
   history: HistoryTurn[],
   prompt: string,
@@ -878,7 +954,7 @@ export function buildContents(
   }
 
   const userParts: Part[] = [];
-  for (const att of attachments.slice(0, 5)) {
+  for (const att of attachments.slice(0, 50)) {
     if (att.textContent) {
       const excerpt = buildRelevantDocumentExcerpt(att.textContent, prompt);
       const header =
@@ -888,13 +964,20 @@ export function buildContents(
       userParts.push({
         text: `${header}\n\`\`\`\n${excerpt}\n\`\`\``,
       });
-    } else if (att.dataBase64 && att.mimeType) {
-      userParts.push({
-        inlineData: {
-          mimeType: att.mimeType,
-          data: att.dataBase64,
-        },
-      });
+    } else if (att.dataBase64) {
+      const safeMime = normalizeGeminiMimeType(att.mimeType, att.name);
+      if (safeMime) {
+        userParts.push({
+          inlineData: {
+            mimeType: safeMime,
+            data: att.dataBase64,
+          },
+        });
+      } else {
+        userParts.push({
+          text: `[Attached Asset: ${att.name} (${att.mimeType || 'binary asset'}, size: ${att.size || 0} bytes)]`,
+        });
+      }
     }
   }
 
@@ -1187,8 +1270,19 @@ export async function runClavionStream(
   emit: (event: StreamEvent) => void,
 ): Promise<void> {
   const ai = getAiClient();
-  const urls = extractUrls(request.prompt);
-  const toolPreset: ToolPreset = request.toolPreset ?? 'auto';
+  const safetyReport = await auditContentSafety(request.prompt, { useDeepPolicyCheck: false });
+  if (!safetyReport.safe) {
+    emit({
+      type: 'error',
+      error: `Blocked by Clavion Autonomous Safety Filter (${safetyReport.flags[0] || 'Policy Violation'}).`,
+    });
+    return;
+  }
+  const safePrompt = safetyReport.piiDetected.length > 0 ? safetyReport.redactedText : request.prompt;
+  const activeRequest: OrchestrationRequest = { ...request, prompt: safePrompt };
+
+  const urls = extractUrls(activeRequest.prompt);
+  const toolPreset: ToolPreset = activeRequest.toolPreset ?? 'auto';
 
   let detectedIntent = MODE_PROFILES[request.mode].label;
   let resolvedMode: IntelligenceMode = request.mode;
@@ -1340,15 +1434,33 @@ export async function runClavionStream(
     }
   }
 
-  const relevantMemories = request.memoryEnabled
-    ? selectRelevantMemories(request.prompt, request.history, request.memories)
-    : [];
-  const relevantPastThreads = selectRelevantPastThreads(request.prompt, request.recentThreads);
+  const relevantMemories: MemoryContextItem[] = [];
+  if (request.memoryEnabled && request.memories.length > 0) {
+    const bm25Selected = selectRelevantMemories(activeRequest.prompt, request.history, request.memories, 8);
+    const vectorHits = await Promise.race([
+      rankMemoriesWithVectorNetwork(activeRequest.prompt, request.memories, 6),
+      sleepWithSignal(750, request.signal).then(() => []),
+    ]).catch(() => []);
+    const seenMem = new Set<string>();
+    for (const hit of vectorHits) {
+      if (hit.similarity >= 0.58 && !seenMem.has(hit.content)) {
+        seenMem.add(hit.content);
+        relevantMemories.push({ content: hit.content, category: hit.category });
+      }
+    }
+    for (const m of bm25Selected) {
+      if (!seenMem.has(m.content) && relevantMemories.length < 10) {
+        seenMem.add(m.content);
+        relevantMemories.push(m);
+      }
+    }
+  }
+  const relevantPastThreads = selectRelevantPastThreads(activeRequest.prompt, request.recentThreads);
   const allowMemoryTag =
     Boolean(request.memoryEnabled) &&
-    (MEMORY_SIGNAL_REGEX.test(request.prompt) ||
+    (MEMORY_SIGNAL_REGEX.test(activeRequest.prompt) ||
       isGrowthQuery ||
-      /(আমার|আমি|মনে রাখ|চ্যানেল|পেজ|ব্যবসা)/.test(request.prompt));
+      /(আমার|আমি|মনে রাখ|চ্যানেল|পেজ|ব্যবসা)/.test(activeRequest.prompt));
 
   const systemInstruction = buildSystemInstruction({
     resolvedMode,
@@ -1365,12 +1477,15 @@ export async function runClavionStream(
     hasPython,
     isBookQuery,
     isGrowthQuery,
-    isCreatorQuery: isCreatorInquiryPrompt(request.prompt),
+    isCreatorQuery: isCreatorInquiryPrompt(activeRequest.prompt),
     allowMemoryTag,
     youtubeChannelContext: request.youtubeChannelContext,
+    metaRules: request.metaRules,
+    sensorContext: request.sensorContext,
+    activePlugins: request.activePlugins,
   });
 
-  const baseContents = buildContents(request.history, request.prompt, request.attachments);
+  const baseContents = buildContents(request.history, activeRequest.prompt, request.attachments);
 
   const seenUrls = new Set<string>();
   const seenPlaceUrls = new Set<string>();
@@ -1568,8 +1683,8 @@ export async function runClavionStream(
     hasFunctions,
   });
 
-  // For Maps preset, append a built-in-Maps-free fallback lane backed by OpenStreetMap/Nominatim
-  const attempts = hasMaps
+  // Filter & reorder through Self-Healing Circuit Breakers (skips currently open failing models)
+  const rawAttempts = hasMaps
     ? [
         basePlan[0],
         {
@@ -1595,6 +1710,7 @@ export async function runClavionStream(
         },
       ]
     : basePlan;
+  const attempts = hasPinnedEngine ? rawAttempts : rankHealthyModels(rawAttempts);
 
   let lastError: unknown;
   let completedStream = false;
@@ -1945,9 +2061,11 @@ export async function runClavionStream(
         }
 
         completedStream = true;
+        recordModelSuccess(attempt.model);
         break;
       } catch (err) {
         lastError = err;
+        recordModelFailure(attempt.model, err);
         const rawErrMsg = (err instanceof Error ? err.message : String(err)).toUpperCase();
         const isAttemptTimeoutAbort =
           !request.signal?.aborted &&

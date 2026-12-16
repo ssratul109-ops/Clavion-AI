@@ -29,7 +29,7 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
 
   app.use(
     express.json({
-      limit: '25mb',
+      limit: '300mb',
       verify: (req, _res, buf) => {
         (req as Request & { rawBody?: string }).rawBody = buf.toString('utf8');
       },
@@ -48,6 +48,77 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
     app.use('/vendor/chartjs', express.static(chartDir, { setHeaders: setVendorCors }));
   }
 
+  app.get('/.well-known/assetlinks.json', (_req: Request, res: Response) => {
+    const packageName = (process.env.ANDROID_TWA_PACKAGE_NAME || 'ai.clavion.twa').trim();
+    const fingerprints = (process.env.ANDROID_TWA_SHA256 || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.json([
+      {
+        relation: ['delegate_permission/common.handle_all_urls'],
+        target: {
+          namespace: 'android_app',
+          package_name: packageName,
+          sha256_cert_fingerprints:
+            fingerprints.length > 0
+              ? fingerprints
+              : ['REPLACE_WITH_YOUR_PLAY_OR_KEYSTORE_SHA256_FINGERPRINT'],
+        },
+      },
+    ]);
+  });
+
+  app.get('/manifest.json', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.json({
+      id: '/',
+      name: 'Clavion AI',
+      short_name: 'Clavion',
+      description:
+        'An intelligent, structured all-in-one AI assistant with deep analysis, live web research, memory, and multimodal reasoning.',
+      lang: 'en',
+      dir: 'ltr',
+      theme_color: '#0A0A0A',
+      background_color: '#000000',
+      display: 'standalone',
+      display_override: ['standalone', 'minimal-ui'],
+      prefer_related_applications: false,
+      orientation: 'any',
+      start_url: '/',
+      scope: '/',
+      categories: ['productivity', 'utilities'],
+      shortcuts: [
+        {
+          name: 'New Chat',
+          short_name: 'New Chat',
+          url: '/',
+          icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+        },
+        {
+          name: 'Web Research',
+          short_name: 'Research',
+          url: '/?mode=research',
+          icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+        },
+        {
+          name: 'Live Voice Studio',
+          short_name: 'Live Studio',
+          url: '/?studio=1',
+          icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+        },
+      ],
+      icons: [
+        { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+        { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+        { src: '/pwa-maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+      ],
+    });
+  });
+
   app.use('/api/admin', adminRouter);
   app.use('/api/payments', paymentsRouter);
   app.use('/api', apiRouter);
@@ -60,7 +131,7 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
     }
     const e = err as { type?: string; status?: number; message?: string };
     if (e?.type === 'entity.too.large' || e?.status === 413) {
-      res.status(413).json({ error: 'Request payload exceeds the 25 MB server limit.' });
+      res.status(413).json({ error: 'Request payload exceeds the 300 MB server limit.' });
       return;
     }
     if (e?.type === 'entity.parse.failed' || e?.status === 400) {

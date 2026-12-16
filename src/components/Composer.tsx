@@ -10,6 +10,7 @@ import {
   MapPin,
   Mic,
   Paperclip,
+  Plug,
   Radio,
   RotateCcw,
   SlidersHorizontal,
@@ -17,6 +18,7 @@ import {
   Square,
   Terminal,
   Upload,
+  Video,
   Volume2,
   Wand2,
   X,
@@ -205,6 +207,18 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
     template: '__OPEN_YOUTUBE__',
   },
   {
+    cmd: '/video',
+    label: 'AI Video Editor',
+    hint: 'Edit videos with matching images, video clips, voiceover & transitions',
+    template: '__OPEN_VIDEO_EDITOR__',
+  },
+  {
+    cmd: '/plugins',
+    label: 'Free Plugins Hub',
+    hint: 'Toggle 27 free plugins: HyperFrames, Books, Python, Three.js, Maps & 50-File Reader',
+    template: '__OPEN_PLUGINS__',
+  },
+  {
     cmd: '/tts',
     label: 'Text to Speech (MP3)',
     hint: 'Open Voice Studio with 2,000+ voices and MP3 download',
@@ -246,13 +260,38 @@ const TEXT_EXTENSIONS = new Set([
   'log',
 ]);
 
-const MAX_FILE_BYTES = 12 * 1024 * 1024;
-const MAX_TOTAL_BINARY_BYTES = 16 * 1024 * 1024;
+const MAX_FILE_BYTES = 25 * 1024 * 1024;
+const MAX_TOTAL_BINARY_BYTES = 250 * 1024 * 1024;
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function renderAttachmentIcon(att: AttachmentPayload) {
+  if (att.previewUrl) {
+    return (
+      <img
+        src={att.previewUrl}
+        alt={att.name}
+        referrerPolicy="no-referrer"
+        className="w-6 h-6 rounded-md object-cover shrink-0"
+      />
+    );
+  }
+  const ext = att.name.split('.').pop()?.toLowerCase() || '';
+  const mime = att.mimeType?.toLowerCase() || '';
+  if (mime.startsWith('audio/') || ['mp3', 'wav', 'aac', 'm4a', 'ogg', 'flac'].includes(ext)) {
+    return <Volume2 className="w-4 h-4 text-emerald-500 shrink-0" />;
+  }
+  if (mime.startsWith('video/') || ['mp4', 'webm', 'mov', 'mkv', 'avi'].includes(ext)) {
+    return <Video className="w-4 h-4 text-purple-500 shrink-0" />;
+  }
+  if (mime === 'application/pdf' || ext === 'pdf') {
+    return <FileText className="w-4 h-4 text-rose-500 shrink-0" />;
+  }
+  return <FileText className="w-4 h-4 text-[var(--clavion-ink-muted)] shrink-0" />;
 }
 
 interface ComposerProps {
@@ -264,7 +303,9 @@ interface ComposerProps {
   onToolPresetChange: (preset: ToolPreset) => void;
   onLocationResolved?: (loc: { latitude: number; longitude: number } | undefined) => void;
   onOpenLiveStudio: () => void;
-  onOpenWorkbench: (tab?: 'tts' | 'deep_research' | 'visual_studio' | 'youtube') => void;
+  onOpenWorkbench: (
+    tab?: 'plugins' | 'apex_core' | 'tts' | 'deep_research' | 'visual_studio' | 'youtube' | 'video_editor',
+  ) => void;
   externalAppendText?: { id: number; text: string } | null;
   isStreaming: boolean;
   onStopStreaming: () => void;
@@ -397,6 +438,20 @@ export function Composer({
       onOpenWorkbench('youtube');
       return;
     }
+    if (item.template === '__OPEN_PLUGINS__') {
+      setText('');
+      setSlashDismissed(false);
+      setSlashIndex(0);
+      onOpenWorkbench('plugins');
+      return;
+    }
+    if (item.template === '__OPEN_VIDEO_EDITOR__') {
+      setText('');
+      setSlashDismissed(false);
+      setSlashIndex(0);
+      onOpenWorkbench('video_editor');
+      return;
+    }
     if (item.mode) onModeChange(item.mode);
     if (item.tool) onToolPresetChange(item.tool);
     setText(item.template);
@@ -508,15 +563,15 @@ export function Composer({
   const processFiles = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
     setAttachError(null);
-    const remainingSlots = 5 - attachments.length;
+    const remainingSlots = 50 - attachments.length;
     if (remainingSlots <= 0) {
-      setAttachError('Maximum 5 attachments per message.');
+      setAttachError('Maximum 50 attachments per message.');
       return;
     }
 
     const allIncoming = Array.from(fileList);
     if (allIncoming.length > remainingSlots) {
-      setAttachError(`Attached first ${remainingSlots} file(s); maximum 5 per message.`);
+      setAttachError(`Attached first ${remainingSlots} file(s); maximum 50 per message.`);
     }
     const incomingFiles = allIncoming.slice(0, remainingSlots);
 
@@ -528,14 +583,14 @@ export function Composer({
     const added: AttachmentPayload[] = [];
     for (const file of incomingFiles) {
       if (file.size > MAX_FILE_BYTES) {
-        setAttachError(`${file.name} exceeds the 12 MB file limit.`);
+        setAttachError(`${file.name} exceeds the 25 MB file limit.`);
         continue;
       }
       try {
         const parsed = await readFileAsAttachment(file);
         if (parsed.dataBase64) {
           if (runningBinaryBytes + parsed.size > MAX_TOTAL_BINARY_BYTES) {
-            setAttachError('Total binary attachments exceed 16 MB limit for one message.');
+            setAttachError('Total binary attachments exceed 250 MB limit for one message.');
             continue;
           }
           runningBinaryBytes += parsed.size;
@@ -546,7 +601,7 @@ export function Composer({
       }
     }
     if (added.length > 0) {
-      setAttachments((prev) => [...prev, ...added].slice(0, 5));
+      setAttachments((prev) => [...prev, ...added].slice(0, 50));
     }
   };
 
@@ -702,47 +757,55 @@ export function Composer({
           {dragging && (
             <div className="absolute inset-0 z-10 rounded-2xl flex items-center justify-center gap-2 bg-[var(--clavion-surface-elevated)] text-sm font-medium text-[var(--clavion-accent-ink)] pointer-events-none">
               <Upload className="w-4 h-4" />
-              <span>Drop images, PDFs, DOCX, Excel, or code files</span>
+              <span>Drop any files (Images, MP3, MP4, Docs, up to 50 files)</span>
             </div>
           )}
 
           {attachments.length > 0 && (
-            <div className="flex flex-wrap gap-2 px-3.5 pt-3">
-              {attachments.map((att, idx) => (
-                <div
-                  key={`${att.name}_${idx}`}
-                  className="inline-flex items-center gap-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-subtle)] px-2.5 py-1.5 text-xs"
-                >
-                  {att.previewUrl ? (
-                    <img
-                      src={att.previewUrl}
-                      alt={att.name}
-                      referrerPolicy="no-referrer"
-                      className="w-6 h-6 rounded-md object-cover"
-                    />
-                  ) : (
-                    <FileText className="w-4 h-4 text-[var(--clavion-ink-muted)] shrink-0" />
-                  )}
-                  <div className="min-w-0">
-                    <div className="max-w-[140px] truncate text-[var(--clavion-ink)] font-medium leading-tight">
-                      {att.name}
-                    </div>
-                    <div className="text-[10.5px] text-[var(--clavion-ink-subtle)] tabular-nums">
-                      {formatBytes(att.size)}
-                    </div>
-                  </div>
+            <div className="px-3.5 pt-3 pb-2 border-b border-[var(--clavion-border)]/50">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-[11.5px] font-semibold text-[var(--clavion-ink-muted)] flex items-center gap-1.5">
+                  <Paperclip className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
+                  Attached files ({attachments.length}/50)
+                </span>
+                {attachments.length > 1 && (
                   <button
                     type="button"
-                    onClick={() =>
-                      setAttachments((prev) => prev.filter((_, i) => i !== idx))
-                    }
-                    className="p-1 rounded text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] cursor-pointer"
-                    aria-label={`Remove ${att.name}`}
+                    onClick={() => setAttachments([])}
+                    className="text-[11px] font-medium text-[var(--clavion-ink-subtle)] hover:text-rose-500 transition-colors cursor-pointer"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    Clear all ({attachments.length})
                   </button>
-                </div>
-              ))}
+                )}
+              </div>
+              <div className="flex flex-wrap gap-2 max-h-44 overflow-y-auto pr-1">
+                {attachments.map((att, idx) => (
+                  <div
+                    key={`${att.name}_${idx}`}
+                    className="inline-flex items-center gap-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-subtle)] px-2.5 py-1.5 text-xs shadow-xs"
+                  >
+                    {renderAttachmentIcon(att)}
+                    <div className="min-w-0">
+                      <div className="max-w-[140px] truncate text-[var(--clavion-ink)] font-medium leading-tight">
+                        {att.name}
+                      </div>
+                      <div className="text-[10px] text-[var(--clavion-ink-subtle)] tabular-nums">
+                        {formatBytes(att.size)}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAttachments((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      className="p-1 rounded text-[var(--clavion-ink-subtle)] hover:text-rose-500 cursor-pointer transition-colors"
+                      aria-label={`Remove ${att.name}`}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 
@@ -829,8 +892,8 @@ export function Composer({
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 className="p-2 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-xl text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
-                aria-label="Attach image, PDF, Word, Excel, or code"
-                title="Attach files (Images, PDF, DOCX, XLSX, CSV, Code)"
+                aria-label="Attach files (Universal: MP3, MP4, images, docs, up to 50 files)"
+                title="Attach files (Universal: Audio, Video, Images, Docs, Code — up to 50 files)"
               >
                 <Paperclip className="w-4 h-4" />
               </button>
@@ -1073,6 +1136,25 @@ export function Composer({
                     <button
                       type="button"
                       role="menuitem"
+                      data-testid="tools-open-video-editor"
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        onOpenWorkbench('video_editor');
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] transition-colors cursor-pointer"
+                    >
+                      <Video className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium leading-tight">AI Video Editor</div>
+                        <div className="text-[11px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
+                          Match clips, images, voiceover &amp; free transitions
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
                       data-testid="tools-open-tts"
                       onClick={() => {
                         setToolsMenuOpen(false);
@@ -1085,6 +1167,25 @@ export function Composer({
                         <div className="text-xs font-medium leading-tight">Text to Speech (MP3)</div>
                         <div className="text-[11px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
                           2,000+ studio voices &amp; MP3 export
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="tools-open-plugins"
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        onOpenWorkbench('plugins');
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] transition-colors cursor-pointer"
+                    >
+                      <Plug className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium leading-tight">Free Plugins Hub</div>
+                        <div className="text-[11px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
+                          27 free tools: HyperFrames, Books, 3D &amp; Docs
                         </div>
                       </div>
                     </button>

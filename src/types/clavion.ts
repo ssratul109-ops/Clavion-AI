@@ -321,6 +321,120 @@ export interface VideoEditingProject {
   exportFormats: string[];
   renderedMarkdownScript: string;
   generatedAtMs: number;
+  hyperframesHtml?: string;
+  hyperframesStats?: {
+    sceneCount: number;
+    durationSec: number;
+    resolution: string;
+    gradingPreset: string;
+    vfxNodes: string[];
+  };
 }
 
+export type ClavionPluginCategory =
+  | 'search'
+  | 'video'
+  | 'youtube'
+  | 'audio'
+  | 'compute'
+  | 'developer'
+  | 'documents'
+  | 'apex';
+
+export interface ClavionPluginDefinition {
+  id: string;
+  name: string;
+  category: ClavionPluginCategory;
+  tagline: string;
+  description: string;
+  badge: string;
+  directive: string;
+  quickPrompt: string;
+  targetTab?:
+    | 'plugins'
+    | 'apex_core'
+    | 'youtube'
+    | 'video_editor'
+    | 'tts'
+    | 'deep_research'
+    | 'visual_studio'
+    | 'agents'
+    | 'vision_ui'
+    | 'structured'
+    | 'decision'
+    | 'podcast';
+  recommendedTool?: ToolPreset;
+  isDefaultEnabled: boolean;
+}
+
+export type ApexCircuitStatus = 'closed' | 'open' | 'half_open';
+
+export interface ApexModelCircuitState {
+  model: string;
+  status: ApexCircuitStatus;
+  consecutiveFailures: number;
+  totalSuccesses: number;
+  totalFailures: number;
+  healCount: number;
+  lastError?: string;
+  lastSuccessMs?: number;
+  cooldownUntilMs?: number;
+}
+
+export interface ApexMetaRule {
+  id: string;
+  lesson: string;
+  category: 'reasoning' | 'formatting' | 'workflow' | 'safety' | 'personalization';
+  confidence: number;
+  appliedCount: number;
+  createdAtMs: number;
+}
+
+export interface ApexSyntheticSample {
+  id: string;
+  instruction: string;
+  input: string;
+  expectedOutput: string;
+  difficulty: 'standard' | 'hard' | 'adversarial';
+  domain: string;
+}
+
+export interface ApexSafetyAuditReport {
+  safe: boolean;
+  riskLevel: 'none' | 'low' | 'medium' | 'high' | 'critical';
+  flags: string[];
+  piiDetected: string[];
+  redactedText: string;
+  policyVersion: string;
+  evaluatedBy: 'deterministic+decisions' | 'deterministic';
+  notes: string;
+}
+
+export interface ApexVectorSearchHit {
+  content: string;
+  category: MemoryCategory;
+  similarity: number;
+  method: 'gemini-embedding-2' | 'edge-trigram';
+}
+
+export interface ApexPredictionResult {
+  nextIntents: Array<{
+    title: string;
+    prompt: string;
+    reason: string;
+    confidence: number;
+  }>;
+  recommendedTool: 'chat' | 'video_editor' | 'youtube' | 'tts' | 'deep_research';
+}
+
+export interface EdgeHardwareCapabilities {
+  webGpuAvailable: boolean;
+  wasmSupported: boolean;
+  hardwareConcurrency: number;
+  deviceMemoryGb: number | null;
+  indexedDbAvailable: boolean;
+  online: boolean;
+  timezone: string;
+  locale: string;
+}
 

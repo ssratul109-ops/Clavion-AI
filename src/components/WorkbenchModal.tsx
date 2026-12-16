@@ -3,6 +3,7 @@ import {
   Check,
   Compass,
   Copy,
+  Cpu,
   Download,
   ExternalLink,
   Film,
@@ -12,6 +13,7 @@ import {
   Loader2,
   Palette,
   PanelRightOpen,
+  Plug,
   Scale,
   Search,
   Sparkles,
@@ -27,13 +29,19 @@ import type {
   CitationItem,
   StreamEvent,
   VoiceCatalogItem,
+  YouTubeAssistantContext,
   YouTubeChannelProfile,
+  MemoryItemRecord,
 } from '../types/clavion';
 import { CodeSandboxPanel } from './CodeSandbox';
 import { YouTubeClonerPanel } from './YouTubeClonerPanel';
 import { VideoEditorPanel } from './VideoEditorPanel';
+import { ApexCorePanel } from './ApexCorePanel';
+import { PluginsPanel } from './PluginsPanel';
 
 export type LabTab =
+  | 'plugins'
+  | 'apex_core'
   | 'youtube'
   | 'video_editor'
   | 'deep_research'
@@ -106,6 +114,9 @@ interface WorkbenchModalProps {
   onToggleYouTubeAssistant?: (active: boolean) => void;
   onClearYouTubeChannel?: () => void;
   onSendPromptToChat?: (prompt: string) => void;
+  memories?: MemoryItemRecord[];
+  recentTurns?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  activeYoutubeContext?: YouTubeAssistantContext;
 }
 
 export function WorkbenchModal({
@@ -119,6 +130,9 @@ export function WorkbenchModal({
   onToggleYouTubeAssistant,
   onClearYouTubeChannel,
   onSendPromptToChat,
+  memories = [],
+  recentTurns = [],
+  activeYoutubeContext,
 }: WorkbenchModalProps) {
   const [localClonedChannel, setLocalClonedChannel] = useState<YouTubeChannelProfile | null>(null);
   const [localAssistantActive, setLocalAssistantActive] = useState(false);
@@ -969,6 +983,8 @@ export function WorkbenchModal({
         <div className="px-6 pt-3 pb-2 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)] flex items-center gap-1.5 overflow-x-auto">
           {(
             [
+              { id: 'plugins', label: 'Free Plugins', icon: <Plug className="w-3.5 h-3.5" /> },
+              { id: 'apex_core', label: '8-Pillar Core', icon: <Cpu className="w-3.5 h-3.5" /> },
               { id: 'youtube', label: 'YouTube Cloner', icon: <Youtube className="w-3.5 h-3.5" /> },
               { id: 'video_editor', label: 'AI Video Editor', icon: <Film className="w-3.5 h-3.5" /> },
               { id: 'tts', label: 'Text to Speech', icon: <Volume2 className="w-3.5 h-3.5" /> },
@@ -1011,7 +1027,43 @@ export function WorkbenchModal({
             </div>
           )}
 
-          {tab === 'video_editor' && <VideoEditorPanel onClose={onClose} />}
+          {tab === 'plugins' && (
+            <PluginsPanel
+              onSelectTab={(nextTab) => {
+                setTab(nextTab);
+                setError(null);
+              }}
+              onRunPluginPrompt={
+                onSendPromptToChat
+                  ? (pluginPrompt) => {
+                      onSendPromptToChat(pluginPrompt);
+                      onClose();
+                    }
+                  : undefined
+              }
+            />
+          )}
+
+          {tab === 'apex_core' && (
+            <ApexCorePanel
+              memories={memories}
+              recentTurns={recentTurns}
+              activeYoutubeContext={activeYoutubeContext}
+              onSendPromptToChat={
+                onSendPromptToChat
+                  ? (chatPrompt) => {
+                      onSendPromptToChat(chatPrompt);
+                      onClose();
+                    }
+                  : undefined
+              }
+              onError={setError}
+            />
+          )}
+
+          {tab === 'video_editor' && (
+            <VideoEditorPanel onClose={onClose} onOpenArtifact={onOpenArtifact} />
+          )}
 
           {tab === 'youtube' && (
             <YouTubeClonerPanel

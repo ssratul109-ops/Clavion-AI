@@ -89,29 +89,137 @@ export function isTransientGeminiError(error: unknown): boolean {
   );
 }
 
+export type ModelCircuitStatus = 'closed' | 'open' | 'half_open';
+
+export interface ModelCircuitEntry {
+  model: string;
+  status: ModelCircuitStatus;
+  consecutiveFailures: number;
+  totalSuccesses: number;
+  totalFailures: number;
+  healCount: number;
+  lastError?: string;
+  lastSuccessMs?: number;
+  cooldownUntilMs?: number;
+}
+
+const CIRCUIT_OPEN_THRESHOLD = 2;
+const CIRCUIT_COOLDOWN_MS = 45_000;
+const modelCircuits = new Map<string, ModelCircuitEntry>();
+
+function getOrCreateCircuit(model: string): ModelCircuitEntry {
+  let entry = modelCircuits.get(model);
+  if (!entry) {
+    entry = {
+      model,
+      status: 'closed',
+      consecutiveFailures: 0,
+      totalSuccesses: 0,
+      totalFailures: 0,
+      healCount: 0,
+    };
+    modelCircuits.set(model, entry);
+  }
+  if (
+    entry.status === 'open' &&
+    typeof entry.cooldownUntilMs === 'number' &&
+    Date.now() >= entry.cooldownUntilMs
+  ) {
+    entry.status = 'half_open';
+    entry.healCount += 1;
+  }
+  return entry;
+}
+
+export function recordModelSuccess(model: string): void {
+  const entry = getOrCreateCircuit(model);
+  if (entry.status !== 'closed') {
+    entry.healCount += 1;
+  }
+  entry.status = 'closed';
+  entry.consecutiveFailures = 0;
+  entry.totalSuccesses += 1;
+  entry.lastSuccessMs = Date.now();
+  entry.cooldownUntilMs = undefined;
+}
+
+export function recordModelFailure(model: string, error: unknown): void {
+  const entry = getOrCreateCircuit(model);
+  const msg = (error instanceof Error ? error.message : String(error)).slice(0, 220);
+  entry.totalFailures += 1;
+  entry.lastError = msg;
+  if (isTransientGeminiError(error) || msg.toUpperCase().includes('EMPTY_MODEL_RESPONSE')) {
+    entry.consecutiveFailures += 1;
+    if (entry.consecutiveFailures >= CIRCUIT_OPEN_THRESHOLD) {
+      entry.status = 'open';
+      entry.cooldownUntilMs = Date.now() + CIRCUIT_COOLDOWN_MS;
+    }
+  }
+}
+
+export function rankHealthyModels<T extends { model: string }>(items: readonly T[]): T[] {
+  if (items.length <= 1) return [...items];
+  const closed: T[] = [];
+  const halfOpen: T[] = [];
+  const open: T[] = [];
+  for (const item of items) {
+    const state = getOrCreateCircuit(item.model);
+    if (state.status === 'closed') closed.push(item);
+    else if (state.status === 'half_open') halfOpen.push(item);
+    else open.push(item);
+  }
+  return [...closed, ...halfOpen, ...open];
+}
+
+export function getAllModelCircuitStates(): ModelCircuitEntry[] {
+  for (const m of CLAVION_FALLBACK_MODELS.primaryChain) {
+    getOrCreateCircuit(m);
+  }
+  return Array.from(modelCircuits.values());
+}
+
+export function resetAndHealAllCircuits(): ModelCircuitEntry[] {
+  for (const [model, entry] of modelCircuits.entries()) {
+    if (entry.status !== 'closed' || entry.consecutiveFailures > 0) {
+      entry.healCount += 1;
+    }
+    entry.status = 'closed';
+    entry.consecutiveFailures = 0;
+    entry.cooldownUntilMs = undefined;
+    modelCircuits.set(model, entry);
+  }
+  for (const m of CLAVION_FALLBACK_MODELS.primaryChain) {
+    getOrCreateCircuit(m);
+  }
+  return Array.from(modelCircuits.values());
+}
+
 export async function generateContentWithModelFallback<T>(
   models: readonly string[],
   invoke: (model: string) => Promise<T>,
   onSuccessModel?: (model: string) => void,
   perAttemptTimeoutMs = 24_000,
 ): Promise<T> {
+  const orderedModels = rankHealthyModels(models.map((m) => ({ model: m }))).map((x) => x.model);
   let lastError: unknown;
-  for (let i = 0; i < models.length; i++) {
+  for (let i = 0; i < orderedModels.length; i++) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const result = await Promise.race([
-        invoke(models[i]),
+        invoke(orderedModels[i]),
         new Promise<never>((_resolve, reject) => {
           timer = setTimeout(() => {
-            reject(new Error(`ATTEMPT_TIMEOUT: ${models[i]} exceeded ${perAttemptTimeoutMs}ms`));
+            reject(new Error(`ATTEMPT_TIMEOUT: ${orderedModels[i]} exceeded ${perAttemptTimeoutMs}ms`));
           }, perAttemptTimeoutMs);
         }),
       ]);
-      onSuccessModel?.(models[i]);
+      recordModelSuccess(orderedModels[i]);
+      onSuccessModel?.(orderedModels[i]);
       return result;
     } catch (error) {
       lastError = error;
-      if (i === models.length - 1 || !isTransientGeminiError(error)) {
+      recordModelFailure(orderedModels[i], error);
+      if (i === orderedModels.length - 1 || !isTransientGeminiError(error)) {
         throw error;
       }
     } finally {

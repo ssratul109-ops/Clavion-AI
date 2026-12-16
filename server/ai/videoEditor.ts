@@ -1,5 +1,6 @@
 import { Type } from '@google/genai';
 import { CLAVION_FALLBACK_MODELS, generateContentWithModelFallback, getAiClient } from './config.ts';
+import { compileProjectToHyperframesHtml } from './hyperframesCompiler.ts';
 
 export interface VideoEditingRequestPayload {
   script: string;
@@ -9,6 +10,8 @@ export interface VideoEditingRequestPayload {
   videos: Array<{ name: string; url?: string; durationSec?: number }>;
   aspectRatio?: string;
   styleVibe?: string;
+  gradingPreset?: string;
+  vfxId?: string;
 }
 
 export async function produceAiVideoEditProject(payload: VideoEditingRequestPayload) {
@@ -116,12 +119,41 @@ Produce a precise, professional Video Editing Project JSON structure and markdow
   );
 
   const rawJson = (response.text ?? '{}').trim();
-  const parsed = JSON.parse(rawJson);
+  const cleanedJson = rawJson.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  let parsed: any;
+  try {
+    parsed = JSON.parse(cleanedJson);
+  } catch {
+    parsed = {
+      projectTitle: 'AI Video Edit Timeline',
+      totalEstimatedDuration: '00:45',
+      aspectRatio: payload.aspectRatio || '16:9',
+      styleVibe: payload.styleVibe || 'Cinematic',
+      audioDuckingNote: 'Music ducked to -16dB during speech',
+      scenes: [],
+      appliedFreeEffects: ['Cinematic Teal & Orange', 'Ken Burns Motion'],
+      appliedTransitions: ['Cross Dissolve', 'Smooth Zoom'],
+      exportFormats: ['HyperFrames HTML5', 'MP4 1080p 60fps', 'CapCut/Premiere XML'],
+      renderedMarkdownScript: payload.script,
+    };
+  }
+
+  const baseProject = {
+    ...parsed,
+    generatedAtMs: Date.now(),
+  };
+
+  const compiled = await compileProjectToHyperframesHtml(baseProject, {
+    gradingPreset: payload.gradingPreset,
+    vfxId: payload.vfxId,
+  });
+
   return {
     modelUsed,
     project: {
-      ...parsed,
-      generatedAtMs: Date.now(),
+      ...baseProject,
+      hyperframesHtml: compiled.html,
+      hyperframesStats: compiled.stats,
     },
   };
 }

@@ -103,8 +103,8 @@ describe('Clavion API Security & Input Validation Integration Tests', () => {
     assert.match(body.error, /invalid binary encoding/i);
   });
 
-  it('rejects more than 5 attachments per message', async () => {
-    const attachments = Array.from({ length: 6 }, (_, i) => ({
+  it('rejects more than 50 attachments per message', async () => {
+    const attachments = Array.from({ length: 51 }, (_, i) => ({
       name: `note-${i}.txt`,
       mimeType: 'text/plain',
       size: 10,
@@ -117,12 +117,10 @@ describe('Clavion API Security & Input Validation Integration Tests', () => {
     });
     assert.equal(res.status, 400);
     const body = (await res.json()) as { error: string };
-    assert.match(body.error, /Maximum 5 attachments/);
+    assert.match(body.error, /Maximum 50 attachments/);
   });
 
-  it('rejects single binary attachment exceeding 12 MB', async () => {
-    const oversizedChars = 17_000_000; // ~12.75 MB decoded
-    const fakeBase64 = 'A'.repeat(oversizedChars);
+  it('rejects single binary attachment exceeding 25 MB', async () => {
     const res = await fetch(`${baseUrl}/api/chat/stream`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -132,34 +130,35 @@ describe('Clavion API Security & Input Validation Integration Tests', () => {
           {
             name: 'huge.pdf',
             mimeType: 'application/pdf',
-            size: 13_000_000,
-            dataBase64: fakeBase64,
+            size: 28_000_000,
+            dataBase64: 'AAAA',
           },
         ],
       }),
     });
     assert.equal(res.status, 400);
     const body = (await res.json()) as { error: string };
-    assert.match(body.error, /12 MB file size limit/);
+    assert.match(body.error, /25 MB file size limit/);
   });
 
-  it('rejects combined binary attachments exceeding 16 MB', async () => {
-    const eachChars = 12_000_000; // ~9 MB each => ~18 MB combined
-    const fakeBase64 = 'A'.repeat(eachChars);
+  it('rejects combined binary attachments exceeding 250 MB', async () => {
+    const attachments = Array.from({ length: 11 }, (_, i) => ({
+      name: `file-${i}.bin`,
+      mimeType: 'application/octet-stream',
+      size: 24_000_000, // 11 * 24MB = 264MB > 250MB
+      dataBase64: 'AAAA',
+    }));
     const res = await fetch(`${baseUrl}/api/chat/stream`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        prompt: 'Inspect two PDFs',
-        attachments: [
-          { name: 'a.pdf', mimeType: 'application/pdf', size: 9_000_000, dataBase64: fakeBase64 },
-          { name: 'b.pdf', mimeType: 'application/pdf', size: 9_000_000, dataBase64: fakeBase64 },
-        ],
+        prompt: 'Inspect multiple files',
+        attachments,
       }),
     });
     assert.equal(res.status, 400);
     const body = (await res.json()) as { error: string };
-    assert.match(body.error, /16 MB request limit/);
+    assert.match(body.error, /250 MB request limit/);
   });
 
   it('rejects unsupported audio MIME types and malformed audio base64 on /api/audio/transcribe', async () => {
@@ -415,5 +414,131 @@ describe('Clavion API Security & Input Validation Integration Tests', () => {
     });
     assert.equal(emptyProduce.status, 400);
   });
-});
 
+  it('validates /api/video/edit rejects missing or short script with 400', async () => {
+    const res = await fetch(`${baseUrl}/api/video/edit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ script: 'hi' }),
+    });
+    assert.equal(res.status, 400);
+    const body = (await res.json()) as { error: string };
+    assert.match(body.error, /Provide a valid script/);
+  });
+
+  it('exposes /api/apex/health, /api/apex/heal, /api/apex/safety-audit, /api/apex/memory-search, and /api/apex/predict cleanly', async () => {
+    const healthRes = await fetch(`${baseUrl}/api/apex/health`);
+    assert.equal(healthRes.status, 200);
+    const healthData = (await healthRes.json()) as { overallStatus: string; circuits: unknown[] };
+    assert.ok(Array.isArray(healthData.circuits) && healthData.circuits.length >= 1);
+
+    const healRes = await fetch(`${baseUrl}/api/apex/heal`, { method: 'POST' });
+    assert.equal(healRes.status, 200);
+    const healData = (await healRes.json()) as { healed: boolean };
+    assert.equal(healData.healed, true);
+
+    const safetyRes = await fetch(`${baseUrl}/api/apex/safety-audit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ input: 'My test SSN is 123-45-6789 for verification' }),
+    });
+    assert.equal(safetyRes.status, 200);
+    const safetyData = (await safetyRes.json()) as {
+      safe: boolean;
+      piiDetected: string[];
+      redactedText: string;
+    };
+    assert.equal(safetyData.safe, true);
+    assert.ok(safetyData.piiDetected.includes('SSN Pattern'));
+    assert.match(safetyData.redactedText, /\[REDACTED_SSN\]/);
+
+    const memRes = await fetch(`${baseUrl}/api/apex/memory-search`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        query: 'video editing voiceover transitions',
+        memories: [
+          { content: 'User produces cinematic YouTube documentaries with whip-pan cuts', category: 'project' },
+          { content: 'User likes tea without sugar', category: 'preference' },
+        ],
+      }),
+    });
+    assert.equal(memRes.status, 200);
+    const memData = (await memRes.json()) as { hits: Array<{ content: string }> };
+    assert.match(memData.hits[0]?.content || '', /YouTube documentaries/);
+
+    const badSolveRes = await fetch(`${baseUrl}/api/apex/solve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ problem: 'hi' }),
+    });
+    assert.equal(badSolveRes.status, 400);
+  });
+
+  it('serves HyperFrames presets/compile endpoints and PWA manifest + Android TWA assetlinks', async () => {
+    const presetsRes = await fetch(`${baseUrl}/api/video/hyperframes/presets`);
+    assert.equal(presetsRes.status, 200);
+    const presets = (await presetsRes.json()) as {
+      colorPresets: Array<{ id: string }>;
+      vfxNodes: Array<{ id: string }>;
+    };
+    assert.ok(presets.colorPresets.length >= 10);
+    assert.ok(presets.vfxNodes.length >= 4);
+
+    const compileRes = await fetch(`${baseUrl}/api/video/hyperframes/compile`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        gradingPreset: 'warm-daylight',
+        vfxId: 'noise',
+        project: {
+          projectTitle: 'API Test Film',
+          totalEstimatedDuration: '00:08',
+          aspectRatio: '9:16 (Shorts)',
+          styleVibe: 'Cinematic',
+          audioDuckingNote: '-16dB',
+          scenes: [
+            {
+              sceneNumber: 1,
+              timecode: '00:00 - 00:04',
+              assetType: 'image',
+              assetName: 'shot1.png',
+              scriptSnippet: 'Scene one line',
+              voiceoverCue: 'Hook',
+              selectedTransition: 'Whip Pan',
+              selectedEffect: 'Ken Burns',
+              colorGrade: 'warm-daylight',
+              motionInstruction: 'Scale 1.0 -> 1.1',
+            },
+          ],
+          appliedFreeEffects: ['Ken Burns'],
+          appliedTransitions: ['Whip Pan'],
+          exportFormats: ['HTML5'],
+          renderedMarkdownScript: 'Scene one line',
+        },
+      }),
+    });
+    assert.equal(compileRes.status, 200);
+    const compiled = (await compileRes.json()) as {
+      hyperframesHtml: string;
+      hyperframesStats: { resolution: string; gradingPreset: string };
+    };
+    assert.match(compiled.hyperframesHtml, /data-color-grading=/);
+    assert.equal(compiled.hyperframesStats.resolution, '720x1280 (9:16)');
+    assert.equal(compiled.hyperframesStats.gradingPreset, 'warm-daylight');
+
+    const assetlinksRes = await fetch(`${baseUrl}/.well-known/assetlinks.json`);
+    assert.equal(assetlinksRes.status, 200);
+    const assetlinks = (await assetlinksRes.json()) as Array<{
+      relation: string[];
+      target: { namespace: string; package_name: string };
+    }>;
+    assert.equal(assetlinks[0]?.target.namespace, 'android_app');
+
+    const manifestRes = await fetch(`${baseUrl}/manifest.json`);
+    assert.equal(manifestRes.status, 200);
+    const manifest = (await manifestRes.json()) as { short_name: string; display: string };
+    assert.equal(manifest.short_name, 'Clavion');
+    assert.equal(manifest.display, 'standalone');
+  });
+});

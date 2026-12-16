@@ -2,9 +2,11 @@ import crypto from 'crypto';
 import express, { type Request, type Response } from 'express';
 import { ThinkingLevel, Type } from '@google/genai';
 import type {
+  ApexMetaRule,
   AttachmentPayload,
   DecisionAuditResult,
   IntelligenceMode,
+  MemoryCategory,
   RecentThreadContext,
   StreamEvent,
   ToolPreset,
@@ -41,6 +43,20 @@ import {
 } from '../ai/youtube.ts';
 import { produceAiVideoEditProject } from '../ai/videoEditor.ts';
 import {
+  compileProjectToHyperframesHtml,
+  getHyperframesCatalog,
+} from '../ai/hyperframesCompiler.ts';
+import {
+  auditContentSafety,
+  extractMetaLearningLesson,
+  generateSyntheticDataset,
+  getApexHealthSnapshot,
+  healAllCircuits,
+  predictNextUserNeeds,
+  rankMemoriesWithVectorNetwork,
+  runNextGenDagSolve,
+} from '../ai/apexCore.ts';
+import {
   getClientIp,
   requireAuthenticatedUser,
   resolveOptionalUser,
@@ -73,9 +89,9 @@ const ALLOWED_ATTACHMENT_MIMES = new Set<string>([
   'application/pdf',
 ]);
 
-const MAX_ATTACHMENTS = 5;
-const MAX_SINGLE_FILE_BYTES = 12 * 1024 * 1024;
-const MAX_TOTAL_BINARY_BYTES = 16 * 1024 * 1024;
+const MAX_ATTACHMENTS = 50;
+const MAX_SINGLE_FILE_BYTES = 25 * 1024 * 1024;
+const MAX_TOTAL_BINARY_BYTES = 250 * 1024 * 1024;
 const BASE64_PATTERN = /^[A-Za-z0-9+/=\s]+$/;
 
 // Bounded sliding-window in-memory rate limiter per IP
@@ -326,23 +342,24 @@ function validateAttachments(raw: unknown): {
         return { attachments: [], error: `${att.name} has invalid binary encoding.` };
       }
       const approxBytes = Math.floor((compactBase64.length * 3) / 4);
+      const effectiveBytes = Math.max(approxBytes, typeof att.size === 'number' ? att.size : 0);
       if (
-        approxBytes > MAX_SINGLE_FILE_BYTES ||
+        effectiveBytes > MAX_SINGLE_FILE_BYTES ||
         (typeof att.size === 'number' && att.size > MAX_SINGLE_FILE_BYTES)
       ) {
-        return { attachments: [], error: `${att.name} exceeds the 12 MB file size limit.` };
+        return { attachments: [], error: `${att.name} exceeds the 25 MB file size limit.` };
       }
-      totalBinaryBytes += approxBytes;
+      totalBinaryBytes += effectiveBytes;
       if (totalBinaryBytes > MAX_TOTAL_BINARY_BYTES) {
         return {
           attachments: [],
-          error: 'Combined binary attachments exceed the 16 MB request limit.',
+          error: 'Combined binary attachments exceed the 250 MB request limit.',
         };
       }
       validated.push({
         name: att.name.trim().slice(0, 200),
         mimeType: cleanMime,
-        size: approxBytes,
+        size: effectiveBytes,
         dataBase64: compactBase64,
       });
       continue;
@@ -422,6 +439,9 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
     userLocation?: unknown;
     thinkingOverride?: unknown;
     youtubeChannelContext?: unknown;
+    metaRules?: unknown;
+    sensorContext?: unknown;
+    activePlugins?: unknown;
   };
 
   if (typeof body.prompt !== 'string' || !body.prompt.trim()) {
@@ -563,6 +583,41 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
     }
   }
 
+  const metaRules: ApexMetaRule[] = Array.isArray(body.metaRules)
+    ? body.metaRules
+        .filter(
+          (r): r is ApexMetaRule =>
+            Boolean(r) &&
+            typeof r === 'object' &&
+            typeof (r as ApexMetaRule).lesson === 'string' &&
+            (r as ApexMetaRule).lesson.trim().length >= 6,
+        )
+        .slice(0, 12)
+    : [];
+
+  const sensorContext =
+    body.sensorContext && typeof body.sensorContext === 'object' && !Array.isArray(body.sensorContext)
+      ? (body.sensorContext as Record<string, unknown>)
+      : undefined;
+
+  const activePlugins = Array.isArray(body.activePlugins)
+    ? body.activePlugins
+        .filter(
+          (p): p is { id: string; name: string; directive: string } =>
+            Boolean(p) &&
+            typeof p === 'object' &&
+            typeof (p as { id?: unknown }).id === 'string' &&
+            typeof (p as { name?: unknown }).name === 'string' &&
+            typeof (p as { directive?: unknown }).directive === 'string',
+        )
+        .map((p) => ({
+          id: p.id.trim().slice(0, 64),
+          name: p.name.trim().slice(0, 80),
+          directive: p.directive.trim().slice(0, 320),
+        }))
+        .slice(0, 30)
+    : undefined;
+
   const exec = await prepareAiExecution(req, CLAVION_MODELS.primary, mode);
   if (!exec.allowed) {
     res.status(exec.statusCode).json({ error: exec.error });
@@ -621,6 +676,9 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
         userLocation,
         thinkingOverride,
         youtubeChannelContext,
+        metaRules,
+        sensorContext,
+        activePlugins,
         signal: abortController.signal,
         onTelemetry: (telemetry) => {
           telemetryPersisted = true;
@@ -2833,6 +2891,8 @@ router.post('/video/edit', async (req: Request, res: Response) => {
     videos?: unknown;
     aspectRatio?: unknown;
     styleVibe?: unknown;
+    gradingPreset?: unknown;
+    vfxId?: unknown;
   };
 
   if (typeof body.script !== 'string' || body.script.trim().length < 5 || body.script.length > 20000) {
@@ -2845,13 +2905,15 @@ router.post('/video/edit', async (req: Request, res: Response) => {
   const instructions = typeof body.instructions === 'string' ? body.instructions.trim().slice(0, 1500) : '';
   const aspectRatio = typeof body.aspectRatio === 'string' ? body.aspectRatio.trim().slice(0, 60) : '16:9';
   const styleVibe = typeof body.styleVibe === 'string' ? body.styleVibe.trim().slice(0, 100) : 'Cinematic High-Retention';
+  const gradingPreset = typeof body.gradingPreset === 'string' ? body.gradingPreset.trim().slice(0, 60) : undefined;
+  const vfxId = typeof body.vfxId === 'string' ? body.vfxId.trim().slice(0, 60) : undefined;
 
   const images = Array.isArray(body.images)
     ? body.images.map((img: any) => ({
         name: String(img?.name || 'Image').slice(0, 120),
         url: typeof img?.url === 'string' ? img.url.slice(0, 400) : undefined,
         description: typeof img?.description === 'string' ? img.description.slice(0, 200) : undefined,
-      })).slice(0, 30)
+      })).slice(0, 50)
     : [];
 
   const videos = Array.isArray(body.videos)
@@ -2859,7 +2921,7 @@ router.post('/video/edit', async (req: Request, res: Response) => {
         name: String(vid?.name || 'Video Clip').slice(0, 120),
         url: typeof vid?.url === 'string' ? vid.url.slice(0, 400) : undefined,
         durationSec: typeof vid?.durationSec === 'number' ? vid.durationSec : undefined,
-      })).slice(0, 20)
+      })).slice(0, 50)
     : [];
 
   const exec = await prepareAiExecution(req, CLAVION_MODELS.primary, 'video_edit');
@@ -2885,6 +2947,8 @@ router.post('/video/edit', async (req: Request, res: Response) => {
       videos,
       aspectRatio,
       styleVibe,
+      gradingPreset,
+      vfxId,
     });
     modelUsed = result.modelUsed;
 
@@ -2926,5 +2990,205 @@ router.post('/video/edit', async (req: Request, res: Response) => {
   }
 });
 
-export default router;
+router.get('/video/hyperframes/presets', (_req: Request, res: Response) => {
+  res.json(getHyperframesCatalog());
+});
 
+router.post('/video/hyperframes/compile', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 30, 60_000)) {
+    res.status(429).json({ error: 'Too many HyperFrames compile requests.' });
+    return;
+  }
+  const { project, gradingPreset, vfxId } = (req.body || {}) as {
+    project?: any;
+    gradingPreset?: unknown;
+    vfxId?: unknown;
+  };
+  if (!project || typeof project !== 'object' || !Array.isArray(project.scenes)) {
+    res.status(400).json({ error: 'Valid video editing project with scenes array is required.' });
+    return;
+  }
+  try {
+    const compiled = await compileProjectToHyperframesHtml(project, {
+      gradingPreset: typeof gradingPreset === 'string' ? gradingPreset.trim().slice(0, 60) : undefined,
+      vfxId: typeof vfxId === 'string' && vfxId.trim() ? vfxId.trim().slice(0, 60) : undefined,
+    });
+    res.json({
+      hyperframesHtml: compiled.html,
+      hyperframesStats: compiled.stats,
+    });
+  } catch (error) {
+    res.status(500).json({
+      error: error instanceof Error ? error.message : 'Failed to compile HyperFrames composition.',
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 14. Clavion 8-Pillar Apex Core Endpoints (/api/apex/*)
+// ---------------------------------------------------------------------------
+router.get('/apex/health', (_req: Request, res: Response) => {
+  res.json(getApexHealthSnapshot());
+});
+
+router.post('/apex/heal', (_req: Request, res: Response) => {
+  const circuits = healAllCircuits();
+  res.json({ healed: true, circuits, snapshot: getApexHealthSnapshot() });
+});
+
+router.post('/apex/solve', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 15, 60_000)) {
+    res.status(429).json({ error: 'Too many Next-Gen DAG solve requests. Please wait briefly.' });
+    return;
+  }
+  const { problem, context } = (req.body || {}) as { problem?: unknown; context?: unknown };
+  if (typeof problem !== 'string' || problem.trim().length < 6) {
+    res.status(400).json({ error: 'Provide a clear problem statement (at least 6 characters).' });
+    return;
+  }
+  const exec = await prepareAiExecution(req, CLAVION_MODELS.primary, 'apex_dag_solve');
+  if (!exec.allowed) {
+    res.status(exec.statusCode).json({ error: exec.error });
+    return;
+  }
+  try {
+    const result = await runNextGenDagSolve({
+      problem: problem.trim(),
+      context: typeof context === 'string' ? context.trim() : undefined,
+    });
+    res.json(result);
+  } catch (error) {
+    const formatted = formatGeminiError(error);
+    res.status(formatted.status).json({ error: formatted.message });
+  }
+});
+
+router.post('/apex/synthetic', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 12, 60_000)) {
+    res.status(429).json({ error: 'Too many synthetic data generation requests.' });
+    return;
+  }
+  const { domain, count, difficulty } = (req.body || {}) as {
+    domain?: unknown;
+    count?: unknown;
+    difficulty?: unknown;
+  };
+  if (typeof domain !== 'string' || domain.trim().length < 3) {
+    res.status(400).json({ error: 'Provide a valid domain or task description.' });
+    return;
+  }
+  const tier =
+    difficulty === 'hard' || difficulty === 'adversarial' ? difficulty : 'standard';
+  const exec = await prepareAiExecution(req, CLAVION_MODELS.primary, 'apex_synthetic');
+  if (!exec.allowed) {
+    res.status(exec.statusCode).json({ error: exec.error });
+    return;
+  }
+  try {
+    const result = await generateSyntheticDataset({
+      domain: domain.trim(),
+      count: typeof count === 'number' ? count : 5,
+      difficulty: tier,
+    });
+    res.json(result);
+  } catch (error) {
+    const formatted = formatGeminiError(error);
+    res.status(formatted.status).json({ error: formatted.message });
+  }
+});
+
+router.post('/apex/memory-search', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 30, 60_000)) {
+    res.status(429).json({ error: 'Too many vector memory search requests.' });
+    return;
+  }
+  const { query, memories } = (req.body || {}) as {
+    query?: unknown;
+    memories?: unknown;
+  };
+  if (typeof query !== 'string' || !query.trim()) {
+    res.status(400).json({ error: 'Search query is required.' });
+    return;
+  }
+  const parsedMems: Array<{ content: string; category: MemoryCategory }> = Array.isArray(memories)
+    ? memories
+        .filter(
+          (m): m is { content: string; category: MemoryCategory } =>
+            Boolean(m) &&
+            typeof m === 'object' &&
+            typeof (m as { content?: unknown }).content === 'string',
+        )
+        .slice(0, 40)
+    : [];
+  const hits = await rankMemoriesWithVectorNetwork(query.trim(), parsedMems, 10);
+  res.json({ hits });
+});
+
+router.post('/apex/predict', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 25, 60_000)) {
+    res.status(429).json({ error: 'Too many predictive synthesis requests.' });
+    return;
+  }
+  const { recentTurns, activeYoutubeContext } = (req.body || {}) as {
+    recentTurns?: unknown;
+    activeYoutubeContext?: unknown;
+  };
+  const cleanTurns = Array.isArray(recentTurns)
+    ? recentTurns
+        .filter(
+          (t): t is { role: 'user' | 'assistant'; content: string } =>
+            Boolean(t) &&
+            typeof t === 'object' &&
+            ((t as { role?: unknown }).role === 'user' || (t as { role?: unknown }).role === 'assistant') &&
+            typeof (t as { content?: unknown }).content === 'string',
+        )
+        .slice(-6)
+    : [];
+
+  const prediction = await predictNextUserNeeds({
+    recentTurns: cleanTurns,
+    activeYoutubeContext:
+      activeYoutubeContext && typeof activeYoutubeContext === 'object'
+        ? (activeYoutubeContext as YouTubeAssistantContext)
+        : undefined,
+  });
+  res.json(prediction);
+});
+
+router.post('/apex/safety-audit', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 25, 60_000)) {
+    res.status(429).json({ error: 'Too many safety audit requests.' });
+    return;
+  }
+  const { input, deepCheck } = (req.body || {}) as { input?: unknown; deepCheck?: unknown };
+  if (typeof input !== 'string' || !input.trim()) {
+    res.status(400).json({ error: 'Text input is required for autonomous safety auditing.' });
+    return;
+  }
+  const report = await auditContentSafety(input, { useDeepPolicyCheck: Boolean(deepCheck) });
+  res.json(report);
+});
+
+router.post('/apex/meta-learn', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 25, 60_000)) {
+    res.status(429).json({ error: 'Too many meta-learning requests.' });
+    return;
+  }
+  const { prompt, previousAnswer, feedbackNote } = (req.body || {}) as {
+    prompt?: unknown;
+    previousAnswer?: unknown;
+    feedbackNote?: unknown;
+  };
+  if (typeof prompt !== 'string' || !prompt.trim() || typeof feedbackNote !== 'string' || !feedbackNote.trim()) {
+    res.status(400).json({ error: 'Prompt and feedbackNote are required to extract a meta-learning rule.' });
+    return;
+  }
+  const rule = await extractMetaLearningLesson({
+    prompt: prompt.trim(),
+    previousAnswer: typeof previousAnswer === 'string' ? previousAnswer : undefined,
+    feedbackNote: feedbackNote.trim(),
+  });
+  res.json(rule);
+});
+
+export default router;
