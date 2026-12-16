@@ -6,7 +6,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { attachLiveWebSocketServer } from './server/ai/live.ts';
 import adminRouter from './server/routes/admin.ts';
-import apiRouter from './server/routes/api.ts';
+import apiRouter, { handleApkDownloadRequest } from './server/routes/api.ts';
 import paymentsRouter from './server/routes/payments.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -119,12 +119,18 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
     });
   });
 
+  app.get('/downloads/clavion-ai.apk', handleApkDownloadRequest);
+
   app.use('/api/admin', adminRouter);
   app.use('/api/payments', paymentsRouter);
   app.use('/api', apiRouter);
 
   // Clean JSON errors for malformed JSON or oversized payloads on API routes
   app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
     if (!req.path.startsWith('/api')) {
       next(err);
       return;
@@ -215,15 +221,44 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
 const isDirectExecution =
   process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename);
 
+function resolveListenPort(): number {
+  const portFlagIdx = process.argv.indexOf('--port');
+  if (portFlagIdx !== -1 && process.argv[portFlagIdx + 1]) {
+    const parsed = Number(process.argv[portFlagIdx + 1]);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  const envPort = Number(process.env.PORT || 3000);
+  return Number.isFinite(envPort) && envPort > 0 ? envPort : 3000;
+}
+
 if (isDirectExecution) {
-  const port = Number(process.env.PORT || 3000);
+  process.on('unhandledRejection', (reason) => {
+    console.error('Unhandled Promise Rejection in Clavion AI server:', reason);
+  });
+
+  process.on('uncaughtException', (err) => {
+    console.error('Uncaught Exception in Clavion AI server:', err);
+  });
+
+  const port = resolveListenPort();
   createClavionApp()
     .then((app) => {
       const server = http.createServer(app);
       attachLiveWebSocketServer(server);
+      server.on('error', (err) => {
+        console.error('HTTP server error:', err);
+        process.exit(1);
+      });
       server.listen(port, '0.0.0.0', () => {
         console.log(`Clavion AI server listening on http://0.0.0.0:${port}`);
       });
+
+      const shutdown = () => {
+        server.close(() => process.exit(0));
+        setTimeout(() => process.exit(0), 2500).unref();
+      };
+      process.on('SIGTERM', shutdown);
+      process.on('SIGINT', shutdown);
     })
     .catch((err) => {
       console.error('Failed to start Clavion AI server:', err);

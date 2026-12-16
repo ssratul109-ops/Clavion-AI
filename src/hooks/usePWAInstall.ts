@@ -159,3 +159,82 @@ export function usePWAInstall() {
     install,
   };
 }
+
+export interface PublicApkStatus {
+  available: boolean;
+  source: 'uploaded' | 'bundled' | 'external_url' | 'none';
+  downloadUrl: string | null;
+  fileName: string;
+  fileSizeBytes: number | null;
+  loading: boolean;
+}
+
+const DEFAULT_APK_STATUS: PublicApkStatus = {
+  available: false,
+  source: 'none',
+  downloadUrl: null,
+  fileName: 'Clavion-AI.apk',
+  fileSizeBytes: null,
+  loading: true,
+};
+
+let cachedApkStatus: PublicApkStatus | null = null;
+let inflightApkRequest: Promise<PublicApkStatus> | null = null;
+
+async function fetchPublicApkStatusOnce(force = false): Promise<PublicApkStatus> {
+  if (!force && cachedApkStatus && !cachedApkStatus.loading) {
+    return cachedApkStatus;
+  }
+  if (!force && inflightApkRequest) {
+    return inflightApkRequest;
+  }
+  inflightApkRequest = fetch('/api/app/apk-status', { cache: 'no-store' })
+    .then(async (res) => {
+      if (!res.ok) throw new Error('apk-status unavailable');
+      const data = (await res.json()) as Partial<PublicApkStatus>;
+      const resolved: PublicApkStatus = {
+        available: Boolean(data.available && data.downloadUrl),
+        source: data.source || 'none',
+        downloadUrl: data.downloadUrl || null,
+        fileName: data.fileName || 'Clavion-AI.apk',
+        fileSizeBytes: typeof data.fileSizeBytes === 'number' ? data.fileSizeBytes : null,
+        loading: false,
+      };
+      cachedApkStatus = resolved;
+      return resolved;
+    })
+    .catch(() => {
+      const fallback: PublicApkStatus = { ...DEFAULT_APK_STATUS, loading: false };
+      cachedApkStatus = fallback;
+      return fallback;
+    })
+    .finally(() => {
+      inflightApkRequest = null;
+    });
+  return inflightApkRequest;
+}
+
+export function useApkStatus(): PublicApkStatus {
+  const [status, setStatus] = useState<PublicApkStatus>(() => cachedApkStatus ?? DEFAULT_APK_STATUS);
+
+  useEffect(() => {
+    let active = true;
+    void fetchPublicApkStatusOnce(false).then((next) => {
+      if (active) setStatus(next);
+    });
+
+    const handleRefresh = () => {
+      void fetchPublicApkStatusOnce(true).then((next) => {
+        if (active) setStatus(next);
+      });
+    };
+
+    window.addEventListener('clavion:apk-updated', handleRefresh);
+    return () => {
+      active = false;
+      window.removeEventListener('clavion:apk-updated', handleRefresh);
+    };
+  }, []);
+
+  return status;
+}

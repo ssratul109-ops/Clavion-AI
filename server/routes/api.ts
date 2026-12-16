@@ -57,6 +57,11 @@ import {
   runNextGenDagSolve,
 } from '../ai/apexCore.ts';
 import {
+  getApkDistributionStatus,
+  getConfiguredExternalApkUrl,
+  resolveLocalApkFilePath,
+} from '../store/apkDistribution.ts';
+import {
   getClientIp,
   requireAuthenticatedUser,
   resolveOptionalUser,
@@ -3190,5 +3195,33 @@ router.post('/apex/meta-learn', async (req: Request, res: Response) => {
   });
   res.json(rule);
 });
+
+export function handleApkDownloadRequest(_req: Request, res: Response): void {
+  const localApk = resolveLocalApkFilePath();
+  if (localApk) {
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', 'attachment; filename="Clavion-AI.apk"');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(localApk.filePath);
+    return;
+  }
+
+  const externalUrl = getConfiguredExternalApkUrl();
+  if (externalUrl) {
+    res.redirect(302, externalUrl);
+    return;
+  }
+
+  res.status(404).json({
+    error: 'Clavion-AI.apk has not been published by the site owner yet.',
+  });
+}
+
+router.get('/app/apk-status', (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-cache');
+  res.json(getApkDistributionStatus());
+});
+
+router.get('/app/download-apk', handleApkDownloadRequest);
 
 export default router;

@@ -1,8 +1,10 @@
-import { Check, Download, RefreshCw, Shield, X } from 'lucide-react';
+import { Check, Download, RefreshCw, Shield, Smartphone, Trash2, Upload, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import {
   assignSubscription,
+  deleteAdminUploadedApk,
   downloadAuthorizedFile,
+  fetchAdminApkStatus,
   fetchAdminSettings,
   fetchAuditLogs,
   fetchFinanceReport,
@@ -13,8 +15,11 @@ import {
   grantAdminRole,
   revokeAdminRole,
   saveSubscriptionPlan,
+  setAdminApkDownloadUrl,
   triggerFirestoreSync,
   updateAdminSetting,
+  uploadAdminApkFile,
+  type AdminApkDistributionStatus,
 } from '../lib/adminApi';
 import type {
   AdminAuditLogRecord,
@@ -876,18 +881,94 @@ export function SettingsTab() {
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   const [syncConfirm, setSyncConfirm] = useState(false);
   const [syncResult, setSyncResult] = useState<string | null>(null);
+  const [apkStatus, setApkStatus] = useState<AdminApkDistributionStatus | null>(null);
+  const [apkUrlDraft, setApkUrlDraft] = useState('');
+  const [apkBusy, setApkBusy] = useState(false);
+  const [apkFeedback, setApkFeedback] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
-    const res = await fetchAdminSettings();
+    const [res, apkRes] = await Promise.all([fetchAdminSettings(), fetchAdminApkStatus()]);
     setData(res);
+    setApkStatus(apkRes);
     const map: Record<string, string> = {};
     for (const c of res.config) map[c.key] = c.value;
     setDrafts(map);
+    setApkUrlDraft(map.android_apk_download_url || apkRes.externalUrl || '');
   }, []);
 
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  const handleUploadApkFile = async (file: File | undefined) => {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.apk')) {
+      setApkFeedback('Please choose a valid .apk file downloaded from PWABuilder or Bubblewrap.');
+      return;
+    }
+    setApkBusy(true);
+    setApkFeedback(null);
+    try {
+      const base64Data = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Failed to read .apk file'));
+        reader.readAsDataURL(file);
+      });
+      const res = await uploadAdminApkFile(
+        file.name,
+        base64Data,
+        `Published ${file.name} for all Clavion website visitors`,
+      );
+      setApkStatus(res.status);
+      window.dispatchEvent(new Event('clavion:apk-updated'));
+      setApkFeedback(
+        `Uploaded ${file.name} (${((res.status.fileSizeBytes || 0) / (1024 * 1024)).toFixed(2)} MB). Every website visitor now sees a 1-click Download APK button!`,
+      );
+    } catch (err) {
+      setApkFeedback(err instanceof Error ? err.message : 'APK upload failed.');
+    } finally {
+      setApkBusy(false);
+    }
+  };
+
+  const handleSaveApkUrl = async () => {
+    setApkBusy(true);
+    setApkFeedback(null);
+    try {
+      const res = await setAdminApkDownloadUrl(
+        apkUrlDraft.trim(),
+        apkUrlDraft.trim() ? 'Set public Android APK release download URL' : 'Cleared external APK URL',
+      );
+      setApkStatus(res.status);
+      window.dispatchEvent(new Event('clavion:apk-updated'));
+      setApkFeedback(
+        apkUrlDraft.trim()
+          ? 'Saved public APK download link! Every website visitor can now download Clavion-AI.apk directly.'
+          : 'Cleared external APK download link.',
+      );
+      await reload();
+    } catch (err) {
+      setApkFeedback(err instanceof Error ? err.message : 'Unable to save APK download URL.');
+    } finally {
+      setApkBusy(false);
+    }
+  };
+
+  const handleDeleteUploadedApk = async () => {
+    setApkBusy(true);
+    setApkFeedback(null);
+    try {
+      const res = await deleteAdminUploadedApk('Removed uploaded Clavion-AI.apk from server disk');
+      setApkStatus(res.status);
+      window.dispatchEvent(new Event('clavion:apk-updated'));
+      setApkFeedback('Removed server-uploaded APK.');
+    } catch (err) {
+      setApkFeedback(err instanceof Error ? err.message : 'Unable to delete uploaded APK.');
+    } finally {
+      setApkBusy(false);
+    }
+  };
 
   if (!data) {
     return <div className="text-xs text-[var(--clavion-ink-muted)] py-8">Loading system configuration…</div>;
@@ -895,6 +976,110 @@ export function SettingsTab() {
 
   return (
     <div className="space-y-6">
+      <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-3 text-xs">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <Smartphone className="w-4 h-4 text-[var(--clavion-accent-ink)]" />
+              <h3 className="font-display text-sm font-semibold text-[var(--clavion-ink)]">
+                Public Android App (.APK) Distribution for All Visitors
+              </h3>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                  apkStatus?.available
+                    ? 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30'
+                    : 'bg-amber-500/15 text-amber-500 border border-amber-500/30'
+                }`}
+              >
+                {apkStatus?.available ? `LIVE (${apkStatus.source})` : 'NOT PUBLISHED YET'}
+              </span>
+            </div>
+            <p className="text-[var(--clavion-ink-muted)] mt-1 leading-relaxed">
+              Publish your signed <code className="font-mono-code">Clavion-AI.apk</code> once so every visitor on your website gets a 1-click{' '}
+              <strong>Download Android App (.APK)</strong> button without needing developer tools.
+            </p>
+          </div>
+          {apkStatus?.available && apkStatus.downloadUrl && (
+            <a
+              href={apkStatus.downloadUrl}
+              download="Clavion-AI.apk"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)]"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Test Download APK</span>
+            </a>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-1">
+          <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] p-3 space-y-2">
+            <div className="font-semibold text-[var(--clavion-ink)]">Option A: Direct Upload .APK File (Instant)</div>
+            <p className="text-[11px] text-[var(--clavion-ink-muted)]">
+              Upload the signed <code className="font-mono-code">.apk</code> file you got from PWABuilder. Works immediately for all visitors on this server.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] font-medium cursor-pointer">
+                <Upload className="w-3.5 h-3.5" />
+                <span>{apkBusy ? 'Uploading…' : 'Upload Clavion-AI.apk'}</span>
+                <input
+                  type="file"
+                  accept=".apk,application/vnd.android.package-archive"
+                  disabled={apkBusy}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    void handleUploadApkFile(file);
+                  }}
+                  className="hidden"
+                />
+              </label>
+              {apkStatus?.source === 'uploaded' && (
+                <button
+                  type="button"
+                  disabled={apkBusy}
+                  onClick={() => void handleDeleteUploadedApk()}
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-[var(--clavion-border)] hover:text-rose-500 text-[var(--clavion-ink-muted)] cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Remove</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] p-3 space-y-2">
+            <div className="font-semibold text-[var(--clavion-ink)]">Option B: Permanent Release URL (Recommended for Render)</div>
+            <p className="text-[11px] text-[var(--clavion-ink-muted)]">
+              Host your <code className="font-mono-code">.apk</code> on GitHub Releases (or commit to{' '}
+              <code className="font-mono-code">public/downloads/clavion-ai.apk</code>) and paste the direct URL below so it survives every redeploy.
+            </p>
+            <div className="flex items-center gap-2">
+              <input
+                type="url"
+                value={apkUrlDraft}
+                onChange={(e) => setApkUrlDraft(e.target.value)}
+                placeholder="https://github.com/.../releases/download/v1.0/Clavion-AI.apk"
+                className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface)] font-mono-code text-xs"
+              />
+              <button
+                type="button"
+                disabled={apkBusy}
+                onClick={() => void handleSaveApkUrl()}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--clavion-accent)] text-[var(--clavion-accent-contrast)] font-medium cursor-pointer shrink-0"
+              >
+                <Check className="w-3.5 h-3.5" /> Save URL
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {apkFeedback && (
+          <div className="rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface-subtle)] px-3 py-2 text-[var(--clavion-ink)]">
+            {apkFeedback}
+          </div>
+        )}
+      </div>
+
       <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-3 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>

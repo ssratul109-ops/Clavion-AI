@@ -1,6 +1,8 @@
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Download,
   ExternalLink,
@@ -13,7 +15,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { usePWAInstall } from '../hooks/usePWAInstall';
+import { useApkStatus, usePWAInstall, type PublicApkStatus } from '../hooks/usePWAInstall';
 import {
   buildPwabuilderUrl,
   downloadAndroidApkKitZip,
@@ -26,6 +28,12 @@ interface PWAInstallButtonProps {
 }
 
 const BANNER_DISMISSED_KEY = 'clavion_pwa_banner_dismissed_v2';
+
+function formatApkSize(bytes: number | null): string | null {
+  if (!bytes || bytes <= 0) return null;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
 
 export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) {
   const {
@@ -40,6 +48,7 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
     androidChromeIntentUrl,
     install,
   } = usePWAInstall();
+  const apkStatus = useApkStatus();
   const [showGuideModal, setShowGuideModal] = useState(false);
   const [initialModalTab, setInitialModalTab] = useState<'install' | 'apk'>('install');
   const [bannerDismissed, setBannerDismissed] = useState(() => {
@@ -54,12 +63,13 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
     return null;
   }
 
-  const handleAction = async (defaultTab: 'install' | 'apk' = 'install') => {
-    if (defaultTab === 'install' && isInstallable) {
+  const handleAction = async (defaultTab?: 'install' | 'apk') => {
+    const resolvedTab = defaultTab ?? (isAndroid && apkStatus.available ? 'apk' : 'install');
+    if (resolvedTab === 'install' && isInstallable) {
       const accepted = await install();
       if (accepted) return;
     }
-    setInitialModalTab(defaultTab);
+    setInitialModalTab(resolvedTab);
     setShowGuideModal(true);
   };
 
@@ -73,9 +83,11 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
   };
 
   if (variant === 'banner') {
-    const needsChromeBreakout = isAndroid && (isInIframe || isWebView);
+    const needsChromeBreakout = isAndroid && (isInIframe || isWebView) && !apkStatus.available;
     const shouldShowBanner =
-      !isInstalled && !bannerDismissed && (isInstallable || (isMobile && (isInIframe || isWebView || isIOS || isAndroid)));
+      !isInstalled &&
+      !bannerDismissed &&
+      (isInstallable || apkStatus.available || (isMobile && (isInIframe || isWebView || isIOS || isAndroid)));
     if (!shouldShowBanner) return null;
 
     const currentUrl = typeof window !== 'undefined' ? window.location.href : '/';
@@ -93,21 +105,37 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
               <Smartphone className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
             </div>
             <div className="min-w-0">
-              <div className="font-semibold text-[var(--clavion-ink)] truncate">Clavion Phone App &amp; APK</div>
+              <div className="font-semibold text-[var(--clavion-ink)] truncate">
+                {apkStatus.available ? 'Download Clavion App (.APK)' : 'Clavion Phone App'}
+              </div>
               <div className="text-[11px] text-[var(--clavion-ink-muted)] truncate">
-                {isInstallable
-                  ? 'Tap Install for 1-click home screen app'
-                  : needsChromeBreakout
-                    ? 'Open in Chrome or get Android .APK'
-                    : isIOS
-                      ? 'Add to iPhone Home Screen'
-                      : 'Install PWA or build Android .APK'}
+                {apkStatus.available && isAndroid
+                  ? 'Tap Download APK to install directly on your phone'
+                  : isInstallable
+                    ? 'Tap Install for 1-click home screen app'
+                    : needsChromeBreakout
+                      ? 'Open in Chrome to install app'
+                      : isIOS
+                        ? 'Add to iPhone Home Screen'
+                        : apkStatus.available
+                          ? 'Download Android .APK or install web app'
+                          : 'Install Clavion as a standalone app'}
               </div>
             </div>
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            {isInstallable ? (
+            {apkStatus.available && apkStatus.downloadUrl && isAndroid ? (
+              <a
+                href={apkStatus.downloadUrl}
+                download={apkStatus.fileName}
+                data-testid="banner-direct-apk-btn"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl font-medium bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download APK</span>
+              </a>
+            ) : isInstallable ? (
               <button
                 type="button"
                 onClick={() => void handleAction('install')}
@@ -138,11 +166,11 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
             ) : (
               <button
                 type="button"
-                onClick={() => void handleAction('apk')}
+                onClick={() => void handleAction(apkStatus.available ? 'apk' : 'install')}
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl font-medium bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] transition-colors cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>Get APK</span>
+                <span>{apkStatus.available ? 'Get APK' : 'Get App'}</span>
               </button>
             )}
 
@@ -160,6 +188,9 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
         {showGuideModal && (
           <GuideModal
             initialTab={initialModalTab}
+            apkStatus={apkStatus}
+            isInstallable={isInstallable}
+            onInstallPwa={() => void install()}
             isIOS={isIOS}
             isAndroid={isAndroid}
             isInIframe={isInIframe}
@@ -182,15 +213,29 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
             <span>Clavion Mobile App &amp; Android .APK</span>
           </div>
           <p className="text-xs text-[var(--clavion-ink-muted)] mt-1 leading-relaxed">
-            {isInstalled
-              ? 'Running in installed standalone app mode. You can still export an Android APK kit below.'
-              : isInstallable
-                ? 'Ready for 1-click install or generate a standalone Android .APK file for easy phone sharing.'
-                : 'Install to your home screen or generate & download an Android .APK file using Clavion APK Hub.'}
+            {apkStatus.available
+              ? 'Official Clavion-AI.apk is live! Anyone can download and install it directly on Android, or install instantly via browser.'
+              : isInstalled
+                ? 'Running in installed standalone app mode.'
+                : isInstallable
+                  ? 'Ready for 1-click home screen install on this device.'
+                  : 'Install directly to your phone or desktop home screen, or open the Android .APK section.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-center">
+          {apkStatus.available && apkStatus.downloadUrl ? (
+            <a
+              href={apkStatus.downloadUrl}
+              download={apkStatus.fileName}
+              data-testid="settings-direct-apk-link"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] whitespace-nowrap transition-colors"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Download Android .APK</span>
+            </a>
+          ) : null}
+
           {isInstalled ? (
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]">
               <Check className="w-3.5 h-3.5" />
@@ -200,30 +245,39 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
             <button
               type="button"
               onClick={() => void handleAction('install')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] whitespace-nowrap transition-colors cursor-pointer"
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                apkStatus.available
+                  ? 'border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] hover:border-[var(--clavion-accent)] text-[var(--clavion-ink)]'
+                  : 'bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)]'
+              }`}
             >
               <Download className="w-3.5 h-3.5" />
               <span>{isInstallable ? 'Install App' : isIOS ? 'iOS Setup' : 'Install App'}</span>
             </button>
           )}
 
-          <button
-            type="button"
-            data-testid="settings-apk-hub-btn"
-            onClick={() => {
-              setInitialModalTab('apk');
-              setShowGuideModal(true);
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] hover:border-[var(--clavion-accent)] text-[var(--clavion-ink)] whitespace-nowrap transition-colors cursor-pointer"
-          >
-            <Package className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
-            <span>Download .APK Hub</span>
-          </button>
+          {!apkStatus.available && (
+            <button
+              type="button"
+              data-testid="settings-apk-hub-btn"
+              onClick={() => {
+                setInitialModalTab('apk');
+                setShowGuideModal(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] hover:border-[var(--clavion-accent)] text-[var(--clavion-ink)] whitespace-nowrap transition-colors cursor-pointer"
+            >
+              <Package className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
+              <span>Android .APK</span>
+            </button>
+          )}
         </div>
 
         {showGuideModal && (
           <GuideModal
             initialTab={initialModalTab}
+            apkStatus={apkStatus}
+            isInstallable={isInstallable}
+            onInstallPwa={() => void install()}
             isIOS={isIOS}
             isAndroid={isAndroid}
             isInIframe={isInIframe}
@@ -241,28 +295,38 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
     <>
       <button
         type="button"
-        onClick={() => void handleAction('install')}
+        onClick={() => {
+          setInitialModalTab(apkStatus.available && isAndroid ? 'apk' : 'install');
+          if (!apkStatus.available && isInstallable) {
+            void handleAction('install');
+          } else {
+            setShowGuideModal(true);
+          }
+        }}
         aria-label="Install Clavion mobile app or download Android APK"
-        title={isInstallable ? 'Install Clavion App or Download APK' : 'Get Clavion App / Android APK'}
+        title={apkStatus.available ? 'Download Clavion App (.APK) or Install' : isInstallable ? 'Install Clavion App' : 'Get Clavion App'}
         className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 min-h-[36px] sm:min-h-[38px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
-          isInstallable
+          isInstallable || apkStatus.available
             ? 'border border-[var(--clavion-accent)] bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)]'
             : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]'
         }`}
       >
-        {isInstallable ? (
+        {isInstallable || apkStatus.available ? (
           <Download className="w-3.5 h-3.5 shrink-0" />
         ) : (
           <Smartphone className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
         )}
-        <span className={isInstallable || isMobile ? 'inline' : 'hidden md:inline'}>
-          {isInstallable ? 'Install' : isIOS || isAndroid ? 'Get App' : 'Get App'}
+        <span className={isInstallable || apkStatus.available || isMobile ? 'inline' : 'hidden md:inline'}>
+          {apkStatus.available ? 'Download App' : isInstallable ? 'Install' : 'Get App'}
         </span>
       </button>
 
       {showGuideModal && (
         <GuideModal
           initialTab={initialModalTab}
+          apkStatus={apkStatus}
+          isInstallable={isInstallable}
+          onInstallPwa={() => void install()}
           isIOS={isIOS}
           isAndroid={isAndroid}
           isInIframe={isInIframe}
@@ -278,6 +342,9 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
 
 function GuideModal({
   initialTab = 'install',
+  apkStatus,
+  isInstallable,
+  onInstallPwa,
   isIOS,
   isAndroid,
   isInIframe,
@@ -287,6 +354,9 @@ function GuideModal({
   onClose,
 }: {
   initialTab?: 'install' | 'apk';
+  apkStatus: PublicApkStatus;
+  isInstallable: boolean;
+  onInstallPwa: () => void;
   isIOS: boolean;
   isAndroid: boolean;
   isInIframe: boolean;
@@ -297,6 +367,7 @@ function GuideModal({
 }) {
   const [modalTab, setModalTab] = useState<'install' | 'apk'>(initialTab);
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [showOwnerTools, setShowOwnerTools] = useState(false);
 
   const defaultOrigin = typeof window !== 'undefined' ? window.location.origin : '';
   const appUrl = typeof window !== 'undefined' ? window.location.href : '';
@@ -316,6 +387,7 @@ function GuideModal({
   const safePackageId = sanitizeAndroidPackageId(packageIdInput);
   const pwabuilderHref = buildPwabuilderUrl(publicUrlInput || defaultOrigin);
   const targetLooksPrivate = isAiStudioPrivatePreviewHost(publicUrlInput || defaultOrigin);
+  const sizeLabel = formatApkSize(apkStatus.fileSizeBytes);
 
   const handleCopyUrl = async () => {
     if (!appUrl) return;
@@ -361,7 +433,7 @@ function GuideModal({
         iconsOk,
         message:
           manifestOk && assetLinksOk && iconsOk
-            ? 'Manifest, 512px icons, Service Worker, and Digital Asset Links are all live and ready for APK packaging!'
+            ? 'Manifest, 512px icons, Service Worker, and Digital Asset Links are all live and ready!'
             : 'Some PWA assets could not be verified on this host yet.',
       });
     } finally {
@@ -406,7 +478,7 @@ function GuideModal({
               id="pwa-install-guide-title"
               className="font-display text-base font-semibold text-[var(--clavion-ink)]"
             >
-              Get Clavion Mobile App &amp; .APK
+              Get Clavion App &amp; .APK
             </h3>
           </div>
           <button
@@ -419,7 +491,7 @@ function GuideModal({
           </button>
         </div>
 
-        {/* Mode Switcher: Quick PWA Install vs Android APK Download */}
+        {/* Mode Switcher: Quick Browser Install vs Direct Android APK Download */}
         <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)]">
           <button
             type="button"
@@ -444,18 +516,32 @@ function GuideModal({
             }`}
           >
             <Package className="w-3.5 h-3.5" />
-            <span>Android .APK File</span>
+            <span>Android .APK</span>
+            {apkStatus.available && (
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" title="APK ready for direct download" />
+            )}
           </button>
         </div>
 
         {modalTab === 'install' ? (
           <div className="space-y-4">
+            {isInstallable && (
+              <button
+                type="button"
+                onClick={onInstallPwa}
+                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-semibold bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] transition-colors cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                <span>Install Clavion App Now (1 Tap)</span>
+              </button>
+            )}
+
             {(isInIframe || isWebView) && appUrl && (
               <div className="rounded-xl border border-[var(--clavion-accent)]/40 bg-[var(--clavion-accent-soft)] p-3 space-y-2">
                 <p className="text-xs text-[var(--clavion-ink)] leading-relaxed">
                   {isAndroid
-                    ? 'You are viewing inside an in-app browser or preview frame, which blocks phone installation. Tap below to break out directly into Google Chrome:'
-                    : 'This preview is inside an embedded frame, so the browser hides native installation. Open directly in a browser tab:'}
+                    ? 'You are viewing inside an in-app browser or preview frame. Tap below to open directly in Google Chrome:'
+                    : 'This preview is inside an embedded frame. Open directly in a browser tab to install:'}
                 </p>
                 <a
                   href={isAndroid ? androidChromeIntentUrl : appUrl}
@@ -471,15 +557,7 @@ function GuideModal({
 
             {isProtectedPreviewHost && (
               <div className="rounded-xl border border-[var(--clavion-warning-border)] bg-[var(--clavion-warning-bg)] p-3 text-[11.5px] text-[var(--clavion-warning-ink)] leading-relaxed">
-                <strong>AI Studio Preview Notice:</strong> Private preview links sit behind Google login, which prevents Chrome WebAPK from silently compiling an icon. Publish/Share your app publicly, or switch to the{' '}
-                <button
-                  type="button"
-                  onClick={() => setModalTab('apk')}
-                  className="underline font-semibold cursor-pointer"
-                >
-                  Android .APK File tab
-                </button>{' '}
-                to build a shareable APK for any Android phone.
+                <strong>Preview Notice:</strong> Private preview links sit behind Google login. Use your public site URL so every visitor can install cleanly.
               </div>
             )}
 
@@ -515,6 +593,23 @@ function GuideModal({
               </ol>
             )}
 
+            {apkStatus.available && apkStatus.downloadUrl && (
+              <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-3 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-[var(--clavion-ink)]">Want the Android .APK file?</div>
+                  <div className="text-[11px] text-[var(--clavion-ink-muted)]">Direct download for any Android phone</div>
+                </div>
+                <a
+                  href={apkStatus.downloadUrl}
+                  download={apkStatus.fileName}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download APK</span>
+                </a>
+              </div>
+            )}
+
             {appUrl && (
               <div className="grid grid-cols-2 gap-2 pt-1">
                 <button
@@ -538,135 +633,208 @@ function GuideModal({
                 <button
                   type="button"
                   onClick={() => void handleShareUrl()}
-                  className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-medium bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] transition-colors cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-medium bg-[var(--clavion-surface)] border border-[var(--clavion-border)] hover:border-[var(--clavion-accent)] text-[var(--clavion-ink)] transition-colors cursor-pointer"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Send to Phone</span>
+                  <span>Share Link</span>
                 </button>
               </div>
             )}
           </div>
         ) : (
           <div className="space-y-3.5" data-testid="android-apk-hub">
-            <div className="rounded-xl border border-[var(--clavion-accent)]/35 bg-[var(--clavion-accent-soft)] p-3 text-[11.5px] text-[var(--clavion-ink)] leading-relaxed">
-              Generate a real signed Android <strong>.apk</strong> (Trusted Web Activity) from this PWA so anyone can download and install Clavion on any Android phone without needing Play Store or Chrome installation prompts.
-            </div>
+            {apkStatus.available && apkStatus.downloadUrl ? (
+              <div className="space-y-3.5">
+                <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 space-y-3">
+                  <div className="flex items-start gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-emerald-500/20 flex items-center justify-center shrink-0">
+                      <Package className="w-4 h-4 text-emerald-500" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-[var(--clavion-ink)]">Clavion AI Android App (.APK)</div>
+                      <div className="text-[11px] text-[var(--clavion-ink-muted)] mt-0.5">
+                        {apkStatus.fileName}
+                        {sizeLabel ? ` · ${sizeLabel}` : ''} · Ready for any Android phone
+                      </div>
+                    </div>
+                  </div>
 
-            {targetLooksPrivate && (
-              <div className="rounded-xl border border-[var(--clavion-warning-border)] bg-[var(--clavion-warning-bg)] p-3 text-[11.5px] text-[var(--clavion-warning-ink)] leading-relaxed flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                <div>
-                  <strong>Use your Public Published URL below:</strong> You are currently on a private preview/dev URL (which requires login). First click <strong>Publish</strong> in AI Studio (or deploy publicly), paste that public <code>https://...</code> link below, then generate the <code>.apk</code>!
+                  <a
+                    href={apkStatus.downloadUrl}
+                    download={apkStatus.fileName}
+                    data-testid="direct-apk-download-btn"
+                    className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-xs font-semibold bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] transition-colors"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Download Clavion AI (.APK){sizeLabel ? ` · ${sizeLabel}` : ''}</span>
+                  </a>
+                </div>
+
+                <ol className="text-xs text-[var(--clavion-ink-muted)] leading-relaxed list-decimal list-inside space-y-1.5 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-3.5">
+                  <li>
+                    Tap <strong className="text-[var(--clavion-ink)]">Download Clavion AI (.APK)</strong> above to save the installer to your phone.
+                  </li>
+                  <li>
+                    Open the downloaded <code className="font-mono-code text-[var(--clavion-ink)]">{apkStatus.fileName}</code> file and allow{' '}
+                    <strong className="text-[var(--clavion-ink)]">&ldquo;Install unknown apps&rdquo;</strong> if Android asks.
+                  </li>
+                  <li>
+                    Tap <strong className="text-[var(--clavion-ink)]">Install</strong> &rarr; open <strong className="text-[var(--clavion-ink)]">Clavion AI</strong> from your home screen!
+                  </li>
+                </ol>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-3.5 space-y-2.5">
+                  <div className="text-xs font-semibold text-[var(--clavion-ink)]">
+                    Direct .APK file is not uploaded by the site owner yet
+                  </div>
+                  <p className="text-[11.5px] text-[var(--clavion-ink-muted)] leading-relaxed">
+                    You can still install Clavion right now in 1 tap using your browser&apos;s built-in app installer (no APK file needed):
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isInstallable) {
+                        onInstallPwa();
+                      } else {
+                        setModalTab('install');
+                      }
+                    }}
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-semibold bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] transition-colors cursor-pointer"
+                  >
+                    <Smartphone className="w-3.5 h-3.5" />
+                    <span>{isInstallable ? 'Install Clavion Now (1 Tap)' : 'Open Instant App Install Steps'}</span>
+                  </button>
                 </div>
               </div>
             )}
 
-            <div className="space-y-2.5">
-              <div>
-                <label className="block text-[11px] font-semibold text-[var(--clavion-ink)] mb-1">
-                  Public App URL (for APK target)
-                </label>
-                <input
-                  type="url"
-                  value={publicUrlInput}
-                  onChange={(e) => setPublicUrlInput(e.target.value)}
-                  placeholder="https://your-published-clavion-app.run.app"
-                  className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-[var(--clavion-ink)] mb-1">
-                  Android Package ID
-                </label>
-                <input
-                  type="text"
-                  value={packageIdInput}
-                  onChange={(e) => setPackageIdInput(e.target.value)}
-                  placeholder="ai.clavion.twa"
-                  className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 text-xs font-mono-code text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-2">
+            {/* Collapsible Owner / Developer Tools so regular users only see 1-click download */}
+            <div className="pt-1 border-t border-[var(--clavion-border)]">
               <button
                 type="button"
-                onClick={() => void handleVerifyPwaReady()}
-                disabled={checkingPwa}
-                className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-medium border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-[var(--clavion-ink)] transition-colors cursor-pointer"
+                data-testid="toggle-owner-apk-tools"
+                onClick={() => setShowOwnerTools((prev) => !prev)}
+                className="w-full flex items-center justify-between py-1.5 text-[11px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] cursor-pointer"
               >
-                {checkingPwa ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-                )}
-                <span>{checkingPwa ? 'Checking Manifest & Icons…' : 'Check APK / PWA Readiness'}</span>
+                <span>Site Owner: Publish / Build .APK for All Visitors</span>
+                {showOwnerTools ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
               </button>
 
-              {pwaReadiness && (
-                <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-2.5 text-[11px] space-y-1">
-                  <div className="flex flex-wrap gap-2 font-medium">
-                    <span className={pwaReadiness.manifestOk ? 'text-emerald-500' : 'text-rose-500'}>
-                      {pwaReadiness.manifestOk ? '✓ Manifest OK' : '✕ Manifest Missing'}
-                    </span>
-                    <span className={pwaReadiness.iconsOk ? 'text-emerald-500' : 'text-rose-500'}>
-                      {pwaReadiness.iconsOk ? '✓ 512px Icons OK' : '✕ Icons Missing'}
-                    </span>
-                    <span className={pwaReadiness.assetLinksOk ? 'text-emerald-500' : 'text-rose-500'}>
-                      {pwaReadiness.assetLinksOk ? '✓ assetlinks.json OK' : '✕ AssetLinks Missing'}
-                    </span>
+              {showOwnerTools && (
+                <div className="mt-2 space-y-3 pt-2 border-t border-[var(--clavion-border)]/60">
+                  <div className="rounded-xl border border-[var(--clavion-accent)]/35 bg-[var(--clavion-accent-soft)] p-3 text-[11px] text-[var(--clavion-ink)] leading-relaxed">
+                    Build your signed <strong>.apk</strong> once below, then upload it in{' '}
+                    <strong>Admin Dashboard &rarr; Settings</strong> (or set a GitHub Release URL /{' '}
+                    <code>public/downloads/clavion-ai.apk</code>) so every visitor sees a 1-click{' '}
+                    <strong>Download Clavion AI (.APK)</strong> button!
                   </div>
-                  <p className="text-[var(--clavion-ink-muted)]">{pwaReadiness.message}</p>
+
+                  {targetLooksPrivate && (
+                    <div className="rounded-xl border border-[var(--clavion-warning-border)] bg-[var(--clavion-warning-bg)] p-2.5 text-[11px] text-[var(--clavion-warning-ink)] leading-relaxed flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <div>
+                        Paste your public <code>https://...</code> site URL below (avoid private preview URLs behind login).
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="space-y-2">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[var(--clavion-ink)] mb-1">
+                        Public App URL (for APK target)
+                      </label>
+                      <input
+                        type="url"
+                        value={publicUrlInput}
+                        onChange={(e) => setPublicUrlInput(e.target.value)}
+                        placeholder="https://clavion-ai-1.onrender.com"
+                        className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[var(--clavion-ink)] mb-1">
+                        Android Package ID
+                      </label>
+                      <input
+                        type="text"
+                        value={packageIdInput}
+                        onChange={(e) => setPackageIdInput(e.target.value)}
+                        placeholder="ai.clavion.twa"
+                        className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 text-xs font-mono-code text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleVerifyPwaReady()}
+                    disabled={checkingPwa}
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-medium border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-[var(--clavion-ink)] transition-colors cursor-pointer"
+                  >
+                    {checkingPwa ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+                    )}
+                    <span>{checkingPwa ? 'Checking Manifest & Icons…' : 'Check APK / PWA Readiness'}</span>
+                  </button>
+
+                  {pwaReadiness && (
+                    <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-2.5 text-[11px] space-y-1">
+                      <div className="flex flex-wrap gap-2 font-medium">
+                        <span className={pwaReadiness.manifestOk ? 'text-emerald-500' : 'text-rose-500'}>
+                          {pwaReadiness.manifestOk ? '✓ Manifest OK' : '✕ Manifest Missing'}
+                        </span>
+                        <span className={pwaReadiness.iconsOk ? 'text-emerald-500' : 'text-rose-500'}>
+                          {pwaReadiness.iconsOk ? '✓ 512px Icons OK' : '✕ Icons Missing'}
+                        </span>
+                        <span className={pwaReadiness.assetLinksOk ? 'text-emerald-500' : 'text-rose-500'}>
+                          {pwaReadiness.assetLinksOk ? '✓ assetlinks.json OK' : '✕ AssetLinks Missing'}
+                        </span>
+                      </div>
+                      <p className="text-[var(--clavion-ink-muted)]">{pwaReadiness.message}</p>
+                    </div>
+                  )}
+
+                  <div className="space-y-2">
+                    <a
+                      href={pwabuilderHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="pwabuilder-apk-link"
+                      className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-semibold bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] transition-colors"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Generate .APK via PWABuilder</span>
+                    </a>
+
+                    <button
+                      type="button"
+                      data-testid="download-apk-kit-btn"
+                      disabled={downloadingKit}
+                      onClick={() => void handleDownloadApkKit()}
+                      className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-medium border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-[var(--clavion-ink)] transition-colors cursor-pointer"
+                    >
+                      {downloadingKit ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : kitDownloaded ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-500" />
+                      ) : (
+                        <Download className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
+                      )}
+                      <span>
+                        {kitDownloaded
+                          ? 'Downloaded clavion-android-apk-kit.zip'
+                          : 'Download Bubblewrap Build Kit (.zip)'}
+                      </span>
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
-
-            <div className="space-y-2 pt-1">
-              <a
-                href={pwabuilderHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-testid="pwabuilder-apk-link"
-                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-semibold bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] transition-colors"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>Generate &amp; Download .APK via PWABuilder</span>
-              </a>
-
-              <button
-                type="button"
-                data-testid="download-apk-kit-btn"
-                disabled={downloadingKit}
-                onClick={() => void handleDownloadApkKit()}
-                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-medium border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-[var(--clavion-ink)] transition-colors cursor-pointer"
-              >
-                {downloadingKit ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : kitDownloaded ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-500" />
-                ) : (
-                  <Download className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
-                )}
-                <span>
-                  {kitDownloaded
-                    ? 'Downloaded clavion-android-apk-kit.zip'
-                    : 'Download Bubblewrap APK Build Kit (.zip)'}
-                </span>
-              </button>
-            </div>
-
-            <ol className="text-[11px] text-[var(--clavion-ink-muted)] leading-relaxed list-decimal list-inside space-y-1 pt-1 border-t border-[var(--clavion-border)]">
-              <li>
-                Publish/deploy Clavion first so your public URL loads without Google Sign-In gate.
-              </li>
-              <li>
-                Paste that public URL above &rarr; click <strong className="text-[var(--clavion-ink)]">Generate &amp; Download .APK via PWABuilder</strong> &rarr; choose <strong className="text-[var(--clavion-ink)]">Package for Stores &rarr; Android &rarr; Generate</strong>.
-              </li>
-              <li>
-                Send the downloaded <code>.apk</code> file to any Android phone and tap to install!
-              </li>
-            </ol>
           </div>
         )}
       </div>

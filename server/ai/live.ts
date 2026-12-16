@@ -38,7 +38,14 @@ function sendJson(ws: WebSocket, payload: Record<string, unknown>) {
 export function attachLiveWebSocketServer(httpServer: Server): WebSocketServer {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
 
+  wss.on('error', (err) => {
+    console.error('Live WebSocketServer error:', err);
+  });
+
   httpServer.on('upgrade', (request: IncomingMessage, socket, head) => {
+    socket.on('error', () => {
+      // Ignore transient client socket resets during WebSocket upgrades
+    });
     try {
       const parsed = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
       if (parsed.pathname !== '/ws/live') {

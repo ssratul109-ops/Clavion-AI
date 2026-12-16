@@ -42,6 +42,12 @@ import {
   updateUserAccountStatus,
 } from '../store/biStore.ts';
 import { probeFirestoreConnectivity, syncBiSnapshotToFirestore } from '../store/firestoreRest.ts';
+import {
+  getApkDistributionStatus,
+  isValidSafeApkUrl,
+  removeUploadedApkFile,
+  saveUploadedApkBuffer,
+} from '../store/apkDistribution.ts';
 import type {
   AccountStatus,
   AdminSessionStatus,
@@ -897,6 +903,101 @@ router.post('/sync-firestore', async (req: AuthenticatedAdminRequest, res: Respo
   });
 
   res.json(result);
+});
+
+router.get('/apk', (_req: AuthenticatedAdminRequest, res: Response) => {
+  res.json(getApkDistributionStatus());
+});
+
+router.post('/apk/upload', (req: AuthenticatedAdminRequest, res: Response) => {
+  const conf = validateSensitiveConfirmation(req, res, 4);
+  if (!conf.ok) return;
+
+  const { fileName, base64Data } = (req.body || {}) as {
+    fileName?: unknown;
+    base64Data?: unknown;
+  };
+  if (typeof base64Data !== 'string' || !base64Data.trim()) {
+    res.status(400).json({ error: 'base64Data of the signed .apk file is required.' });
+    return;
+  }
+
+  const cleanedName = typeof fileName === 'string' ? fileName.trim() : 'Clavion-AI.apk';
+  if (cleanedName && !cleanedName.toLowerCase().endsWith('.apk')) {
+    res.status(400).json({ error: 'Uploaded file must have a .apk extension.' });
+    return;
+  }
+
+  try {
+    const cleanBase64 = base64Data.includes(',') ? base64Data.split(',')[1] || '' : base64Data;
+    const buffer = Buffer.from(cleanBase64.trim(), 'base64');
+    const status = saveUploadedApkBuffer(buffer);
+    recordAdminAuditLog({
+      actorUid: req.authUser!.uid,
+      actorEmail: req.authUser!.email || req.authUser!.uid,
+      action: 'UPLOAD_ANDROID_APK',
+      targetType: 'android_apk',
+      targetId: status.fileName,
+      reason: conf.reason,
+      confirmationUsed: true,
+      metadata: {
+        fileName: cleanedName,
+        fileSizeBytes: status.fileSizeBytes,
+      },
+      ipAddress: getClientIp(req),
+    });
+    res.status(201).json({ status });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Unable to save Android APK file.',
+    });
+  }
+});
+
+router.put('/apk/url', (req: AuthenticatedAdminRequest, res: Response) => {
+  const conf = validateSensitiveConfirmation(req, res, 4);
+  if (!conf.ok) return;
+
+  const { downloadUrl } = (req.body || {}) as { downloadUrl?: unknown };
+  if (typeof downloadUrl !== 'string') {
+    res.status(400).json({ error: 'downloadUrl string is required.' });
+    return;
+  }
+  const trimmed = downloadUrl.trim();
+  if (trimmed && !isValidSafeApkUrl(trimmed)) {
+    res.status(400).json({
+      error: 'Please enter a valid public https:// direct download link to your Clavion-AI.apk file.',
+    });
+    return;
+  }
+
+  updateSystemConfiguration({
+    key: 'android_apk_download_url',
+    value: trimmed,
+    reason: conf.reason,
+    actorUid: req.authUser!.uid,
+    actorEmail: req.authUser!.email || req.authUser!.uid,
+    ipAddress: getClientIp(req),
+  });
+  res.json({ status: getApkDistributionStatus() });
+});
+
+router.delete('/apk', (req: AuthenticatedAdminRequest, res: Response) => {
+  const conf = validateSensitiveConfirmation(req, res, 4);
+  if (!conf.ok) return;
+
+  const status = removeUploadedApkFile();
+  recordAdminAuditLog({
+    actorUid: req.authUser!.uid,
+    actorEmail: req.authUser!.email || req.authUser!.uid,
+    action: 'DELETE_UPLOADED_APK',
+    targetType: 'android_apk',
+    targetId: 'Clavion-AI.apk',
+    reason: conf.reason,
+    confirmationUsed: true,
+    ipAddress: getClientIp(req),
+  });
+  res.json({ status });
 });
 
 export default router;

@@ -484,6 +484,7 @@ function seedInitialConfiguration(db: DatabaseSync): void {
     ['guest_daily_request_limit', '30'],
     ['cost_calculation_mode', 'token_schedule_estimate'],
     ['maintenance_mode', 'false'],
+    ['android_apk_download_url', ''],
   ];
 
   const insertCfg = db.prepare(`
@@ -2800,6 +2801,7 @@ export function updateSystemConfiguration(params: {
     'guest_daily_request_limit',
     'cost_calculation_mode',
     'maintenance_mode',
+    'android_apk_download_url',
   ]);
   if (!allowedKeys.has(params.key)) {
     throw new Error(`Unsupported configuration key: ${params.key}`);

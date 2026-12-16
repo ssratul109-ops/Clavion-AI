@@ -382,3 +382,54 @@ export async function triggerFirestoreSync(reason: string): Promise<{
   });
   return parseJsonOrThrow(res);
 }
+
+export interface AdminApkDistributionStatus {
+  available: boolean;
+  source: 'uploaded' | 'bundled' | 'external_url' | 'none';
+  downloadUrl: string | null;
+  externalUrl: string | null;
+  fileName: string;
+  fileSizeBytes: number | null;
+  updatedAt: string | null;
+}
+
+export async function fetchAdminApkStatus(): Promise<AdminApkDistributionStatus> {
+  const res = await authFetch('/api/admin/apk');
+  return parseJsonOrThrow(res);
+}
+
+export async function uploadAdminApkFile(
+  fileName: string,
+  base64Data: string,
+  reason: string,
+): Promise<{ status: AdminApkDistributionStatus }> {
+  const res = await authFetch('/api/admin/apk/upload', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fileName, base64Data, reason, confirm: true }),
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function setAdminApkDownloadUrl(
+  downloadUrl: string,
+  reason: string,
+): Promise<{ status: AdminApkDistributionStatus }> {
+  const res = await authFetch('/api/admin/apk/url', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ downloadUrl, reason, confirm: true }),
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function deleteAdminUploadedApk(
+  reason: string,
+): Promise<{ status: AdminApkDistributionStatus }> {
+  const res = await authFetch('/api/admin/apk', {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason, confirm: true }),
+  });
+  return parseJsonOrThrow(res);
+}
