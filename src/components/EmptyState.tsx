@@ -175,12 +175,12 @@ export function EmptyState({
   }, []);
 
   return (
-    <div className="clavion-home-shell relative z-10 min-h-full w-full flex flex-col px-4 sm:px-6 py-3 sm:py-5">
-      <div className="clavion-home-stack my-auto max-w-[820px] w-full mx-auto flex flex-col space-y-4 sm:space-y-5">
+    <div className="clavion-home-shell relative z-10 min-h-full w-full flex flex-col px-5 sm:px-8 py-5 sm:py-8">
+      <div className="clavion-home-stack my-auto max-w-[980px] w-full mx-auto flex flex-col space-y-6 sm:space-y-7">
         {/* Hero Section */}
-        <div className="clavion-home-hero relative flex flex-col items-center text-center space-y-2">
+        <div className="clavion-home-hero relative flex flex-col items-center text-center space-y-2.5">
           <div
-            className="pointer-events-none absolute left-1/2 top-[24%] -translate-x-1/2 -translate-y-1/2 w-[260px] h-[110px] rounded-full blur-3xl -z-10 opacity-0 dark:opacity-75"
+            className="pointer-events-none absolute left-1/2 top-[24%] -translate-x-1/2 -translate-y-1/2 w-[300px] h-[120px] rounded-full blur-3xl -z-10 opacity-0 dark:opacity-75"
             style={{
               background:
                 'radial-gradient(ellipse at center, rgba(139, 0, 0, 0.28) 0%, rgba(118, 84, 184, 0.16) 55%, transparent 100%)',
@@ -190,8 +190,8 @@ export function EmptyState({
 
           <IntelligenceOrb mode={activeMode} />
 
-          <div className="space-y-1">
-            <p className="text-[11px] font-semibold tracking-[0.14em] uppercase text-[var(--clavion-accent-ink)]">
+          <div className="space-y-1.5">
+            <p className="text-[11px] font-semibold tracking-[0.16em] uppercase text-[var(--clavion-accent-ink)]">
               Clavion Frontier · Multimodal Intelligence
             </p>
             <h1
@@ -200,13 +200,13 @@ export function EmptyState({
             >
               {firstName ? `${timeGreeting}, ${firstName}` : 'Where Intelligence Meets Vision'}
             </h1>
-            <p className="clavion-home-subtitle text-xs sm:text-[13.5px] text-[var(--clavion-ink-muted)] max-w-xl mx-auto leading-relaxed">
+            <p className="clavion-home-subtitle text-xs sm:text-[14px] text-[var(--clavion-ink-muted)] max-w-2xl mx-auto leading-relaxed">
               Autonomous video editing, YouTube growth cloning, studio TTS, and interactive 3D Canvas — engineered without limits.
             </p>
           </div>
 
           {(firstName || isTemporaryChat || activeProjectName || activeMemoryCount > 0) && (
-            <p className="pt-0.5 text-[11.5px] text-[var(--clavion-ink-subtle)] tabular-nums">
+            <p className="pt-1 text-[11.5px] text-[var(--clavion-ink-subtle)] tabular-nums">
               {[
                 isTemporaryChat ? 'Temporary chat · Private session' : null,
                 activeProjectName ? `Workspace: ${activeProjectName}` : null,
@@ -219,22 +219,22 @@ export function EmptyState({
         </div>
 
         {/* 4 Flagship Studio Launchers Bento Grid */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <button
             type="button"
             onClick={() => onOpenWorkbench?.('youtube')}
-            className="group flex flex-col text-left p-3 rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)]/92 hover:border-rose-500/60 hover:bg-[var(--clavion-surface-elevated)] transition-all duration-200 shadow-xs cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+            className="group flex flex-col text-left p-4 rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)]/92 hover:border-rose-500/60 hover:bg-[var(--clavion-surface-elevated)] transition-all duration-200 shadow-xs cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
           >
-            <div className="flex items-center justify-between w-full mb-1.5">
-              <div className="w-7 h-7 rounded-xl bg-rose-500/12 flex items-center justify-center text-rose-600 dark:text-rose-400 group-hover:scale-105 transition-transform">
+            <div className="flex items-center justify-between w-full mb-2.5">
+              <div className="w-8 h-8 rounded-xl bg-rose-500/12 flex items-center justify-center text-rose-600 dark:text-rose-400 group-hover:scale-105 transition-transform">
                 <Youtube className="w-4 h-4" />
               </div>
               <ArrowUpRight className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] group-hover:text-rose-600 dark:group-hover:text-rose-400 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
             </div>
-            <div className="text-[13px] font-semibold text-[var(--clavion-ink)] group-hover:text-rose-600 dark:group-hover:text-rose-400 transition-colors">
+            <div className="text-[13.5px] font-semibold text-[var(--clavion-ink)] group-hover:text-rose-600 dark:group-hover:text-rose-400 transition-colors">
               YouTube Cloner
             </div>
-            <p className="text-[11px] text-[var(--clavion-ink-muted)] leading-snug line-clamp-2 mt-0.5">
+            <p className="text-[11.5px] text-[var(--clavion-ink-muted)] leading-relaxed line-clamp-2 mt-1">
               Clone channel DNA, extract viral niches &amp; scripts.
             </p>
           </button>
@@ -242,18 +242,18 @@ export function EmptyState({
           <button
             type="button"
             onClick={() => onOpenWorkbench?.('video_editor')}
-            className="group flex flex-col text-left p-3 rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)]/92 hover:border-purple-500/60 hover:bg-[var(--clavion-surface-elevated)] transition-all duration-200 shadow-xs cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+            className="group flex flex-col text-left p-4 rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)]/92 hover:border-purple-500/60 hover:bg-[var(--clavion-surface-elevated)] transition-all duration-200 shadow-xs cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
           >
-            <div className="flex items-center justify-between w-full mb-1.5">
-              <div className="w-7 h-7 rounded-xl bg-purple-500/12 flex items-center justify-center text-purple-600 dark:text-purple-400 group-hover:scale-105 transition-transform">
+            <div className="flex items-center justify-between w-full mb-2.5">
+              <div className="w-8 h-8 rounded-xl bg-purple-500/12 flex items-center justify-center text-purple-600 dark:text-purple-400 group-hover:scale-105 transition-transform">
                 <Film className="w-4 h-4" />
               </div>
               <ArrowUpRight className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] group-hover:text-purple-600 dark:group-hover:text-purple-400 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
             </div>
-            <div className="text-[13px] font-semibold text-[var(--clavion-ink)] group-hover:text-purple-600 dark:group-hover:text-purple-400 transition-colors">
+            <div className="text-[13.5px] font-semibold text-[var(--clavion-ink)] group-hover:text-purple-600 dark:group-hover:text-purple-400 transition-colors">
               AI Video Editor
             </div>
-            <p className="text-[11px] text-[var(--clavion-ink-muted)] leading-snug line-clamp-2 mt-0.5">
+            <p className="text-[11.5px] text-[var(--clavion-ink-muted)] leading-relaxed line-clamp-2 mt-1">
               Auto-match clips, voiceover &amp; free transitions.
             </p>
           </button>
@@ -261,18 +261,18 @@ export function EmptyState({
           <button
             type="button"
             onClick={() => onOpenWorkbench?.('tts')}
-            className="group flex flex-col text-left p-3 rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)]/92 hover:border-emerald-500/60 hover:bg-[var(--clavion-surface-elevated)] transition-all duration-200 shadow-xs cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+            className="group flex flex-col text-left p-4 rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)]/92 hover:border-emerald-500/60 hover:bg-[var(--clavion-surface-elevated)] transition-all duration-200 shadow-xs cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
           >
-            <div className="flex items-center justify-between w-full mb-1.5">
-              <div className="w-7 h-7 rounded-xl bg-emerald-500/12 flex items-center justify-center text-emerald-600 dark:text-emerald-400 group-hover:scale-105 transition-transform">
+            <div className="flex items-center justify-between w-full mb-2.5">
+              <div className="w-8 h-8 rounded-xl bg-emerald-500/12 flex items-center justify-center text-emerald-600 dark:text-emerald-400 group-hover:scale-105 transition-transform">
                 <Volume2 className="w-4 h-4" />
               </div>
               <ArrowUpRight className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] group-hover:text-emerald-600 dark:group-hover:text-emerald-400 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
             </div>
-            <div className="text-[13px] font-semibold text-[var(--clavion-ink)] group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
+            <div className="text-[13.5px] font-semibold text-[var(--clavion-ink)] group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
               Voice Studio
             </div>
-            <p className="text-[11px] text-[var(--clavion-ink-muted)] leading-snug line-clamp-2 mt-0.5">
+            <p className="text-[11.5px] text-[var(--clavion-ink-muted)] leading-relaxed line-clamp-2 mt-1">
               2,000+ realistic voices &amp; instant MP3 export.
             </p>
           </button>
@@ -285,28 +285,28 @@ export function EmptyState({
                 'expert',
               )
             }
-            className="group flex flex-col text-left p-3 rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)]/92 hover:border-cyan-500/60 hover:bg-[var(--clavion-surface-elevated)] transition-all duration-200 shadow-xs cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+            className="group flex flex-col text-left p-4 rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)]/92 hover:border-cyan-500/60 hover:bg-[var(--clavion-surface-elevated)] transition-all duration-200 shadow-xs cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
           >
-            <div className="flex items-center justify-between w-full mb-1.5">
-              <div className="w-7 h-7 rounded-xl bg-cyan-500/12 flex items-center justify-center text-cyan-700 dark:text-cyan-400 group-hover:scale-105 transition-transform">
+            <div className="flex items-center justify-between w-full mb-2.5">
+              <div className="w-8 h-8 rounded-xl bg-cyan-500/12 flex items-center justify-center text-cyan-700 dark:text-cyan-400 group-hover:scale-105 transition-transform">
                 <Code2 className="w-4 h-4" />
               </div>
               <ArrowUpRight className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] group-hover:text-cyan-700 dark:group-hover:text-cyan-400 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
             </div>
-            <div className="text-[13px] font-semibold text-[var(--clavion-ink)] group-hover:text-cyan-700 dark:group-hover:text-cyan-400 transition-colors">
+            <div className="text-[13.5px] font-semibold text-[var(--clavion-ink)] group-hover:text-cyan-700 dark:group-hover:text-cyan-400 transition-colors">
               3D Canvas &amp; Apps
             </div>
-            <p className="text-[11px] text-[var(--clavion-ink-muted)] leading-snug line-clamp-2 mt-0.5">
+            <p className="text-[11.5px] text-[var(--clavion-ink-muted)] leading-relaxed line-clamp-2 mt-1">
               Live Three.js 3D WebGL worlds &amp; live Canvas apps.
             </p>
           </button>
         </div>
 
         {/* Filterable Curated Prompts */}
-        <div className="space-y-3">
+        <div className="space-y-4">
           <div className="flex justify-center max-w-full">
             <div
-              className="flex items-center justify-start sm:justify-center gap-2 sm:gap-4 border-b border-[var(--clavion-border)]/60 overflow-x-auto no-scrollbar max-w-full px-1"
+              className="flex items-center justify-start sm:justify-center gap-3 sm:gap-6 border-b border-[var(--clavion-border)]/70 overflow-x-auto no-scrollbar max-w-full px-1"
               role="tablist"
               aria-label="Prompt shortcut categories"
             >
@@ -319,7 +319,7 @@ export function EmptyState({
                     role="tab"
                     aria-selected={selected}
                     onClick={() => setCategory(tab.id)}
-                    className={`inline-flex items-center gap-1.5 pb-2 -mb-px text-[12px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
+                    className={`inline-flex items-center gap-1.5 pb-2.5 -mb-px text-[12.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
                       selected
                         ? 'text-[var(--clavion-ink)] border-[var(--clavion-accent)] font-semibold'
                         : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] border-transparent'
@@ -333,27 +333,27 @@ export function EmptyState({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="clavion-card-grid grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
             {visiblePrompts.map((item) => (
               <button
                 key={item.title}
                 type="button"
                 onClick={() => onSelectStarter(item.prompt, item.mode)}
-                className="group text-left rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)]/90 backdrop-blur-md p-3.5 hover:border-[var(--clavion-accent)] hover:bg-[var(--clavion-surface-elevated)] transition-all duration-200 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] flex flex-col justify-between cursor-pointer shadow-xs"
+                className="clavion-prompt-card group text-left rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)]/90 backdrop-blur-md p-4 hover:border-[var(--clavion-accent)] hover:bg-[var(--clavion-surface-elevated)] transition-all duration-200 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] flex flex-col justify-between cursor-pointer shadow-xs"
               >
                 <div>
-                  <div className="flex items-start justify-between gap-2.5 w-full mb-1">
+                  <div className="flex items-start justify-between gap-2.5 w-full mb-1.5">
                     <span className="text-[13.5px] font-semibold text-[var(--clavion-ink)] group-hover:text-[var(--clavion-accent-ink)] transition-colors leading-snug">
                       {item.title}
                     </span>
                     <ArrowUpRight className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] group-hover:text-[var(--clavion-accent-ink)] transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 shrink-0 mt-0.5" />
                   </div>
-                  <p className="text-xs text-[var(--clavion-ink-muted)] leading-relaxed line-clamp-2">
+                  <p className="clavion-prompt-desc text-xs text-[var(--clavion-ink-muted)] leading-relaxed line-clamp-2">
                     {item.description}
                   </p>
                 </div>
                 {item.tag && (
-                  <div className="mt-2.5 text-[10.5px] font-medium text-[var(--clavion-ink-subtle)]">
+                  <div className="mt-3 text-[11px] font-medium text-[var(--clavion-ink-subtle)]">
                     {item.tag}
                   </div>
                 )}

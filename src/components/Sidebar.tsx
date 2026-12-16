@@ -230,7 +230,7 @@ export function Sidebar({
                 onSelectConversation(conv.id);
                 onCloseMobile();
               }}
-              className="flex-1 min-w-0 text-left px-3 py-2 min-h-[42px] focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] rounded-xl cursor-pointer"
+              className="flex-1 min-w-0 text-left px-3 py-2.5 min-h-[44px] focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] rounded-xl cursor-pointer"
             >
               <div className="text-[13px] font-medium truncate leading-snug text-[var(--clavion-ink)]">
                 {conv.title}
@@ -301,12 +301,12 @@ export function Sidebar({
       )}
 
       <aside
-        className={`clavion-glass-card fixed lg:static inset-y-0 left-0 z-40 w-[264px] shrink-0 flex flex-col border-r border-[var(--clavion-border)] bg-[var(--clavion-rail)] transition-transform duration-200 ease-out ${
+        className={`clavion-glass-card fixed lg:static inset-y-0 left-0 z-40 w-[280px] shrink-0 flex flex-col border-r border-[var(--clavion-border)] bg-[var(--clavion-rail)] transition-transform duration-200 ease-out ${
           open ? 'translate-x-0' : '-translate-x-full lg:hidden'
         }`}
         aria-label="Conversation workspace sidebar"
       >
-        <div className="flex items-center justify-between px-4 h-[52px] shrink-0 border-b border-[var(--clavion-border)]">
+        <div className="flex items-center justify-between px-4 h-[56px] shrink-0 border-b border-[var(--clavion-border)]">
           <button
             type="button"
             onClick={() => {
@@ -335,8 +335,8 @@ export function Sidebar({
           </button>
         </div>
 
-        <div className="p-3 space-y-2">
-          <div className="flex items-center gap-1.5">
+        <div className="px-3.5 py-3.5 space-y-2.5 border-b border-[var(--clavion-border)]/70">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => {
@@ -344,7 +344,7 @@ export function Sidebar({
                 onCloseMobile();
               }}
               style={{ boxShadow: 'var(--clavion-shadow)' }}
-              className="clavion-glass-card flex-1 flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-[13px] font-medium text-[var(--clavion-ink)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] cursor-pointer"
+              className="clavion-glass-card flex-1 flex items-center gap-2 px-3.5 py-2 min-h-[42px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-[13px] font-medium text-[var(--clavion-ink)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] cursor-pointer"
             >
               <Plus className="w-4 h-4 text-[var(--clavion-accent-ink)] shrink-0" />
               <span>New chat</span>
@@ -358,7 +358,7 @@ export function Sidebar({
                 }}
                 title="Command & Quick Search Palette (⌘K)"
                 aria-label="Open Command Palette"
-                className="px-2.5 py-2 min-h-[40px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-[11px] font-mono-code text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] transition-colors cursor-pointer shrink-0"
+                className="px-3 py-2 min-h-[42px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-[11px] font-mono-code text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] transition-colors cursor-pointer shrink-0"
               >
                 ⌘K
               </button>
@@ -366,7 +366,7 @@ export function Sidebar({
           </div>
 
           {(onStartTemporaryChat || onOpenProjects) && (
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="grid grid-cols-2 gap-2">
               {onStartTemporaryChat && (
                 <button
                   type="button"
@@ -375,7 +375,7 @@ export function Sidebar({
                     onCloseMobile();
                   }}
                   title="Start an unsaved private temporary chat (no history or memory)"
-                  className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 min-h-[34px] rounded-xl border text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 min-h-[38px] rounded-xl border text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
                     isTemporaryChat
                       ? 'border-[var(--clavion-accent)] bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
                       : 'border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:border-[var(--clavion-border-strong)]'
@@ -394,7 +394,7 @@ export function Sidebar({
                     onCloseMobile();
                   }}
                   title="Manage & filter Project Workspaces"
-                  className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 min-h-[34px] rounded-xl border text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 min-h-[38px] rounded-xl border text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
                     activeProject
                       ? 'border-[var(--clavion-accent)] bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
                       : 'border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:border-[var(--clavion-border-strong)]'
@@ -410,7 +410,7 @@ export function Sidebar({
           )}
 
           {activeProject && onSelectProject && (
-            <div className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-lg bg-[var(--clavion-surface)] border border-[var(--clavion-border)] text-[11px] text-[var(--clavion-ink-muted)]">
+            <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[var(--clavion-surface)] border border-[var(--clavion-border)] text-[11px] text-[var(--clavion-ink-muted)]">
               <span className="truncate">Workspace: {activeProject.name}</span>
               <button
                 type="button"
@@ -430,7 +430,7 @@ export function Sidebar({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search conversations"
               aria-label="Search conversations"
-              className="w-full pl-8 pr-8 py-2 text-xs rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)] transition-colors"
+              className="w-full pl-9 pr-8 py-2 min-h-[38px] text-xs rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)] transition-colors"
             />
             {searchQuery && (
               <button
@@ -443,91 +443,99 @@ export function Sidebar({
               </button>
             )}
           </div>
+        </div>
 
-          <div className="pt-1.5 space-y-1">
-            <div className="px-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--clavion-ink-subtle)]">
-              Studios
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  onOpenWorkbench('video_editor');
-                  onCloseMobile();
-                }}
-                className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] hover:text-[var(--clavion-ink)] text-xs font-medium text-[var(--clavion-ink-muted)] transition-colors cursor-pointer text-left"
-                title="AI Video Editor: Match clips, voiceover & free transitions"
-              >
-                <Film className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400 shrink-0" />
-                <span className="truncate">Video Editor</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onOpenWorkbench('youtube');
-                  onCloseMobile();
-                }}
-                className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] hover:text-[var(--clavion-ink)] text-xs font-medium text-[var(--clavion-ink-muted)] transition-colors cursor-pointer text-left"
-                title="YouTube Cloner: Clone channel DNA, viral niches & scripts"
-              >
-                <Youtube className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
-                <span className="truncate">YT Cloner</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onOpenWorkbench('tts');
-                  onCloseMobile();
-                }}
-                className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] hover:text-[var(--clavion-ink)] text-xs font-medium text-[var(--clavion-ink-muted)] transition-colors cursor-pointer text-left"
-                title="Voice Studio: 2,000+ realistic voices & instant MP3 download"
-              >
-                <Volume2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+        <div className="px-3.5 py-3 border-b border-[var(--clavion-border)]/70 space-y-1.5">
+          <div className="px-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--clavion-ink-subtle)]">
+            Creative Studios
+          </div>
+          <div className="space-y-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                onOpenWorkbench('video_editor');
+                onCloseMobile();
+              }}
+              className="w-full flex items-center justify-between px-2.5 py-2 min-h-[36px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer text-left"
+              title="AI Video Editor: Match clips, voiceover & free transitions"
+            >
+              <span className="inline-flex items-center gap-2.5 min-w-0">
+                <Film className="w-3.5 h-3.5 text-purple-500 shrink-0" />
+                <span className="truncate">AI Video Editor</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onOpenWorkbench('youtube');
+                onCloseMobile();
+              }}
+              className="w-full flex items-center justify-between px-2.5 py-2 min-h-[36px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer text-left"
+              title="YouTube Cloner: Clone channel DNA, viral niches & scripts"
+            >
+              <span className="inline-flex items-center gap-2.5 min-w-0">
+                <Youtube className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                <span className="truncate">YouTube Cloner</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onOpenWorkbench('tts');
+                onCloseMobile();
+              }}
+              className="w-full flex items-center justify-between px-2.5 py-2 min-h-[36px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer text-left"
+              title="Voice Studio: 2,000+ realistic voices & instant MP3 download"
+            >
+              <span className="inline-flex items-center gap-2.5 min-w-0">
+                <Volume2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                 <span className="truncate">Voice Studio</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onOpenLiveStudio();
-                  onCloseMobile();
-                }}
-                className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] hover:text-[var(--clavion-ink)] text-xs font-medium text-[var(--clavion-ink-muted)] transition-colors cursor-pointer text-left"
-                title="Live Voice, Camera Vision & Real-Time Translation"
-              >
-                <Radio className="w-3.5 h-3.5 text-cyan-700 dark:text-cyan-400 shrink-0" />
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onOpenLiveStudio();
+                onCloseMobile();
+              }}
+              className="w-full flex items-center justify-between px-2.5 py-2 min-h-[36px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer text-left"
+              title="Live Voice, Camera Vision & Real-Time Translation"
+            >
+              <span className="inline-flex items-center gap-2.5 min-w-0">
+                <Radio className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
                 <span className="truncate">Live Studio</span>
-              </button>
-              <button
-                type="button"
-                data-testid="sidebar-plugins-btn"
-                onClick={() => {
-                  onOpenWorkbench('plugins');
-                  onCloseMobile();
-                }}
-                className="col-span-2 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border border-[var(--clavion-accent)]/35 bg-[var(--clavion-accent-soft)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-accent-ink)] transition-colors cursor-pointer text-left"
-                title="Enable & Launch Free Plugins (HyperFrames, Books, Python, Three.js & more)"
-              >
-                <span className="inline-flex items-center gap-2 min-w-0">
-                  <Plug className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">Free Plugins Hub</span>
-                </span>
-                <span className="text-[10px] font-semibold opacity-80 shrink-0">27 Free</span>
-              </button>
-            </div>
+              </span>
+            </button>
+            <button
+              type="button"
+              data-testid="sidebar-plugins-btn"
+              onClick={() => {
+                onOpenWorkbench('plugins');
+                onCloseMobile();
+              }}
+              className="w-full flex items-center justify-between px-2.5 py-2 min-h-[36px] rounded-xl text-xs font-medium text-[var(--clavion-accent-ink)] hover:bg-[var(--clavion-accent-soft)] transition-colors cursor-pointer text-left"
+              title="Enable & Launch Free Plugins (HyperFrames, Books, Python, Three.js & more)"
+            >
+              <span className="inline-flex items-center gap-2.5 min-w-0">
+                <Plug className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Free Plugins Hub</span>
+              </span>
+              <span className="text-[11px] font-mono-code opacity-80 shrink-0">· 27</span>
+            </button>
           </div>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-2.5 pb-3 space-y-4">
+        <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-5">
           {loadingConversations ? (
             <SidebarSkeleton />
           ) : (
             <>
               {pinnedList.length > 0 && (
-                <div className="space-y-1">
-                  <div className="px-3 text-[11px] font-medium text-[var(--clavion-ink-subtle)]">
+                <div className="space-y-1.5">
+                  <div className="px-3 text-[11px] font-semibold uppercase tracking-wider text-[var(--clavion-ink-subtle)]">
                     Pinned
                   </div>
-                  <div className="space-y-0.5">{pinnedList.map(renderConversationRow)}</div>
+                  <div className="space-y-1">{pinnedList.map(renderConversationRow)}</div>
                 </div>
               )}
 
@@ -539,11 +547,11 @@ export function Sidebar({
                 </div>
               ) : (
                 chronologicalGroups.map((group) => (
-                  <div key={group.label} className="space-y-1">
+                  <div key={group.label} className="space-y-1.5">
                     <div className="px-3 text-[11px] font-semibold text-[var(--clavion-ink-subtle)]">
                       {group.label}
                     </div>
-                    <div className="space-y-0.5">{group.items.map(renderConversationRow)}</div>
+                    <div className="space-y-1">{group.items.map(renderConversationRow)}</div>
                   </div>
                 ))
               )}
@@ -551,15 +559,15 @@ export function Sidebar({
           )}
         </nav>
 
-        <div className="p-2.5 border-t border-[var(--clavion-border)] space-y-1.5">
-          <div className="grid grid-cols-2 gap-1">
+        <div className="p-3 border-t border-[var(--clavion-border)] space-y-2">
+          <div className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
               onClick={() => {
                 onOpenWorkbench('deep_research');
                 onCloseMobile();
               }}
-              className="flex items-center gap-2 px-2.5 py-2 min-h-[36px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
+              className="flex items-center gap-2 px-2.5 py-2 min-h-[38px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
               aria-label="Open Clavion Intelligence Lab"
               title="Deep Research, JSON Extractor & Decision Calibrator"
             >
@@ -573,7 +581,7 @@ export function Sidebar({
                 onOpenMemory();
                 onCloseMobile();
               }}
-              className="flex items-center justify-between gap-1.5 px-2.5 py-2 min-h-[36px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
+              className="flex items-center justify-between gap-1.5 px-2.5 py-2 min-h-[38px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
             >
               <span className="inline-flex items-center gap-2 min-w-0">
                 <Brain className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] shrink-0" />
@@ -590,7 +598,7 @@ export function Sidebar({
                 onOpenSettings();
                 onCloseMobile();
               }}
-              className="flex items-center gap-2 px-2.5 py-2 min-h-[36px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
+              className="flex items-center gap-2 px-2.5 py-2 min-h-[38px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
             >
               <Settings className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] shrink-0" />
               <span className="truncate">Preferences</span>
@@ -606,7 +614,7 @@ export function Sidebar({
                 }
                 onCloseMobile();
               }}
-              className="flex items-center gap-2 px-2.5 py-2 min-h-[36px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
+              className="flex items-center gap-2 px-2.5 py-2 min-h-[38px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
               title="Open Quick Command Center (⌘K)"
             >
               <Search className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] shrink-0" />
@@ -621,14 +629,14 @@ export function Sidebar({
                 onOpenAdmin();
                 onCloseMobile();
               }}
-              className="w-full flex items-center gap-2 px-3 py-2 min-h-[36px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
+              className="w-full flex items-center gap-2 px-3 py-2 min-h-[40px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
             >
               <Shield className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
               <span className="truncate">Super Admin Console</span>
             </button>
           )}
 
-          <div className="pt-1.5 border-t border-[var(--clavion-border)]">
+          <div className="pt-2 border-t border-[var(--clavion-border)]">
             {user ? (
               <div className="flex items-center justify-between gap-2.5 px-2 py-1">
                 <div className="flex items-center gap-2.5 min-w-0">

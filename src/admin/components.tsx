@@ -64,7 +64,7 @@ export function MetricCard<T>({
     : STATUS_DISPLAY[metric.status]?.label || 'NO DATA YET';
 
   return (
-    <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 flex flex-col justify-between gap-3">
+    <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-5 flex flex-col justify-between gap-3.5">
       <div className="flex items-start justify-between gap-2">
         <span className="text-xs font-medium text-[var(--clavion-ink-muted)]">{label}</span>
         <ProvenanceLabel status={metric.status} />
@@ -78,7 +78,7 @@ export function MetricCard<T>({
         {formatted}
       </div>
 
-      <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--clavion-border)] text-[11px] text-[var(--clavion-ink-subtle)]">
+      <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[var(--clavion-border)] text-[11px] text-[var(--clavion-ink-subtle)]">
         <span className="truncate" title={metric.note || metric.source}>
           {sublabel || metric.source}
         </span>

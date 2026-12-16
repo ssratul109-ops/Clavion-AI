@@ -98,7 +98,7 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
           role="region"
           aria-label="Install Clavion mobile app"
           style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
-          className="fixed top-[58px] right-3 left-3 sm:left-auto sm:right-6 sm:max-w-sm z-40 flex items-center justify-between gap-2.5 px-3 py-2 rounded-2xl border border-[var(--clavion-accent)]/40 bg-[var(--clavion-surface-elevated)] text-xs"
+          className="fixed top-[64px] right-3 left-3 sm:left-auto sm:right-6 sm:w-[372px] z-40 flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl border border-[var(--clavion-accent)]/40 bg-[var(--clavion-surface-elevated)] text-xs"
         >
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-7 h-7 rounded-xl bg-[var(--clavion-accent-soft)] flex items-center justify-center shrink-0">
@@ -518,7 +518,7 @@ function GuideModal({
             <Package className="w-3.5 h-3.5" />
             <span>Android .APK</span>
             {apkStatus.available && (
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" title="APK ready for direct download" />
+              <span className="text-[10px] font-mono-code text-emerald-500">· Ready</span>
             )}
           </button>
         </div>

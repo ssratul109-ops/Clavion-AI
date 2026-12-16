@@ -975,26 +975,28 @@ export function SettingsTab() {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-3 text-xs">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <Smartphone className="w-4 h-4 text-[var(--clavion-accent-ink)]" />
+    <div className="space-y-7">
+      <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-5 sm:p-6 space-y-4 text-xs">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Smartphone className="w-4 h-4 text-[var(--clavion-accent-ink)] shrink-0" />
               <h3 className="font-display text-sm font-semibold text-[var(--clavion-ink)]">
                 Public Android App (.APK) Distribution for All Visitors
               </h3>
               <span
-                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                className={`text-[10.5px] font-mono-code font-semibold uppercase tracking-wider ${
                   apkStatus?.available
-                    ? 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30'
-                    : 'bg-amber-500/15 text-amber-500 border border-amber-500/30'
+                    ? 'text-[var(--clavion-success)]'
+                    : 'text-[var(--clavion-warning-ink)]'
                 }`}
               >
-                {apkStatus?.available ? `LIVE (${apkStatus.source})` : 'NOT PUBLISHED YET'}
+                {apkStatus?.available
+                  ? `· LIVE (${apkStatus.source === 'external_url' ? 'External Release URL' : apkStatus.source})`
+                  : '· NOT PUBLISHED YET'}
               </span>
             </div>
-            <p className="text-[var(--clavion-ink-muted)] mt-1 leading-relaxed">
+            <p className="text-[var(--clavion-ink-muted)] leading-relaxed">
               Publish your signed <code className="font-mono-code">Clavion-AI.apk</code> once so every visitor on your website gets a 1-click{' '}
               <strong>Download Android App (.APK)</strong> button without needing developer tools.
             </p>
@@ -1003,7 +1005,7 @@ export function SettingsTab() {
             <a
               href={apkStatus.downloadUrl}
               download="Clavion-AI.apk"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)]"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)] shrink-0 whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Test Download APK</span>
@@ -1011,14 +1013,14 @@ export function SettingsTab() {
           )}
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-1">
-          <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] p-3 space-y-2">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-1">
+          <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] p-4 space-y-2.5">
             <div className="font-semibold text-[var(--clavion-ink)]">Option A: Direct Upload .APK File (Instant)</div>
-            <p className="text-[11px] text-[var(--clavion-ink-muted)]">
+            <p className="text-[11.5px] text-[var(--clavion-ink-muted)] leading-relaxed">
               Upload the signed <code className="font-mono-code">.apk</code> file you got from PWABuilder. Works immediately for all visitors on this server.
             </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] font-medium cursor-pointer">
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <label className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] font-medium cursor-pointer whitespace-nowrap">
                 <Upload className="w-3.5 h-3.5" />
                 <span>{apkBusy ? 'Uploading…' : 'Upload Clavion-AI.apk'}</span>
                 <input
@@ -1038,7 +1040,7 @@ export function SettingsTab() {
                   type="button"
                   disabled={apkBusy}
                   onClick={() => void handleDeleteUploadedApk()}
-                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-[var(--clavion-border)] hover:text-rose-500 text-[var(--clavion-ink-muted)] cursor-pointer"
+                  className="inline-flex items-center gap-1 px-3 py-2 min-h-[38px] rounded-xl border border-[var(--clavion-border)] hover:text-rose-500 text-[var(--clavion-ink-muted)] cursor-pointer whitespace-nowrap"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>Remove</span>
@@ -1047,25 +1049,25 @@ export function SettingsTab() {
             </div>
           </div>
 
-          <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] p-3 space-y-2">
+          <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] p-4 space-y-2.5">
             <div className="font-semibold text-[var(--clavion-ink)]">Option B: Permanent Release URL (Recommended for Render)</div>
-            <p className="text-[11px] text-[var(--clavion-ink-muted)]">
+            <p className="text-[11.5px] text-[var(--clavion-ink-muted)] leading-relaxed">
               Host your <code className="font-mono-code">.apk</code> on GitHub Releases (or commit to{' '}
               <code className="font-mono-code">public/downloads/clavion-ai.apk</code>) and paste the direct URL below so it survives every redeploy.
             </p>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
               <input
                 type="url"
                 value={apkUrlDraft}
                 onChange={(e) => setApkUrlDraft(e.target.value)}
                 placeholder="https://github.com/.../releases/download/v1.0/Clavion-AI.apk"
-                className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface)] font-mono-code text-xs"
+                className="flex-1 min-w-0 px-3 py-2 min-h-[38px] rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface)] font-mono-code text-xs focus:outline-none focus:border-[var(--clavion-accent)]"
               />
               <button
                 type="button"
                 disabled={apkBusy}
                 onClick={() => void handleSaveApkUrl()}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--clavion-accent)] text-[var(--clavion-accent-contrast)] font-medium cursor-pointer shrink-0"
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-lg bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] font-medium cursor-pointer shrink-0 whitespace-nowrap"
               >
                 <Check className="w-3.5 h-3.5" /> Save URL
               </button>
@@ -1074,60 +1076,60 @@ export function SettingsTab() {
         </div>
 
         {apkFeedback && (
-          <div className="rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface-subtle)] px-3 py-2 text-[var(--clavion-ink)]">
+          <div className="rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface-subtle)] px-3.5 py-2.5 text-[var(--clavion-ink)]">
             {apkFeedback}
           </div>
         )}
       </div>
 
-      <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-3 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
+      <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-5 sm:p-6 space-y-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1">
             <h3 className="font-display text-sm font-semibold text-[var(--clavion-ink)]">
               Cloud Firestore BI Snapshot Sync
             </h3>
-            <p className="text-[var(--clavion-ink-muted)] mt-0.5">
+            <p className="text-[var(--clavion-ink-muted)]">
               Push authoritative SQLite BI records and audit logs to Cloud Firestore via verified Super Admin REST credentials.
             </p>
           </div>
           <button
             type="button"
             onClick={() => setSyncConfirm(true)}
-            className="px-3.5 py-2 rounded-xl bg-[var(--clavion-accent)] text-[var(--clavion-accent-contrast)] font-medium cursor-pointer"
+            className="px-4 py-2 min-h-[38px] rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] font-medium cursor-pointer whitespace-nowrap"
           >
             Sync to Cloud Firestore
           </button>
         </div>
         {syncResult && (
-          <div className="rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface-subtle)] px-3 py-2 text-[var(--clavion-ink)]">
+          <div className="rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface-subtle)] px-3.5 py-2.5 text-[var(--clavion-ink)]">
             {syncResult}
           </div>
         )}
       </div>
 
-      <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-3 text-xs">
+      <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-5 sm:p-6 space-y-4 text-xs">
         <h3 className="font-display text-sm font-semibold text-[var(--clavion-ink)]">
-          Runtime Configuration & Data Retention
+          Runtime Configuration &amp; Data Retention
         </h3>
-        <div className="space-y-2.5">
+        <div className="divide-y divide-[var(--clavion-border)]">
           {data.config.map((c) => (
-            <div key={c.key} className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--clavion-border)] pb-2.5">
-              <div>
+            <div key={c.key} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+              <div className="min-w-0">
                 <div className="font-mono-code font-medium text-[var(--clavion-ink)]">{c.key}</div>
-                <div className="text-[11px] text-[var(--clavion-ink-subtle)]">
+                <div className="text-[11px] text-[var(--clavion-ink-subtle)] mt-0.5 tabular-nums">
                   Updated {new Date(c.updatedAt).toLocaleString()}
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 w-full sm:w-auto">
                 <input
                   value={drafts[c.key] ?? c.value}
                   onChange={(e) => setDrafts({ ...drafts, [c.key]: e.target.value })}
-                  className="px-2.5 py-1.5 rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-bg)] font-mono-code text-xs w-48"
+                  className="px-3 py-1.5 min-h-[36px] rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-bg)] font-mono-code text-xs flex-1 sm:flex-initial sm:w-80 min-w-0 focus:outline-none focus:border-[var(--clavion-accent)]"
                 />
                 <button
                   type="button"
                   onClick={() => setPendingKey(c.key)}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[var(--clavion-border)] hover:bg-[var(--clavion-surface-hover)] font-medium cursor-pointer"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 min-h-[36px] rounded-lg border border-[var(--clavion-border)] hover:bg-[var(--clavion-surface-hover)] font-medium cursor-pointer shrink-0 whitespace-nowrap"
                 >
                   <Check className="w-3.5 h-3.5" /> Save
                 </button>
@@ -1137,11 +1139,11 @@ export function SettingsTab() {
         </div>
       </div>
 
-      <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-2 text-xs">
+      <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-5 sm:p-6 space-y-2.5 text-xs">
         <h3 className="font-display text-sm font-semibold text-[var(--clavion-ink)]">
-          Privacy & Data Integrity Guarantees
+          Privacy &amp; Data Integrity Guarantees
         </h3>
-        <ul className="list-disc pl-4 space-y-1 text-[var(--clavion-ink-muted)]">
+        <ul className="list-disc pl-4 space-y-1.5 text-[var(--clavion-ink-muted)] leading-relaxed">
           {data.privacyGuarantees.map((g) => (
             <li key={g}>{g}</li>
           ))}

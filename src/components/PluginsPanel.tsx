@@ -182,14 +182,14 @@ export function PluginsPanel({ onSelectTab, onRunPluginPrompt }: PluginsPanelPro
           No matching free plugins found. Try clearing your search filter.
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filteredPlugins.map((plugin) => {
             const active = enabledSet.has(plugin.id);
             return (
               <div
                 key={plugin.id}
                 data-testid={`plugin-card-${plugin.id}`}
-                className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 transition-colors ${
+                className={`rounded-xl border p-4 flex flex-col justify-between gap-3.5 transition-colors ${
                   active
                     ? 'border-[var(--clavion-accent)]/45 bg-[var(--clavion-surface)]'
                     : 'border-[var(--clavion-border)] bg-[var(--clavion-surface)]/75 opacity-85'

@@ -84,7 +84,7 @@ export function OverviewTab({ range }: { range: string }) {
             Last sync: {new Date(data.lastUpdatedAt).toLocaleTimeString()}
           </span>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           <MetricCard label="Total Registered Accounts" metric={data.users.totalRegistered} formatValue={fmtInt} />
           <MetricCard label="Verified Accounts" metric={data.users.verifiedAccounts} formatValue={fmtInt} />
           <MetricCard label="New Registrations" metric={data.users.newRegistrations} formatValue={fmtInt} />
@@ -96,11 +96,11 @@ export function OverviewTab({ range }: { range: string }) {
         </div>
       </section>
 
-      <section className="space-y-3">
+      <section className="space-y-3.5">
         <h2 className="font-display text-sm font-semibold text-[var(--clavion-ink)]">
-          B. AI Orchestration & Token Telemetry
+          B. AI Orchestration &amp; Token Telemetry
         </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           <MetricCard label="Actual AI Requests" metric={data.ai.totalRequests} formatValue={fmtInt} />
           <MetricCard label="Successful Requests" metric={data.ai.successfulRequests} formatValue={fmtInt} />
           <MetricCard label="Failed / Cancelled" metric={data.ai.failedRequests} formatValue={fmtInt} />
@@ -112,7 +112,7 @@ export function OverviewTab({ range }: { range: string }) {
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 pt-1">
-          <div className="lg:col-span-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-3">
+          <div className="lg:col-span-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-5 space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-semibold text-[var(--clavion-ink)]">
                 Daily AI Request Volume
@@ -124,7 +124,7 @@ export function OverviewTab({ range }: { range: string }) {
             <SimpleDailyChart series={data.ai.dailySeries} />
           </div>
 
-          <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-3">
+          <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-5 space-y-3">
             <h3 className="text-xs font-semibold text-[var(--clavion-ink)]">
               Requests by Model
             </h3>
@@ -152,17 +152,17 @@ export function OverviewTab({ range }: { range: string }) {
         </div>
       </section>
 
-      <section className="space-y-3">
+      <section className="space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-display text-sm font-semibold text-[var(--clavion-ink)]">
-            C. Financial & Operating Result ({data.financial.operatingResultLabel})
+            C. Financial &amp; Operating Result ({data.financial.operatingResultLabel})
           </h2>
           <span className="text-[11px] font-mono-code text-[var(--clavion-ink-subtle)]">
             Payment Gateway: {data.financial.paymentProviderStatus} · Provider Billing:{' '}
             {data.financial.providerBillingStatus}
           </span>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           <MetricCard label="Verified Gross Revenue" metric={data.financial.grossRevenueCents} formatValue={fmtCents} />
           <MetricCard label="Net Collected Revenue" metric={data.financial.netCollectedRevenueCents} formatValue={fmtCents} />
           <MetricCard label="Calculated AI Cost (Schedule)" metric={data.financial.calculatedAiCostUsd} formatValue={fmtUsd} />
@@ -170,11 +170,11 @@ export function OverviewTab({ range }: { range: string }) {
         </div>
       </section>
 
-      <section className="space-y-3">
+      <section className="space-y-3.5">
         <h2 className="font-display text-sm font-semibold text-[var(--clavion-ink)]">
-          D. System Connectivity & Reliability
+          D. System Connectivity &amp; Reliability
         </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           <MetricCard label="Express API Health" metric={data.system.apiHealth} />
           <MetricCard label="Firebase Connectivity" metric={data.system.firebaseConnectivity} />
           <MetricCard label="Gemini Connectivity" metric={data.system.geminiConnectivity} />

@@ -943,7 +943,7 @@ export function WorkbenchModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-5"
       style={{ backgroundColor: 'var(--clavion-overlay)' }}
       role="dialog"
       aria-modal="true"
@@ -952,35 +952,37 @@ export function WorkbenchModal({
     >
       <div
         style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
-        className="w-full max-w-3xl rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] overflow-hidden flex flex-col max-h-[88vh]"
+        className="w-full max-w-5xl rounded-t-3xl sm:rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] overflow-hidden flex flex-col max-h-[92vh] sm:max-h-[88vh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--clavion-border)]">
-          <div className="flex items-center gap-2.5">
-            <FlaskConical className="w-4 h-4 text-[var(--clavion-accent-ink)]" />
-            <div>
+        <div className="flex items-center justify-between px-5 sm:px-7 py-4 border-b border-[var(--clavion-border)] shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-[var(--clavion-accent-soft)] flex items-center justify-center shrink-0">
+              <FlaskConical className="w-4 h-4 text-[var(--clavion-accent-ink)]" />
+            </div>
+            <div className="min-w-0">
               <h2
                 id="workbench-title"
-                className="font-display text-lg font-semibold text-[var(--clavion-ink)]"
+                className="font-display text-lg font-semibold text-[var(--clavion-ink)] truncate"
               >
                 Clavion Intelligence Lab
               </h2>
-              <p className="text-xs text-[var(--clavion-ink-muted)]">
-                YouTube channel cloning, voiceover studio, visual generator, and deep research pipelines.
+              <p className="text-xs text-[var(--clavion-ink-muted)] truncate">
+                YouTube channel cloning, HyperFrames video studio, voiceover lab, free plugins &amp; research pipelines.
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] transition-colors cursor-pointer"
+            className="p-2 rounded-xl text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] transition-colors cursor-pointer shrink-0"
             aria-label="Close intelligence lab"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="px-6 pt-3 pb-2 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)] flex items-center gap-1.5 overflow-x-auto">
+        <div className="px-5 sm:px-7 pt-3 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)] flex items-center gap-4 sm:gap-5 overflow-x-auto no-scrollbar shrink-0">
           {(
             [
               { id: 'plugins', label: 'Free Plugins', icon: <Plug className="w-3.5 h-3.5" /> },
@@ -1007,9 +1009,9 @@ export function WorkbenchModal({
                   setTab(item.id);
                   setError(null);
                 }}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 pb-2.5 -mb-px text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   active
-                    ? 'bg-[var(--clavion-surface)] text-[var(--clavion-ink)] border-[var(--clavion-border)]'
+                    ? 'text-[var(--clavion-ink)] border-[var(--clavion-accent)] font-semibold'
                     : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] border-transparent'
                 }`}
               >
@@ -1020,7 +1022,7 @@ export function WorkbenchModal({
           })}
         </div>
 
-        <div className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1">
+        <div className="p-5 sm:p-7 space-y-5 overflow-y-auto flex-1">
           {error && (
             <div className="rounded-xl border border-[var(--clavion-error-border)] bg-[var(--clavion-error-bg)] px-3.5 py-2.5 text-xs text-[var(--clavion-error-ink)]">
               {error}

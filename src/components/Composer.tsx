@@ -629,6 +629,9 @@ export function Composer({
   };
 
   const handleKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) {
+      return;
+    }
     if (slashMenuOpen) {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -738,8 +741,8 @@ export function Composer({
   const ActiveToolIcon = activeToolObj.icon;
 
   return (
-    <div className="relative z-10 shrink-0 px-2.5 sm:px-6 pb-2 sm:pb-3.5 pt-1.5 bg-transparent">
-      <div className="max-w-[760px] mx-auto space-y-1.5">
+    <div className="relative z-10 shrink-0 px-3.5 sm:px-8 pb-3 sm:pb-5 pt-2 bg-transparent">
+      <div className="max-w-[840px] mx-auto space-y-2">
         <div
           onDragOver={(e) => {
             e.preventDefault();
@@ -847,7 +850,7 @@ export function Composer({
             </div>
           )}
 
-          <div className="px-3.5 sm:px-4 pt-3 pb-1.5">
+          <div className="px-4 sm:px-5 pt-3.5 pb-2">
             <textarea
               ref={textareaRef}
               value={text}
@@ -875,10 +878,10 @@ export function Composer({
 
           <div
             data-testid="composer-toolbar"
-            className="flex items-center justify-between gap-2 px-2.5 sm:px-3 pb-2.5 pt-0.5"
+            className="flex items-center justify-between gap-2 px-3 sm:px-4 pb-3 pt-1"
           >
             {/* Left controls: Attach + Brain Engine + Mode selector + Tools selector */}
-            <div className="flex items-center gap-0.5 sm:gap-1 min-w-0">
+            <div className="flex items-center gap-1 min-w-0">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -891,7 +894,7 @@ export function Composer({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="p-2 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-xl text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                className="p-2 min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
                 aria-label="Attach files (Universal: MP3, MP4, images, docs, up to 50 files)"
                 title="Attach files (Universal: Audio, Video, Images, Docs, Code — up to 50 files)"
               >

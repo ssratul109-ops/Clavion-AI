@@ -313,7 +313,7 @@ export function MessageItem({
   if (message.role === 'user') {
     return (
       <div className="group flex flex-col items-end">
-        <div className="clavion-glass-card max-w-[90%] sm:max-w-[78%] rounded-3xl bg-[var(--clavion-surface)] border border-[var(--clavion-border)] px-4 py-2.5 text-[15px] leading-relaxed text-[var(--clavion-ink)] shadow-sm">
+        <div className="clavion-glass-card max-w-[90%] sm:max-w-[78%] rounded-3xl bg-[var(--clavion-surface)] border border-[var(--clavion-border)] px-4.5 sm:px-5 py-3 text-[15px] leading-relaxed text-[var(--clavion-ink)] shadow-sm">
           {message.attachments.length > 0 && (
             <div className="flex flex-wrap gap-2 mb-2.5">
               {message.attachments.map((att, idx) => {
@@ -429,12 +429,12 @@ export function MessageItem({
   const webCitations = message.citations.filter((c) => !placeUrls.has(c.url));
 
   return (
-    <article className="group flex gap-3.5 sm:gap-4 items-start">
+    <article className="group flex gap-3.5 sm:gap-5 items-start">
       <div className="mt-0.5 shrink-0">
         <ClavionLogo size={28} active={isStreaming} />
       </div>
 
-      <div className="flex-1 min-w-0 space-y-3.5">
+      <div className="flex-1 min-w-0 space-y-4">
         <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--clavion-ink-muted)]">
           <span className="font-semibold text-[var(--clavion-ink)]">Clavion</span>
           {message.mode !== 'auto' && (
@@ -701,11 +701,11 @@ export function MessageItem({
         )}
 
         {!isStreaming && message.content && (
-          <div className="pt-1 flex flex-wrap items-center gap-1 text-xs text-[var(--clavion-ink-subtle)]">
+          <div className="pt-2.5 border-t border-[var(--clavion-border)]/50 flex flex-wrap items-center gap-1.5 text-xs text-[var(--clavion-ink-subtle)]">
             <button
               type="button"
               onClick={handleCopy}
-              className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 min-h-[36px] rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
             >
               {copied ? (
                 <>

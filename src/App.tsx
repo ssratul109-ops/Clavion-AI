@@ -1924,29 +1924,29 @@ export default function App() {
         <HauntedWorldBackdrop dimmed={displayedMessages.length > 0} />
 
         {/* Translucent Obsidian Workspace Header */}
-        <header className="relative z-20 h-[52px] shrink-0 flex items-center justify-between gap-1.5 sm:gap-4 px-2.5 sm:px-6 border-b border-[var(--clavion-border)]">
+        <header className="relative z-20 h-[56px] shrink-0 flex items-center justify-between gap-2 sm:gap-5 px-3.5 sm:px-7 border-b border-[var(--clavion-border)]">
           <div
             className="clavion-glass-card pointer-events-none absolute inset-0 -z-10 bg-[var(--clavion-rail)]"
             aria-hidden="true"
           />
-          <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             {!sidebarOpen && (
               <button
                 type="button"
                 onClick={() => setSidebarOpen(true)}
-                className="p-1.5 sm:p-2 min-w-[34px] sm:min-w-[38px] min-h-[36px] sm:min-h-[38px] flex items-center justify-center rounded-xl text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer shrink-0"
+                className="p-2 min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer shrink-0"
                 aria-label="Open sidebar"
               >
                 <Menu className="w-4 h-4" />
               </button>
             )}
-            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
               {!sidebarOpen && (
                 <span className="hidden sm:inline-flex shrink-0">
                   <ClavionLogo size={20} />
                 </span>
               )}
-              <span className="font-display text-[13.5px] sm:text-[15px] font-semibold tracking-normal sm:tracking-wide text-[var(--clavion-ink)] truncate">
+              <span className="font-display text-[14px] sm:text-[15.5px] font-semibold tracking-normal sm:tracking-wide text-[var(--clavion-ink)] truncate">
                 {isTemporaryChat ? (
                   'Temporary Chat'
                 ) : activeConversation ? (
@@ -1963,12 +1963,12 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => setCommandPaletteOpen(true)}
               data-testid="header-command-btn"
-              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 min-h-[36px] sm:min-h-[38px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 min-h-[38px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
               aria-label="Open Command Center and quick search"
               title="Command Center & Quick Search (⌘K)"
             >
@@ -1977,35 +1977,18 @@ export default function App() {
                 ⌘K
               </kbd>
             </button>
-            <button
-              type="button"
-              data-testid="ambient-audio-toggle"
-              onClick={() => void handleToggleAmbientAudio()}
-              aria-pressed={ambientAudioEnabled}
-              aria-label={ambientAudioEnabled ? 'Mute atmospheric ambient sound' : 'Enable atmospheric ambient sound'}
-              title={ambientAudioEnabled ? 'Mute haunted ambient audio' : 'Play atmospheric sanctuary sound'}
-              className={`inline-flex items-center justify-center w-9 h-9 rounded-xl text-xs font-medium transition-colors shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
-                ambientAudioEnabled
-                  ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
-                  : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]'
-              }`}
-            >
-              {ambientAudioEnabled ? (
-                <Volume2 className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <VolumeX className="w-3.5 h-3.5 shrink-0" />
-              )}
-            </button>
+
             <PWAInstallButton variant="header" />
+
             <div className="relative" ref={themeMenuRef}>
               <button
                 type="button"
                 onClick={() => setThemeMenuOpen((prev) => !prev)}
-                className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 min-h-[36px] sm:min-h-[38px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 min-h-[38px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
                 aria-label="Select color theme"
                 aria-haspopup="menu"
                 aria-expanded={themeMenuOpen}
-                title="Change workspace theme"
+                title="Change workspace theme & soundscape"
               >
                 {themePref === 'system' ? (
                   <Monitor className="w-3.5 h-3.5 text-[var(--clavion-ink-muted)] shrink-0" />
@@ -2019,7 +2002,7 @@ export default function App() {
                     aria-hidden="true"
                   />
                 )}
-                <span className="hidden sm:inline">
+                <span className="hidden md:inline">
                   {THEME_MENU_OPTIONS.find((o) => o.id === themePref)?.label || 'Theme'}
                 </span>
                 <ChevronDown className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] shrink-0" />
@@ -2030,8 +2013,11 @@ export default function App() {
                   role="menu"
                   aria-label="Workspace color themes"
                   style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
-                  className="absolute right-0 mt-1.5 w-48 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] p-1.5 z-50 space-y-0.5"
+                  className="absolute right-0 mt-1.5 w-52 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] p-1.5 z-50 space-y-0.5"
                 >
+                  <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--clavion-ink-subtle)]">
+                    Appearance
+                  </div>
                   {THEME_MENU_OPTIONS.map((option) => {
                     const selected = themePref === option.id;
                     return (
@@ -2064,6 +2050,33 @@ export default function App() {
                       </button>
                     );
                   })}
+
+                  <div className="my-1 border-t border-[var(--clavion-border)]" />
+
+                  <button
+                    type="button"
+                    data-testid="ambient-audio-toggle"
+                    onClick={() => void handleToggleAmbientAudio()}
+                    aria-pressed={ambientAudioEnabled}
+                    aria-label={ambientAudioEnabled ? 'Mute atmospheric ambient sound' : 'Enable atmospheric ambient sound'}
+                    className={`w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                      ambientAudioEnabled
+                        ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                        : 'text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)]'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      {ambientAudioEnabled ? (
+                        <Volume2 className="w-3.5 h-3.5 shrink-0" />
+                      ) : (
+                        <VolumeX className="w-3.5 h-3.5 text-[var(--clavion-ink-muted)] shrink-0" />
+                      )}
+                      <span className="truncate">Soundscape</span>
+                    </span>
+                    <span className="text-[10.5px] font-mono-code opacity-80 shrink-0">
+                      {ambientAudioEnabled ? 'On' : 'Off'}
+                    </span>
+                  </button>
                 </div>
               )}
             </div>
@@ -2072,7 +2085,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShareModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-2 sm:px-3 min-h-[36px] sm:min-h-[38px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[38px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 aria-label="Share or export conversation"
                 title="Share / Export (.md or .html)"
               >
@@ -2081,26 +2094,12 @@ export default function App() {
               </button>
             )}
 
-            <button
-              type="button"
-              data-testid="header-studio-btn"
-              onClick={() => {
-                setWorkbenchInitialTab('video_editor');
-                setWorkbenchOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[36px] sm:min-h-[38px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              title="Open Studios: AI Video Editor, YouTube Cloner & Voice Lab"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
-              <span className="hidden sm:inline">Studios</span>
-            </button>
-
             <div className="h-4 w-px bg-[var(--clavion-border)] mx-0.5 sm:mx-1 hidden sm:block" aria-hidden="true" />
 
             <button
               type="button"
               onClick={handleNewChat}
-              className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 min-h-[36px] sm:min-h-[38px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 min-h-[38px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
               <span className="hidden sm:inline">New chat</span>
@@ -2118,7 +2117,7 @@ export default function App() {
               className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain"
             >
               {authError && (
-                <div className="max-w-[760px] mx-auto px-4 pt-4">
+                <div className="max-w-[840px] mx-auto px-4 sm:px-8 pt-5">
                   <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border border-[var(--clavion-warning-border)] bg-[var(--clavion-warning-bg)] text-xs text-[var(--clavion-warning-ink)]">
                     <span>Sign-in notice: {authError}</span>
                   </div>
@@ -2126,8 +2125,8 @@ export default function App() {
               )}
 
               {isTemporaryChat && displayedMessages.length > 0 && (
-                <div className="max-w-[760px] mx-auto px-4 pt-4">
-                  <div className="flex items-center justify-between gap-3 px-4 py-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-xs text-[var(--clavion-ink-muted)]">
+                <div className="max-w-[840px] mx-auto px-4 sm:px-8 pt-5">
+                  <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-xs text-[var(--clavion-ink-muted)]">
                     <span className="inline-flex items-center gap-2">
                       <EyeOff className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
                       <span>Temporary chat active · Messages are not saved to history or memory</span>
@@ -2168,7 +2167,7 @@ export default function App() {
                   }}
                 />
               ) : (
-                <div className="max-w-[760px] mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-8">
+                <div className="max-w-[840px] mx-auto px-4 sm:px-8 py-7 sm:py-9 space-y-9">
                   {displayedMessages.map((msg, msgIndex) => (
                     <MessageItem
                       key={msg.id}

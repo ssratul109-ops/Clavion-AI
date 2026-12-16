@@ -50,19 +50,30 @@ export type AdminTabId =
   | 'health'
   | 'settings';
 
-const ADMIN_TABS: Array<{ id: AdminTabId; label: string; icon: typeof LayoutDashboard }> = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'users', label: 'Users', icon: Users },
-  { id: 'ai', label: 'AI Analytics', icon: BarChart3 },
-  { id: 'costs', label: 'API Costs & Billing', icon: Coins },
-  { id: 'finance', label: 'Revenue & Finance', icon: CreditCard },
-  { id: 'subscriptions', label: 'Subscriptions & Plans', icon: FileText },
-  { id: 'quotas', label: 'Usage Limits & Quotas', icon: Gauge },
-  { id: 'security', label: 'Security & RBAC', icon: Shield },
-  { id: 'audit', label: 'Audit Logs', icon: Lock },
-  { id: 'health', label: 'System Health', icon: Activity },
-  { id: 'settings', label: 'Settings & Privacy', icon: Settings },
+const ADMIN_TABS: Array<{
+  id: AdminTabId;
+  label: string;
+  section: 'Platform & Analytics' | 'Finance & Access' | 'Governance & Operations';
+  icon: typeof LayoutDashboard;
+}> = [
+  { id: 'overview', label: 'Overview', section: 'Platform & Analytics', icon: LayoutDashboard },
+  { id: 'users', label: 'Users', section: 'Platform & Analytics', icon: Users },
+  { id: 'ai', label: 'AI Analytics', section: 'Platform & Analytics', icon: BarChart3 },
+  { id: 'costs', label: 'API Costs & Billing', section: 'Finance & Access', icon: Coins },
+  { id: 'finance', label: 'Revenue & Finance', section: 'Finance & Access', icon: CreditCard },
+  { id: 'subscriptions', label: 'Subscriptions & Plans', section: 'Finance & Access', icon: FileText },
+  { id: 'quotas', label: 'Usage Limits & Quotas', section: 'Finance & Access', icon: Gauge },
+  { id: 'security', label: 'Security & RBAC', section: 'Governance & Operations', icon: Shield },
+  { id: 'audit', label: 'Audit Logs', section: 'Governance & Operations', icon: Lock },
+  { id: 'health', label: 'System Health', section: 'Governance & Operations', icon: Activity },
+  { id: 'settings', label: 'Settings & Privacy', section: 'Governance & Operations', icon: Settings },
 ];
+
+const ADMIN_SECTIONS = [
+  'Platform & Analytics',
+  'Finance & Access',
+  'Governance & Operations',
+] as const;
 
 const TIME_RANGES = [
   { id: '24h', label: '24h' },
@@ -289,12 +300,12 @@ export function AdminDashboard({
       )}
 
       <aside
-        className={`fixed lg:static inset-y-0 left-0 z-40 w-[264px] shrink-0 flex flex-col border-r border-[var(--clavion-border)] bg-[var(--clavion-rail)] transition-transform duration-200 ${
+        className={`fixed lg:static inset-y-0 left-0 z-40 w-[272px] shrink-0 flex flex-col border-r border-[var(--clavion-border)] bg-[var(--clavion-rail)] transition-transform duration-200 ${
           mobileNavOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
         aria-label="Super Admin Navigation"
       >
-        <div className="h-[54px] px-4 flex items-center justify-between border-b border-[var(--clavion-border)] shrink-0">
+        <div className="h-[56px] px-4 flex items-center justify-between border-b border-[var(--clavion-border)] shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <ClavionLogo size={24} />
             <span className="font-display text-sm font-semibold tracking-tight truncate">
@@ -311,40 +322,49 @@ export function AdminDashboard({
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto p-2.5 space-y-0.5">
-          {ADMIN_TABS.map((item) => {
-            const Icon = item.icon;
-            const selected = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  setActiveTab(item.id);
-                  setMobileNavOpen(false);
-                }}
-                className={`w-full flex items-center gap-2.5 px-3 py-2 min-h-[38px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                  selected
-                    ? 'bg-[var(--clavion-surface)] text-[var(--clavion-ink)] border border-[var(--clavion-border)]'
-                    : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] border border-transparent'
-                }`}
-              >
-                <Icon
-                  className={`w-4 h-4 shrink-0 ${
-                    selected ? 'text-[var(--clavion-accent-ink)]' : 'text-[var(--clavion-ink-subtle)]'
-                  }`}
-                />
-                <span className="truncate">{item.label}</span>
-              </button>
-            );
-          })}
+        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+          {ADMIN_SECTIONS.map((section) => (
+            <div key={section} className="space-y-1.5">
+              <div className="px-3 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--clavion-ink-subtle)]">
+                {section}
+              </div>
+              <div className="space-y-1">
+                {ADMIN_TABS.filter((item) => item.section === section).map((item) => {
+                  const Icon = item.icon;
+                  const selected = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveTab(item.id);
+                        setMobileNavOpen(false);
+                      }}
+                      className={`w-full flex items-center gap-2.5 px-3 py-2 min-h-[40px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                        selected
+                          ? 'bg-[var(--clavion-surface)] text-[var(--clavion-ink)] border border-[var(--clavion-border)] shadow-xs'
+                          : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] border border-transparent'
+                      }`}
+                    >
+                      <Icon
+                        className={`w-4 h-4 shrink-0 ${
+                          selected ? 'text-[var(--clavion-accent-ink)]' : 'text-[var(--clavion-ink-subtle)]'
+                        }`}
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </nav>
 
-        <div className="p-3 border-t border-[var(--clavion-border)] space-y-2.5 shrink-0">
+        <div className="p-3.5 border-t border-[var(--clavion-border)] space-y-2.5 shrink-0">
           <button
             type="button"
             onClick={onNavigateHome}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 min-h-[38px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium whitespace-nowrap cursor-pointer"
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 min-h-[40px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium whitespace-nowrap cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Back to Clavion Chat</span>
@@ -373,7 +393,7 @@ export function AdminDashboard({
       </aside>
 
       <div className="flex-1 flex flex-col min-w-0 min-h-0">
-        <header className="h-[54px] shrink-0 flex items-center justify-between gap-4 px-4 sm:px-6 border-b border-[var(--clavion-border)] bg-[var(--clavion-bg)]">
+        <header className="h-[56px] shrink-0 flex items-center justify-between gap-4 px-5 sm:px-8 border-b border-[var(--clavion-border)] bg-[var(--clavion-bg)]">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -383,9 +403,14 @@ export function AdminDashboard({
             >
               <Menu className="w-4 h-4" />
             </button>
-            <h1 className="font-display text-sm sm:text-base font-semibold tracking-tight truncate">
-              {activeTabMeta.label}
-            </h1>
+            <div className="min-w-0">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--clavion-ink-subtle)] hidden sm:block leading-none mb-0.5">
+                {activeTabMeta.section}
+              </div>
+              <h1 className="font-display text-sm sm:text-base font-semibold tracking-tight truncate">
+                {activeTabMeta.label}
+              </h1>
+            </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -472,8 +497,8 @@ export function AdminDashboard({
           </div>
         </header>
 
-        <main className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6">
-          <div key={`${activeTab}_${refreshNonce}`} className="max-w-[1360px] mx-auto">
+        <main className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-8">
+          <div key={`${activeTab}_${refreshNonce}`} className="max-w-[1400px] mx-auto space-y-7">
             {activeTab === 'overview' && <OverviewTab range={range} />}
             {activeTab === 'users' && <UsersTab />}
             {activeTab === 'ai' && <AiAnalyticsTab range={range} />}
