@@ -147,6 +147,10 @@ function getDb(): DatabaseSync {
   const db = new DatabaseSync(configuredDbPath);
   if (configuredDbPath !== ':memory:') {
     db.exec('PRAGMA journal_mode = WAL;');
+    db.exec('PRAGMA synchronous = NORMAL;');
+    db.exec('PRAGMA cache_size = -64000;'); // 64 MB in-memory page cache
+    db.exec('PRAGMA temp_store = MEMORY;'); // Keep temporary tables and sorts in RAM
+    db.exec('PRAGMA mmap_size = 268435456;'); // 256 MB memory-mapped I/O
   }
   db.exec('PRAGMA foreign_keys = ON;');
 

@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import compression from 'compression';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'fs';
 import http from 'http';
@@ -26,6 +27,19 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
     res.setHeader('Permissions-Policy', 'camera=(self), geolocation=(self), microphone=(self)');
     next();
   });
+
+  // Gzip/deflate compression for static assets and API payloads (bypasses SSE streams)
+  app.use(
+    compression({
+      threshold: 1024,
+      filter: (req, res) => {
+        if (req.headers['accept']?.includes('text/event-stream')) {
+          return false;
+        }
+        return compression.filter(req, res);
+      },
+    }),
+  );
 
   app.use(
     express.json({
@@ -201,6 +215,12 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
             res.setHeader('Cache-Control', 'no-cache');
           } else if (path.basename(filePath) === 'sw.js' || path.basename(filePath) === 'registerSW.js') {
             res.setHeader('Cache-Control', 'no-cache');
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`) || filePath.includes('/assets/')) {
+            // Hashed bundle chunks and stylesheets: immutable 1 year cache
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else {
+            // Icons, images, and public assets: cached with revalidation
+            res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
           }
         },
       }),

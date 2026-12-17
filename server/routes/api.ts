@@ -635,6 +635,7 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders?.();
 
   const abortController = new AbortController();
@@ -1381,6 +1382,7 @@ router.get('/audio/voices', async (req: Request, res: Response) => {
       return true;
     });
 
+    res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
     res.json({
       voices: filtered,
       total: cachedVoices.items.length,

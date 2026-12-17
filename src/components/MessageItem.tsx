@@ -22,7 +22,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useEffect, useRef, useState } from 'react';
 import type {
   ArtifactItem,
   ChatMessageRecord,
@@ -71,7 +71,7 @@ interface MessageItemProps {
   onSelectFollowUp?: (prompt: string) => void;
 }
 
-export function MessageItem({
+function MessageItemComponent({
   message,
   isStreaming = false,
   streamingStage = '',
@@ -904,3 +904,30 @@ export function MessageItem({
     </article>
   );
 }
+
+export const MessageItem = memo(MessageItemComponent, (prev, next) => {
+  // If streaming status changed, must re-render
+  if (prev.isStreaming !== next.isStreaming) return false;
+  // If actively streaming, re-render whenever content or stage advances
+  if (next.isStreaming) {
+    return (
+      prev.message.content === next.message.content &&
+      prev.streamingStage === next.streamingStage &&
+      prev.streamingStages?.length === next.streamingStages?.length
+    );
+  }
+  // For non-streaming messages, skip re-render unless message content, status or attachments changed
+  return (
+    prev.message.id === next.message.id &&
+    prev.message.content === next.message.content &&
+    prev.message.createdAtMs === next.message.createdAtMs &&
+    prev.message.modelUsed === next.message.modelUsed &&
+    prev.message.attachments?.length === next.message.attachments?.length &&
+    prev.voiceName === next.voiceName &&
+    prev.followUps === next.followUps &&
+    prev.onEditUserMessage === next.onEditUserMessage &&
+    prev.onRegenerateAssistant === next.onRegenerateAssistant &&
+    prev.onOpenArtifact === next.onOpenArtifact &&
+    prev.onSelectFollowUp === next.onSelectFollowUp
+  );
+});
