@@ -231,6 +231,27 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
     mode: 'auto',
     template: 'বাংলায় স্পষ্ট ও সুন্দরভাবে উত্তর দাও: ',
   },
+  {
+    cmd: '/hack',
+    label: 'Ethical Hacking Lab',
+    hint: 'Learn ethical hacking visually with interactive Kali terminal & network simulators',
+    mode: 'expert',
+    template: 'আমাকে ভিজ্যুয়াল ও ইন্টারেক্টিভ সিমুলেটরসহ এথিক্যাল হ্যাকিং শেখাও: ',
+  },
+  {
+    cmd: '/cyber',
+    label: 'Cybersecurity Visual Academy',
+    hint: 'Visual deep-dive into OWASP Top 10, penetration testing & defensive blueprints',
+    mode: 'expert',
+    template: 'Teach me cybersecurity & penetration testing visually with interactive Canvas lab: ',
+  },
+  {
+    cmd: '/intellect',
+    label: 'Autonomous Intellect & Creative Agency',
+    hint: 'Execute any task autonomously with innate intellect, first-principles logic & creativity',
+    mode: 'expert',
+    template: 'তোমার নিজস্ব মেধা ও ক্রিয়েটিভিটি কাজে লাগিয়ে এই কাজটি সম্পূর্ণ নিখুঁতভাবে করে দাও: ',
+  },
 ];
 
 const TEXT_EXTENSIONS = new Set([

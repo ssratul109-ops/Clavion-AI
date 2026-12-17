@@ -386,4 +386,31 @@ export const FREE_CLAVION_PLUGINS: ClavionPluginDefinition[] = [
     targetTab: 'decision',
     isDefaultEnabled: true,
   },
+  {
+    id: 'ethical_hacking_lab',
+    name: 'Ethical Hacking & Visual Cyber Lab',
+    category: 'developer',
+    tagline: 'Interactive Kali terminal simulator, OWASP web exploits & packet flow visualizer',
+    description:
+      'Teaches ethical hacking visually with live interactive Canvas simulators, Kali Linux toolguides, network packet visualizers, SQLi/XSS playgrounds, CTF walkthroughs, and defense strategies.',
+    badge: 'CyberSec',
+    directive:
+      'Ethical Hacking Visual Lab Plugin Active: Teach ethical hacking, penetration testing, Kali Linux, and OWASP defense visually with interactive HTML/SVG Canvas simulators, packet flow diagrams, and blue-team mitigation blueprints.',
+    quickPrompt: 'Teach me ethical hacking visually with an interactive Kali terminal simulator and network packet flow.',
+    isDefaultEnabled: true,
+  },
+  {
+    id: 'autonomous_intellect',
+    name: 'Autonomous Intellect & Creative Studio',
+    category: 'apex',
+    tagline: 'Innate reasoning, creative problem-solving & universal task execution',
+    description:
+      'Endows Clavion with autonomous problem deconstruction, creative architectural design, first-principles synthesis, and 100% complete execution on any assigned task.',
+    badge: 'Intellect',
+    directive:
+      'Autonomous Intellect Plugin Active: Use creative problem-solving, think from first principles, anticipate edge cases, and execute any software, security, 3D, math, or creative task with 100% completeness.',
+    quickPrompt: 'Deconstruct and solve my task with autonomous creativity and complete production execution.',
+    targetTab: 'apex_core',
+    isDefaultEnabled: true,
+  },
 ];

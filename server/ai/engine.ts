@@ -37,6 +37,28 @@ import {
   searchPlacesAndMaps,
   searchWebSources,
 } from './tools.ts';
+import {
+  ETHICAL_HACKING_INSTRUCTION,
+  isEthicalHackingPrompt,
+} from './ethicalHackingKnowledge.ts';
+import {
+  OMNI_CAPABILITIES_INSTRUCTION,
+  buildOmniCapabilitiesDashboardHtml,
+  isOmniCapabilityInquiry,
+} from './omniKnowledge.ts';
+import {
+  AUTONOMOUS_INTELLECT_INSTRUCTION,
+  buildAutonomousCreativeSandboxHtml,
+  isAutonomousIntellectPrompt,
+} from './autonomousIntellect.ts';
+
+export {
+  buildAutonomousCreativeSandboxHtml,
+  buildOmniCapabilitiesDashboardHtml,
+  isAutonomousIntellectPrompt,
+  isEthicalHackingPrompt,
+  isOmniCapabilityInquiry,
+};
 
 export interface HistoryTurn {
   role: 'user' | 'assistant';
@@ -445,6 +467,33 @@ export function fastClassifyIntent(prompt: string, hasAttachments: boolean): Int
     };
   }
 
+  if (isAutonomousIntellectPrompt(trimmed)) {
+    return {
+      intent: 'autonomous intellect & universal creative synthesis',
+      complexity: 'high',
+      needsWebSearch: false,
+      recommendedMode: 'expert',
+    };
+  }
+
+  if (isOmniCapabilityInquiry(trimmed)) {
+    return {
+      intent: 'omni capabilities & engineering mastery',
+      complexity: 'high',
+      needsWebSearch: false,
+      recommendedMode: 'expert',
+    };
+  }
+
+  if (isEthicalHackingPrompt(trimmed)) {
+    return {
+      intent: 'ethical hacking & visual cyber lab',
+      complexity: 'high',
+      needsWebSearch: false,
+      recommendedMode: 'expert',
+    };
+  }
+
   if (urls.length > 0) {
     return {
       intent: isGrowthAssistantPrompt(trimmed, urls) ? 'channel & business growth' : 'url analysis',
@@ -635,6 +684,7 @@ export function buildSystemInstruction(params: {
   isBookQuery: boolean;
   isGrowthQuery: boolean;
   isCreatorQuery: boolean;
+  isEthicalHackingQuery?: boolean;
   allowMemoryTag: boolean;
   youtubeChannelContext?: YouTubeAssistantContext;
   metaRules?: ApexMetaRule[];
@@ -744,6 +794,13 @@ export function buildSystemInstruction(params: {
     sections.push(
       'Deep Verification & Reflection Standard: Before finalizing complex logic, math, or architecture, compare at least two plausible approaches, verify boundary/failure cases, and resolve any internal contradiction before writing the final answer.',
     );
+  }
+
+  sections.push(OMNI_CAPABILITIES_INSTRUCTION);
+  sections.push(AUTONOMOUS_INTELLECT_INSTRUCTION);
+
+  if (params.isEthicalHackingQuery) {
+    sections.push(ETHICAL_HACKING_INSTRUCTION);
   }
 
   if (params.includeBrief) {
@@ -1356,6 +1413,9 @@ export async function runClavionStream(
 
   const hasMaps = toolPreset === 'maps';
   const hasPython = toolPreset === 'python';
+  const isAutonomousIntellect = isAutonomousIntellectPrompt(request.prompt);
+  const isOmni = isOmniCapabilityInquiry(request.prompt);
+  const isEthicalHacking = isEthicalHackingPrompt(request.prompt);
   const isGrowthQuery = !hasMaps && !hasPython && isGrowthAssistantPrompt(request.prompt, urls);
   const isBookQuery = !hasMaps && !hasPython && isBookOrScholarlyPrompt(request.prompt);
   if (!hasMaps && !hasPython && !isCreatorInquiryPrompt(request.prompt) && (isGrowthQuery || isBookQuery || urls.length > 0)) {
@@ -1367,19 +1427,25 @@ export async function runClavionStream(
 
   emit({
     type: 'stage',
-    stage: hasMaps
-      ? 'Searching Google Maps places & reviews'
-      : hasPython
-        ? 'Initializing Python compute sandbox'
-        : hasUrls
-          ? 'Inspecting live channel / business URL & web context'
-          : isBookQuery
-            ? 'Searching free published books & scholarly sources'
-            : enableSearch
-              ? 'Searching live web sources and verifying evidence'
-              : includeBrief
-                ? 'Structuring analysis and reasoning'
-                : 'Synthesizing response',
+    stage: isAutonomousIntellect
+      ? 'Engaging Autonomous Intellect & Creative Synthesis Engine'
+      : isOmni
+        ? 'Activating Omni-Discipline Capabilities & Engineering Matrix'
+        : isEthicalHacking
+          ? 'Engaging Ethical Hacking & Visual Cyber Lab'
+          : hasMaps
+            ? 'Searching Google Maps places & reviews'
+            : hasPython
+              ? 'Initializing Python compute sandbox'
+              : hasUrls
+                ? 'Inspecting live channel / business URL & web context'
+                : isBookQuery
+                  ? 'Searching free published books & scholarly sources'
+                  : enableSearch
+                    ? 'Searching live web sources and verifying evidence'
+                    : includeBrief
+                      ? 'Structuring analysis and reasoning'
+                      : 'Synthesizing response',
     intent: detectedIntent,
     resolvedMode,
   });
@@ -1478,6 +1544,7 @@ export async function runClavionStream(
     isBookQuery,
     isGrowthQuery,
     isCreatorQuery: isCreatorInquiryPrompt(activeRequest.prompt),
+    isEthicalHackingQuery: isEthicalHackingPrompt(activeRequest.prompt),
     allowMemoryTag,
     youtubeChannelContext: request.youtubeChannelContext,
     metaRules: request.metaRules,
