@@ -5,6 +5,9 @@ import type {
   ApexMetaRule,
   AttachmentPayload,
   DecisionAuditResult,
+  FrontierStreamEvent,
+  FrontierThinkingDepth,
+  FrontierToolProfile,
   IntelligenceMode,
   MemoryCategory,
   RecentThreadContext,
@@ -15,6 +18,7 @@ import type {
   YouTubeChannelProfile,
   YouTubePromptType,
 } from '../../src/types/clavion.ts';
+import { runFrontierInteractionStream } from '../ai/frontier.ts';
 import {
   CLAVION_FALLBACK_MODELS,
   CLAVION_MODELS,
@@ -34,7 +38,7 @@ import {
   type MemoryContextItem,
 } from '../ai/engine.ts';
 import { convertWavToMp3Buffer } from '../ai/audioCodec.ts';
-import { searchWebSources } from '../ai/tools.ts';
+import { analyzeCodeAndSecurity, searchWebSources } from '../ai/tools.ts';
 import {
   YouTubeChannelValidationError,
   cloneYouTubeChannelWithAi,
@@ -871,7 +875,7 @@ router.post('/embeddings', async (req: Request, res: Response) => {
   }
 });
 
-// 2. Calibrated Zero-Output-Token Decisions API (gemini-decision-1, v1beta)
+// 2. Calibrated Zero-Output-Token Decisions API (gemini-decision-2, v1beta)
 router.post('/decisions/analyze', async (req: Request, res: Response) => {
   if (!checkRateLimit(req, 25, 60_000)) {
     res.status(429).json({ error: 'Too many decision audit requests.' });
@@ -1248,6 +1252,7 @@ router.post('/structured', async (req: Request, res: Response) => {
           config: {
             responseMimeType: 'application/json',
             responseSchema: schemaByPreset[selectedPreset],
+            thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.MEDIUM) },
             ...(urls.length > 0 ? { tools: [{ urlContext: {} }] } : {}),
           },
         }),
@@ -1947,22 +1952,24 @@ router.post('/agent/orchestrate', async (req: Request, res: Response) => {
     }
     const callResearcher = (withBuiltInGoogleSearch: boolean) =>
       generateContentWithModelFallback(
-        withBuiltInGoogleSearch ? [CLAVION_MODELS.primary] : CLAVION_FALLBACK_MODELS.fastChain,
+        withBuiltInGoogleSearch ? [CLAVION_MODELS.primary] : CLAVION_FALLBACK_MODELS.primaryChain,
         (model) =>
           ai.models.generateContent({
             model,
-            contents: `Task Goal:\n${goal.trim()}${preGroundedWebContext}\n\nExtract key facts, technical constraints, proven patterns, and open risks in crisp bullet points.`,
+            contents: `Task Goal:\n${goal.trim()}${preGroundedWebContext}\n\nExtract key facts, technical constraints, security/concurrency boundaries, proven patterns, and open risks in crisp bullet points.`,
             config: {
               abortSignal: controller.signal,
               systemInstruction:
-                'You are the Researcher Agent in a 4-agent team. Gather accurate facts, constraints, and edge cases concisely.',
-              ...(withBuiltInGoogleSearch ? { tools: [{ googleSearch: {} }] } : {}),
+                'You are the Researcher Agent in a 4-agent team. Gather accurate facts, technical constraints, and edge cases concisely.',
+              ...(withBuiltInGoogleSearch
+                ? { tools: [{ googleSearch: {} }] }
+                : { thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.MEDIUM) } }),
             },
           }),
         (m) => {
           modelUsed = m;
         },
-        withBuiltInGoogleSearch ? 8_000 : 14_000,
+        withBuiltInGoogleSearch ? 10_000 : 18_000,
       );
 
     let researchResp;
@@ -1992,23 +1999,25 @@ router.post('/agent/orchestrate', async (req: Request, res: Response) => {
 
     if (clientClosed) return;
 
-    // Agent 2: Coder & Architect
+    // Agent 2: Coder & Architect (Principal Engineer depth)
     sendSse({ type: 'agent_stage', agent: 'Architect', status: 'running' });
     const buildResp = await generateContentWithModelFallback(
-      CLAVION_FALLBACK_MODELS.fastChain,
+      CLAVION_FALLBACK_MODELS.primaryChain,
       (model) =>
         ai.models.generateContent({
           model,
-          contents: `Task Goal:\n${goal.trim()}\n\nResearch Findings:\n${researchText.slice(0, 6000)}\n\nProduce a concrete, production-ready technical plan, implementation, or structured deliverable.`,
+          contents: `Task Goal:\n${goal.trim()}\n\nResearch Findings:\n${researchText.slice(0, 6000)}\n\nProduce a complete, zero-placeholder, production-ready technical architecture, implementation, or deliverable with explicit error handling, type safety, and security invariants.`,
           config: {
             abortSignal: controller.signal,
             systemInstruction:
-              'You are the Architect & Coder Agent. Deliver concrete implementation steps, clean runnable code/HTML/TS where relevant, and explicit trade-offs.',
-            thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.LOW) },
+              'You are the Principal Architect & Coder Agent. Trace data flows end-to-end (storage -> API -> UI), write complete runnable code without placeholders or TODOs, enforce security-by-default rules, and state trade-offs clearly.',
+            thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.HIGH) },
           },
         }),
-      undefined,
-      16_000,
+      (m) => {
+        modelUsed = m;
+      },
+      26_000,
     );
     trackMeta(buildResp);
     const buildText = (buildResp.text ?? '').trim();
@@ -2016,46 +2025,79 @@ router.post('/agent/orchestrate', async (req: Request, res: Response) => {
 
     if (clientClosed) return;
 
-    // Agent 3: Reviewer
+    // Agent 3: Reviewer (Deterministic Static Security/Syntax Audit + Adversarial Principal Review)
     sendSse({ type: 'agent_stage', agent: 'Reviewer', status: 'running' });
+    const fencedBlocks: Array<{ language: string; code: string }> = [];
+    const fenceRe = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g;
+    let fenceMatch: RegExpExecArray | null;
+    while ((fenceMatch = fenceRe.exec(buildText)) !== null && fencedBlocks.length < 4) {
+      const codeBody = fenceMatch[2]?.trim();
+      if (codeBody && codeBody.length >= 20) {
+        fencedBlocks.push({
+          language: fenceMatch[1]?.trim() || 'typescript',
+          code: codeBody,
+        });
+      }
+    }
+    const staticAuditReports = fencedBlocks.map((block, idx) => {
+      const audit = analyzeCodeAndSecurity({ code: block.code, language: block.language });
+      return { blockIndex: idx + 1, language: block.language, summary: audit.summary, payload: audit.payload };
+    });
+    const staticAuditContext =
+      staticAuditReports.length > 0
+        ? `\n\nDeterministic Static Security & Delimiter Scan Results:\n${JSON.stringify(staticAuditReports).slice(0, 3500)}`
+        : '';
+
     const reviewResp = await generateContentWithModelFallback(
-      CLAVION_FALLBACK_MODELS.liteChain,
+      CLAVION_FALLBACK_MODELS.primaryChain,
       (model) =>
         ai.models.generateContent({
           model,
-          contents: `Goal:\n${goal.trim()}\n\nDraft Solution:\n${buildText.slice(0, 8000)}\n\nAudit strictly for bugs, security risks, ungrounded claims, and missing edge cases. List specific fixes.`,
+          contents: `Goal:\n${goal.trim()}\n\nDraft Solution:\n${buildText.slice(0, 9000)}${staticAuditContext}\n\nAudit strictly for bugs, race conditions, security risks (XSS, SQLi, SSRF, hardcoded secrets, auth bypass), ungrounded claims, missing edge cases, and unbalanced syntax. Provide exact actionable fixes.`,
           config: {
             abortSignal: controller.signal,
             systemInstruction:
-              'You are an adversarial Principal Reviewer Agent. Identify real flaws, edge cases, and corrections concisely.',
+              'You are an adversarial Principal Security & Code Reviewer Agent. Catch concrete flaws, delimiter mismatches, missing error paths, and edge cases concisely.',
+            thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.HIGH) },
           },
         }),
-      undefined,
-      14_000,
+      (m) => {
+        modelUsed = m;
+      },
+      24_000,
     );
     trackMeta(reviewResp);
     const reviewText = (reviewResp.text ?? '').trim();
-    sendSse({ type: 'agent_output', agent: 'Reviewer', output: reviewText });
+    sendSse({
+      type: 'agent_output',
+      agent: 'Reviewer',
+      output: reviewText,
+      ...(staticAuditReports.length > 0
+        ? { staticAuditSummary: staticAuditReports.map((r) => `Block #${r.blockIndex} (${r.language}): ${r.summary}`) }
+        : {}),
+    });
 
     if (clientClosed) return;
 
     // Agent 4: Synthesizer
     sendSse({ type: 'agent_stage', agent: 'Synthesizer', status: 'running' });
     const synthResp = await generateContentWithModelFallback(
-      CLAVION_FALLBACK_MODELS.fastChain,
+      CLAVION_FALLBACK_MODELS.primaryChain,
       (model) =>
         ai.models.generateContent({
           model,
-          contents: `Original Goal:\n${goal.trim()}\n\nResearcher Notes:\n${researchText.slice(0, 4000)}\n\nArchitect Solution:\n${buildText.slice(0, 6000)}\n\nReviewer Critique:\n${reviewText.slice(0, 3000)}\n\nSynthesize the final polished, corrected, verified solution incorporating every valid reviewer fix.`,
+          contents: `Original Goal:\n${goal.trim()}\n\nResearcher Notes:\n${researchText.slice(0, 4000)}\n\nArchitect Solution:\n${buildText.slice(0, 7000)}\n\nReviewer Critique & Static Audit:\n${reviewText.slice(0, 4000)}\n\nSynthesize the final polished, corrected, verified deliverable incorporating every valid reviewer and security-audit fix with zero placeholders.`,
           config: {
             abortSignal: controller.signal,
             systemInstruction:
-              'You are the Synthesizer Agent. Merge the work into one authoritative, verified Markdown deliverable.',
-            thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.LOW) },
+              'You are the Principal Synthesizer Agent. Merge the engineering, security, and research passes into one authoritative, verified Markdown deliverable.',
+            thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.HIGH) },
           },
         }),
-      undefined,
-      16_000,
+      (m) => {
+        modelUsed = m;
+      },
+      28_000,
     );
     trackMeta(synthResp);
     const finalText = (synthResp.text ?? '').trim();
@@ -2454,13 +2496,13 @@ router.post('/research/deep', async (req: Request, res: Response) => {
                 contents: `Investigate rigorously from the verified retrieved sources.${webContextBlock}\nTopic: ${cleanTopic}\nAngle: ${item.angle}\nResearch Query: ${item.query}\n\nRules:\n- Synthesize concrete numbers, dates, versions, and engineering trade-offs concisely.\n- Flag unverified or missing details explicitly instead of guessing.`,
                 config: {
                   abortSignal: controller.signal,
-                  thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.LOW) },
+                  thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.MEDIUM) },
                 },
               }),
             (m) => {
               modelUsed = m;
             },
-            18_000,
+            20_000,
           );
         }
         trackMeta(resp);
@@ -2516,13 +2558,13 @@ router.post('/research/deep', async (req: Request, res: Response) => {
           ].join('\n\n'),
           config: {
             abortSignal: controller.signal,
-            thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.HIGH) },
+            thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.XHIGH) },
           },
         }),
       (m) => {
         modelUsed = m;
       },
-      22_000,
+      32_000,
     );
     trackMeta(synthResp);
     const reportMarkdown = (synthResp.text ?? '').trim();
@@ -2650,13 +2692,13 @@ router.post('/studio/visual', async (req: Request, res: Response) => {
           config: {
             systemInstruction:
               'You are a Principal Brand & Vector Graphics Designer. Output only clean, rich, production-grade standalone <svg> artwork.',
-            thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.LOW) },
+            thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.HIGH) },
           },
         }),
       (m) => {
         modelUsed = m;
       },
-      22_000,
+      28_000,
     );
 
     const svg = sanitizeGeneratedSvg(response.text ?? '');
@@ -3196,6 +3238,177 @@ router.post('/apex/meta-learn', async (req: Request, res: Response) => {
     feedbackNote: feedbackNote.trim(),
   });
   res.json(rule);
+});
+
+// ---------------------------------------------------------------------------
+// 15. Clavion Frontier Stateful Interactions API (/api/frontier/interact)
+// ---------------------------------------------------------------------------
+router.post('/frontier/interact', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 30, 60_000)) {
+    res.status(429).json({ error: 'Too many Frontier Chain requests. Please slow down briefly.' });
+    return;
+  }
+
+  const body = (req.body || {}) as {
+    prompt?: unknown;
+    previousInteractionId?: unknown;
+    toolProfile?: unknown;
+    thinkingDepth?: unknown;
+    memories?: unknown;
+    customInstructions?: unknown;
+    userLocation?: unknown;
+  };
+
+  if (typeof body.prompt !== 'string' || !body.prompt.trim()) {
+    res.status(400).json({ error: 'Prompt is required.' });
+    return;
+  }
+
+  const prompt = body.prompt.trim().slice(0, 32000);
+  const previousInteractionId =
+    typeof body.previousInteractionId === 'string' && body.previousInteractionId.trim()
+      ? body.previousInteractionId.trim().slice(0, 200)
+      : undefined;
+
+  const toolProfile: FrontierToolProfile =
+    body.toolProfile === 'python' ||
+    body.toolProfile === 'maps' ||
+    body.toolProfile === 'none'
+      ? body.toolProfile
+      : 'fusion';
+
+  const thinkingDepth: FrontierThinkingDepth =
+    body.thinkingDepth === 'low' ||
+    body.thinkingDepth === 'medium' ||
+    body.thinkingDepth === 'high' ||
+    body.thinkingDepth === 'xhigh'
+      ? body.thinkingDepth
+      : 'high';
+
+  const memories: MemoryContextItem[] = Array.isArray(body.memories)
+    ? body.memories
+        .filter(
+          (item): item is MemoryContextItem =>
+            Boolean(item) &&
+            typeof item === 'object' &&
+            typeof item.content === 'string' &&
+            (item.category === 'preference' ||
+              item.category === 'fact' ||
+              item.category === 'project' ||
+              item.category === 'style'),
+        )
+        .slice(0, 25)
+    : [];
+
+  let userLocation: { latitude: number; longitude: number } | undefined;
+  if (body.userLocation && typeof body.userLocation === 'object') {
+    const loc = body.userLocation as { latitude?: unknown; longitude?: unknown };
+    if (
+      typeof loc.latitude === 'number' &&
+      typeof loc.longitude === 'number' &&
+      Number.isFinite(loc.latitude) &&
+      Number.isFinite(loc.longitude) &&
+      loc.latitude >= -90 &&
+      loc.latitude <= 90 &&
+      loc.longitude >= -180 &&
+      loc.longitude <= 180
+    ) {
+      userLocation = { latitude: loc.latitude, longitude: loc.longitude };
+    }
+  }
+
+  const customInstructions =
+    typeof body.customInstructions === 'string' ? body.customInstructions.slice(0, 2000) : '';
+
+  const exec = await prepareAiExecution(req, CLAVION_MODELS.primary, 'frontier_interact');
+  if (!exec.allowed) {
+    res.status(exec.statusCode).json({ error: exec.error });
+    return;
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  const startedAtMs = Date.now();
+  const abortController = new AbortController();
+  const timeoutHandle = setTimeout(() => {
+    abortController.abort(new Error('Frontier interaction timed out.'));
+  }, 140_000);
+
+  let clientClosed = false;
+  const onDisconnect = () => {
+    if (res.writableFinished) return;
+    clientClosed = true;
+    abortController.abort(new Error('Client disconnected'));
+  };
+  req.on('aborted', onDisconnect);
+  res.on('close', onDisconnect);
+
+  const emit = (event: FrontierStreamEvent) => {
+    if (clientClosed || res.writableEnded) return;
+    res.write(`data: ${JSON.stringify(event)}\n\n`);
+  };
+
+  let modelUsed: string = CLAVION_MODELS.primary;
+  try {
+    const result = await runFrontierInteractionStream({
+      prompt,
+      previousInteractionId,
+      toolProfile,
+      thinkingDepth,
+      memories,
+      customInstructions,
+      userLocation,
+      signal: abortController.signal,
+      onEvent: emit,
+    });
+    modelUsed = result.modelUsed;
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/frontier/interact',
+      model: modelUsed,
+      mode: `frontier_${toolProfile}`,
+      status: 'success',
+      inputTokens: result.inputTokens || null,
+      outputTokens: result.outputTokens || null,
+      thinkingTokens: result.thoughtTokens || 0,
+      usageAvailable: result.inputTokens > 0 || result.outputTokens > 0,
+      durationMs: Date.now() - startedAtMs,
+    });
+  } catch (error) {
+    const formatted = formatGeminiError(error);
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/frontier/interact',
+      model: modelUsed,
+      mode: `frontier_${toolProfile}`,
+      status: clientClosed ? 'cancelled' : 'failed',
+      inputTokens: null,
+      outputTokens: null,
+      usageAvailable: false,
+      durationMs: Date.now() - startedAtMs,
+      errorCategory: clientClosed ? 'client_aborted' : `http_${formatted.status}`,
+      errorMessage: formatted.message,
+      cancelled: clientClosed,
+    });
+    if (!clientClosed) {
+      emit({ type: 'error', error: formatted.message });
+    }
+  } finally {
+    clearTimeout(timeoutHandle);
+    req.off('aborted', onDisconnect);
+    res.off('close', onDisconnect);
+    if (!clientClosed && !res.writableEnded) {
+      res.end();
+    }
+  }
 });
 
 export function handleApkDownloadRequest(_req: Request, res: Response): void {

@@ -15,6 +15,7 @@ import {
   Search,
   Settings,
   Smartphone,
+  Sparkles,
   Volume2,
   X,
   Youtube,
@@ -119,6 +120,14 @@ export function CommandPaletteModal({
         hint: 'Not saved to history or memory',
         icon: <EyeOff className="w-4 h-4 text-[var(--clavion-ink-muted)]" />,
         onExecute: onStartTemporaryChat,
+      },
+      {
+        id: 'studio_frontier',
+        section: 'Studios & Tools',
+        label: 'Open Frontier Stateful Chain',
+        hint: 'Gemini 4 free-tier Interactions API with live thinking stream, Search & Python',
+        icon: <Sparkles className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
+        onExecute: () => onOpenWorkbench('frontier'),
       },
       {
         id: 'studio_plugins',

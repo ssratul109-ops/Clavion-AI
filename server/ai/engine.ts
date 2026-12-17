@@ -526,24 +526,25 @@ export function fastClassifyIntent(prompt: string, hasAttachments: boolean): Int
     );
 
   const deepCue =
-    /\b(prove|derive|multi-tenant|distributed architecture|trade-?offs?|system design)\b/i.test(
+    /\b(prove|derive|multi-tenant|distributed architecture|trade-?offs?|system design|full[- ]stack|production[- ]ready|end[- ]to[- ]end|root[- ]cause|security audit|threat model|refactor|benchmark|optimize)\b/i.test(
       lower,
     ) ||
-    /(তুলনা করো|পার্থক্য|ব্যাখ্যা করো|সমাধান দাও|আর্কিটেকচার|বিশ্লেষণ)/.test(trimmed) ||
-    (trimmed.length > 160 &&
-      /\b(compare|architecture|design|analyze|evaluate|strategy|critique|audit)\b/i.test(lower));
+    /(তুলনা করো|পার্থক্য|ব্যাখ্যা করো|সমাধান দাও|আর্কিটেকচার|বিশ্লেষণ|সম্পূর্ণ|প্রোডাকশন|অডিট)/.test(trimmed) ||
+    (trimmed.length > 140 &&
+      /\b(compare|architecture|design|analyze|evaluate|strategy|critique|audit|build|implement|debug)\b/i.test(lower));
 
   const codeCue =
-    /\b(typescript|javascript|python|sql|react|function|regex|code|bug|error|api|database|docker|css|html|node)\b/i.test(
+    /\b(typescript|javascript|python|sql|react|next\.?js|vite|express|fastapi|rust|golang|c\+\+|java|function|regex|code|bug|error|fix|debug|api|database|postgres|sqlite|firestore|docker|kubernetes|css|tailwind|html|svg|three\.?js|webgl|chart\.?js|node|app|website|dashboard|game|3d|auth|oauth|jwt|webhook|schema|algorithm|component)\b/i.test(
       lower,
-    );
+    ) ||
+    /(কোড|বাগ|অ্যাপ|ওয়েবসাইট|ওয়েবসাইট|ড্যাশবোর্ড|গেম|ডাটাবেস|সিকিউরিটি|বানাও|তৈরি\s*করো|ঠিক\s*করো)/.test(trimmed);
 
   if (deepCue && !isBookOrScholarlyPrompt(trimmed) && !isGrowthAssistantPrompt(trimmed, urls)) {
     return {
-      intent: 'deep analysis',
+      intent: codeCue ? 'engineering' : 'deep analysis',
       complexity: 'high',
       needsWebSearch: false,
-      recommendedMode: 'deep_think',
+      recommendedMode: codeCue ? 'expert' : 'deep_think',
     };
   }
 
@@ -568,9 +569,9 @@ export function fastClassifyIntent(prompt: string, hasAttachments: boolean): Int
   if (codeCue) {
     return {
       intent: 'coding',
-      complexity: trimmed.length < 140 ? 'low' : 'medium',
+      complexity: trimmed.length > 120 ? 'high' : 'medium',
       needsWebSearch: false,
-      recommendedMode: 'auto',
+      recommendedMode: trimmed.length > 180 ? 'expert' : 'auto',
     };
   }
 
@@ -587,7 +588,7 @@ export function fastClassifyIntent(prompt: string, hasAttachments: boolean): Int
   // Instant synchronous route for general explanations, conceptual Q&A, brainstorming, and everyday chat
   return {
     intent: 'general',
-    complexity: trimmed.length > 220 ? 'medium' : 'low',
+    complexity: trimmed.length > 120 ? 'medium' : 'low',
     needsWebSearch: false,
     recommendedMode: 'auto',
   };
@@ -706,8 +707,8 @@ export function buildSystemInstruction(params: {
   const needsWebTools =
     params.hasSearch || params.isBookQuery || params.isGrowthQuery || params.hasUrls;
   const deterministicToolLine = needsWebTools
-    ? '- Deterministic Tool Priority: Never estimate arithmetic, finance formulas (EMI/CAGR/LTV), dataset stats, unit conversions, regex tests, live facts, book editions, channel analytics, or dates/times—always rely on retrieved pre-grounded evidence and call search_web_sources, search_free_books, inspect_channel_or_business, fetch_webpage, evaluate_math, solve_finance_math, analyze_dataset_stats, convert_units, validate_regex_and_diff, or get_current_datetime.'
-    : '- Deterministic Tool Priority: Never estimate non-trivial arithmetic, finance formulas (EMI/CAGR/LTV), dataset stats, unit conversions, regex tests, or current dates/times—call evaluate_math, solve_finance_math, analyze_dataset_stats, convert_units, validate_regex_and_diff, or get_current_datetime when exact computation is needed. For architectural comparisons, coding, or analytical reasoning, synthesize directly without triggering unnecessary web searches.';
+    ? '- Deterministic Tool Priority: Never estimate arithmetic, finance formulas (EMI/CAGR/LTV), dataset stats, unit conversions, regex tests, package versions, live facts, book editions, channel analytics, or dates/times—always rely on retrieved pre-grounded evidence and call search_web_sources, search_package_registry, inspect_github_repo, analyze_code_and_security, search_free_books, inspect_channel_or_business, fetch_webpage, evaluate_math, solve_finance_math, analyze_dataset_stats, convert_units, validate_regex_and_diff, or get_current_datetime.'
+    : '- Deterministic Tool Priority: Never estimate non-trivial arithmetic, finance formulas (EMI/CAGR/LTV), dataset stats, unit conversions, regex tests, npm/PyPI package versions, GitHub specs, or security checks—call evaluate_math, solve_finance_math, analyze_dataset_stats, convert_units, validate_regex_and_diff, search_package_registry, inspect_github_repo, analyze_code_and_security, fetch_webpage, or get_current_datetime whenever verification helps.';
 
   const sections: string[] = [
     `You are Clavion AI — a world-class, incisive, truth-verified intelligence assistant engineered to surpass top frontier models in accuracy, clarity, execution, and helpfulness. Current date: ${currentDate}.`,
@@ -731,6 +732,10 @@ export function buildSystemInstruction(params: {
         '- Prefer authoritative primary sources (Wikipedia, official documentation, Crossref academic papers, institutional reports, public archives, Wikisource) over rumor or unverified assumptions.',
         '- State exact dates/years for current facts (e.g. "as of 2026"), cross-check numbers across sources, and openly acknowledge any conflicting figures or gaps.',
       ].join('\n'),
+    );
+  } else if (!needsWebTools) {
+    sections.push(
+      'Direct Synthesis Mode: Answer using first-principles reasoning, engineering expertise, and verified local calculation/inspection tools — synthesize directly without triggering unnecessary web searches.',
     );
   }
 
@@ -1376,19 +1381,25 @@ export async function runClavionStream(
     if (classification.needsWebSearch) {
       resolvedMode = 'research';
       enableSearch = true;
-      // Keep Auto quick-search streaming immediately without waiting on <clavion_brief> buffering
+      // Keep Auto quick-search streaming immediately without waiting on <clavion_brief> buffering, while keeping MEDIUM reasoning
       includeBrief = false;
-      thinkingLevel = ThinkingLevel.MINIMAL;
+      thinkingLevel = ThinkingLevel.MEDIUM;
     } else if (classification.recommendedMode === 'deep_think' || classification.complexity === 'high') {
       resolvedMode = classification.recommendedMode === 'expert' ? 'expert' : 'deep_think';
       includeBrief = true;
       thinkingLevel =
         resolvedMode === 'deep_think' ? ThinkingLevel.XHIGH : ThinkingLevel.HIGH;
+    } else if (classification.intent === 'coding' || classification.intent === 'engineering' || classification.intent === 'document review') {
+      resolvedMode = 'expert';
+      includeBrief = false;
+      thinkingLevel = ThinkingLevel.HIGH;
     } else if (classification.recommendedMode === 'creative') {
       resolvedMode = 'creative';
-      thinkingLevel = ThinkingLevel.MINIMAL;
+      thinkingLevel = ThinkingLevel.MEDIUM;
+    } else if (classification.complexity === 'medium') {
+      thinkingLevel = ThinkingLevel.MEDIUM;
     } else {
-      thinkingLevel = ThinkingLevel.MINIMAL;
+      thinkingLevel = ThinkingLevel.LOW;
     }
   } else {
     detectedIntent =
@@ -1482,16 +1493,7 @@ export async function runClavionStream(
     if (hasUrls) {
       tools.push({ urlContext: {} });
     }
-    const WEB_TOOL_NAMES = new Set([
-      'search_web_sources',
-      'search_free_books',
-      'inspect_channel_or_business',
-      'fetch_webpage',
-    ]);
-    const allowWebToolDeclarations = enableSearch || hasUrls || isBookQuery || isGrowthQuery;
-    const fnDeclarations = buildClavionFunctionDeclarations({ nonBlocking: false }).filter(
-      (fn) => allowWebToolDeclarations || !WEB_TOOL_NAMES.has(fn.name ?? ''),
-    );
+    const fnDeclarations = buildClavionFunctionDeclarations({ nonBlocking: false });
     if (fnDeclarations.length > 0) {
       tools.push({ functionDeclarations: fnDeclarations });
       if (enableSearch || hasUrls) {
@@ -1716,9 +1718,12 @@ export async function runClavionStream(
     !request.thinkingOverride &&
     !hasMaps &&
     !hasPython &&
-    (request.mode === 'auto' || request.mode === 'creative') &&
-    resolvedMode !== 'deep_think' &&
-    resolvedMode !== 'expert';
+    request.attachments.length === 0 &&
+    (detectedIntent === 'greeting' ||
+      (request.mode === 'auto' &&
+        resolvedMode === 'auto' &&
+        complexity === 'low' &&
+        detectedIntent === 'general'));
 
   const mapsPreGrounded =
     hasMaps
@@ -1865,8 +1870,8 @@ export async function runClavionStream(
       const effectiveThinkingLevel = clampThinkingLevelForModel(attempt.model, thinkingLevel);
 
       try {
-        // Up to 4 sequential function-calling turns + 1 guaranteed tool-less final synthesis turn
-        const MAX_TOOL_EXEC_ROUNDS = 4;
+        // Up to 6 sequential function-calling turns + 1 guaranteed tool-less final synthesis turn
+        const MAX_TOOL_EXEC_ROUNDS = 6;
         let usedEmptyContinuationNudge = false;
 
         for (let toolRound = 0; toolRound <= MAX_TOOL_EXEC_ROUNDS; toolRound++) {
@@ -1892,9 +1897,14 @@ export async function runClavionStream(
           const attemptAbort = new AbortController();
           const onOuterAbort = () => attemptAbort.abort(request.signal?.reason);
           request.signal?.addEventListener('abort', onOuterAbort, { once: true });
+          const connectTimeoutMs =
+            attempt.useThinking &&
+            (effectiveThinkingLevel === ThinkingLevel.HIGH || effectiveThinkingLevel === ThinkingLevel.XHIGH)
+              ? 45_000
+              : 24_000;
           const connectTimer = setTimeout(() => {
             attemptAbort.abort(new Error(`ATTEMPT_TIMEOUT: ${attempt.model} stream stalled`));
-          }, 22_000);
+          }, connectTimeoutMs);
 
           let stream: AsyncIterable<any>;
           try {

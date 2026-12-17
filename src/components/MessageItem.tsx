@@ -21,6 +21,7 @@ import {
   Volume2,
   Wrench,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import { lazy, memo, Suspense, useEffect, useRef, useState } from 'react';
 import type {
@@ -100,7 +101,17 @@ function MessageItemComponent({
   const [audioError, setAudioError] = useState<string | null>(null);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditResult, setAuditResult] = useState<DecisionAuditResult | null>(null);
+  const [previewImage, setPreviewImage] = useState<{ src: string; name: string } | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    if (!previewImage) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPreviewImage(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [previewImage]);
 
   useEffect(() => {
     const stopOwnAudio = () => {
@@ -163,6 +174,29 @@ function MessageItemComponent({
     } catch {
       // Clipboard unavailable
     }
+  };
+
+  const handleExportMarkdown = () => {
+    const parts = [
+      `# Clavion Response`,
+      `Mode: ${MODE_LABELS[message.mode]}${message.modelUsed ? ` · Model: ${message.modelUsed}` : ''}`,
+      '',
+      message.content,
+    ];
+    if (message.citations.length > 0) {
+      parts.push(
+        '',
+        '## Sources',
+        ...message.citations.map((c, idx) => `${idx + 1}. [${c.title}](${c.url})`),
+      );
+    }
+    const blob = new Blob([parts.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `clavion-${message.id.slice(0, 12)}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleSaveEdit = () => {
@@ -311,18 +345,56 @@ function MessageItemComponent({
   });
 
   if (message.role === 'user') {
+    const previewableImages = message.attachments.filter((att) => Boolean(att.previewUrl));
+    const chipAttachments = message.attachments.filter((att) => !att.previewUrl);
+
     return (
       <div className="group flex flex-col items-end">
         <div className="clavion-glass-card max-w-[90%] sm:max-w-[78%] rounded-3xl bg-[var(--clavion-surface)] border border-[var(--clavion-border)] px-4.5 sm:px-5 py-3 text-[15px] leading-relaxed text-[var(--clavion-ink)] shadow-sm">
-          {message.attachments.length > 0 && (
+          {previewableImages.length > 0 && (
+            <div
+              className={`grid gap-2 mb-2.5 ${
+                previewableImages.length === 1
+                  ? 'grid-cols-1 max-w-[320px]'
+                  : 'grid-cols-2 max-w-[440px]'
+              }`}
+            >
+              {previewableImages.map((att, idx) => (
+                <button
+                  key={`img_${att.name}_${idx}`}
+                  type="button"
+                  onClick={() => setPreviewImage({ src: att.previewUrl!, name: att.name })}
+                  className="group/msgimg relative overflow-hidden rounded-2xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface-subtle)] cursor-zoom-in text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--clavion-accent)]"
+                  title={`Click to view ${att.name}`}
+                  aria-label={`View attached image ${att.name}`}
+                >
+                  <img
+                    src={att.previewUrl}
+                    alt={att.name}
+                    referrerPolicy="no-referrer"
+                    className={`w-full object-cover transition-transform duration-200 group-hover/msgimg:scale-[1.02] ${
+                      previewableImages.length === 1 ? 'max-h-64' : 'h-36'
+                    }`}
+                  />
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-2.5 py-1.5 flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-white truncate">
+                      {att.name}
+                    </span>
+                    <ZoomIn className="w-3.5 h-3.5 text-white/90 shrink-0 opacity-80 group-hover/msgimg:opacity-100" />
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {chipAttachments.length > 0 && (
             <div className="flex flex-wrap gap-2 mb-2.5">
-              {message.attachments.map((att, idx) => {
+              {chipAttachments.map((att, idx) => {
                 const mime = att.mimeType?.toLowerCase() || '';
                 const ext = att.name.split('.').pop()?.toLowerCase() || '';
                 const isImg =
                   mime.startsWith('image/') ||
-                  ['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'svg', 'bmp'].includes(ext) ||
-                  Boolean((att as { previewUrl?: string }).previewUrl);
+                  ['png', 'jpg', 'jpeg', 'jfif', 'webp', 'gif', 'avif', 'svg', 'bmp'].includes(ext);
                 const isAudio = mime.startsWith('audio/') || ['mp3', 'wav', 'aac', 'm4a', 'ogg', 'flac'].includes(ext);
                 const isVideo = mime.startsWith('video/') || ['mp4', 'webm', 'mov', 'mkv', 'avi'].includes(ext);
                 return (
@@ -413,6 +485,49 @@ function MessageItemComponent({
                 <Pencil className="w-3.5 h-3.5" />
               </button>
             )}
+          </div>
+        )}
+
+        {previewImage && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Image preview: ${previewImage.name}`}
+            onClick={() => setPreviewImage(null)}
+            className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 sm:p-8"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="relative max-w-4xl max-h-[90vh] flex flex-col items-center gap-3"
+            >
+              <div className="w-full flex items-center justify-between gap-4 text-white/90 text-xs px-1">
+                <span className="truncate font-medium">{previewImage.name}</span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <a
+                    href={previewImage.src}
+                    download={previewImage.name}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/15 hover:bg-white/25 text-white transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Save</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewImage(null)}
+                    className="p-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white transition-colors cursor-pointer"
+                    aria-label="Close image preview"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+              <img
+                src={previewImage.src}
+                alt={previewImage.name}
+                referrerPolicy="no-referrer"
+                className="max-w-full max-h-[80vh] rounded-2xl object-contain border border-white/15 shadow-2xl bg-black/40"
+              />
+            </div>
           </div>
         )}
       </div>
@@ -790,6 +905,16 @@ function MessageItemComponent({
               </button>
             )}
 
+            <button
+              type="button"
+              onClick={handleExportMarkdown}
+              className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
+              title="Download answer and citations as Markdown (.md)"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export .md</span>
+            </button>
+
             {onRegenerateAssistant && (
               <button
                 type="button"
@@ -917,12 +1042,18 @@ export const MessageItem = memo(MessageItemComponent, (prev, next) => {
     );
   }
   // For non-streaming messages, skip re-render unless message content, status or attachments changed
+  const prevAtts = prev.message.attachments || [];
+  const nextAtts = next.message.attachments || [];
+  const sameAttachments =
+    prevAtts.length === nextAtts.length &&
+    prevAtts.every((a, i) => a.name === nextAtts[i]?.name && a.previewUrl === nextAtts[i]?.previewUrl);
+
   return (
     prev.message.id === next.message.id &&
     prev.message.content === next.message.content &&
     prev.message.createdAtMs === next.message.createdAtMs &&
     prev.message.modelUsed === next.message.modelUsed &&
-    prev.message.attachments?.length === next.message.attachments?.length &&
+    sameAttachments &&
     prev.voiceName === next.voiceName &&
     prev.followUps === next.followUps &&
     prev.onEditUserMessage === next.onEditUserMessage &&

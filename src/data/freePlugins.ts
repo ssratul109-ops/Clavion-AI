@@ -13,6 +13,21 @@ export const PLUGIN_CATEGORY_LABELS: Record<ClavionPluginCategory, string> = {
 
 export const FREE_CLAVION_PLUGINS: ClavionPluginDefinition[] = [
   {
+    id: 'frontier_chain',
+    name: 'Frontier Stateful Interactions',
+    category: 'apex',
+    tagline: 'Gemini 4 stateful multi-turn reasoning with live thought trace & tools',
+    description:
+      'Runs Gemini 4 (gemini-4-hydrogen) via the official free-tier Interactions API with server-side previous_interaction_id chaining, live thought summaries, Google Search, URL Context, Python Code Execution, and Clavion deterministic tools.',
+    badge: 'Free Tier',
+    directive:
+      'Frontier Stateful Reasoning Active: Ground claims with live tools, expose assumptions clearly, and execute deterministic checks.',
+    quickPrompt:
+      'Stress-test a zero-trust webhook ingestion pipeline with HMAC, idempotency keys, exponential backoff, and SSRF protection.',
+    targetTab: 'frontier',
+    isDefaultEnabled: true,
+  },
+  {
     id: 'hyperframes_studio',
     name: 'HyperFrames Video Engine',
     category: 'video',
@@ -411,6 +426,35 @@ export const FREE_CLAVION_PLUGINS: ClavionPluginDefinition[] = [
       'Autonomous Intellect Plugin Active: Use creative problem-solving, think from first principles, anticipate edge cases, and execute any software, security, 3D, math, or creative task with 100% completeness.',
     quickPrompt: 'Deconstruct and solve my task with autonomous creativity and complete production execution.',
     targetTab: 'apex_core',
+    isDefaultEnabled: true,
+  },
+  {
+    id: 'principal_engineer_audit',
+    name: 'Principal Engineer & Security Code Auditor',
+    category: 'developer',
+    tagline: 'Root-cause tracing, live npm/PyPI/GitHub checks & OWASP static audit',
+    description:
+      'Verifies exact npm/PyPI versions and GitHub repos live, audits code for XSS/SQLi/SSRF/secret leaks and delimiter bugs, and writes complete zero-placeholder production architectures.',
+    badge: 'Engineering',
+    directive:
+      'Principal Engineer Plugin Active: Verify package versions with search_package_registry and inspect_github_repo, self-audit code with analyze_code_and_security, trace root causes end-to-end, and write complete production implementations.',
+    quickPrompt:
+      'Audit my architecture for security vulnerabilities, verify package versions, and deliver a complete production fix.',
+    isDefaultEnabled: true,
+  },
+  {
+    id: 'design_system_architect',
+    name: 'Production UI/UX & Anti-Slop Design Architect',
+    category: 'developer',
+    tagline: 'WCAG AA contrast, 60-30-10 color balance & bespoke interactive layouts',
+    description:
+      'Crafts editorial web interfaces, SaaS dashboards, and interactive Canvas apps with strict typographic hierarchy, accessible controls, responsive grids, and zero template clutter.',
+    badge: 'UI/UX Craft',
+    directive:
+      'Design Architect Plugin Active: Enforce clean 60-30-10 palette discipline, WCAG contrast, crisp typography, keyboard accessibility, and polished responsive Canvas builds with realistic domain copy.',
+    quickPrompt:
+      'Design a complete, responsive SaaS analytics dashboard in HTML/Tailwind with refined typography and Chart.js visualizations.',
+    targetTab: 'visual_studio',
     isDefaultEnabled: true,
   },
 ];

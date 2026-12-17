@@ -23,12 +23,14 @@ import {
   Wand2,
   X,
   Youtube,
+  ZoomIn,
 } from 'lucide-react';
 import {
   useEffect,
   useRef,
   useState,
   type ChangeEvent,
+  type ClipboardEvent,
   type DragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
@@ -40,6 +42,7 @@ import type {
 } from '../types/clavion';
 import { authFetch } from '../lib/adminApi';
 import { extractDocxText, extractXlsxText } from '../lib/documentParser';
+import type { LabTab } from './WorkbenchModal';
 
 interface EngineOption {
   id: ClavionEngineId;
@@ -155,6 +158,19 @@ interface SlashCommandOption {
 }
 
 const SLASH_COMMANDS: SlashCommandOption[] = [
+  {
+    cmd: '/frontier',
+    label: 'Frontier Chain Studio',
+    hint: 'Open stateful Gemini 4 Interactions chain (Search, Python & live thought trace)',
+    template: '__OPEN_FRONTIER__',
+  },
+  {
+    cmd: '/audit',
+    label: 'Principal Security & Code Audit',
+    hint: 'Run deterministic security check + architectural failure-mode stress-test',
+    mode: 'expert',
+    template: 'Perform a principal-engineer code, security, and failure-mode audit on:\n\n',
+  },
   {
     cmd: '/webapp',
     label: 'Interactive Web App',
@@ -281,6 +297,22 @@ const TEXT_EXTENSIONS = new Set([
   'log',
 ]);
 
+const IMAGE_EXT_TO_MIME: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  jfif: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  avif: 'image/avif',
+  bmp: 'image/bmp',
+  ico: 'image/x-icon',
+  heic: 'image/heic',
+  heif: 'image/heif',
+  tif: 'image/tiff',
+  tiff: 'image/tiff',
+};
+
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_TOTAL_BINARY_BYTES = 250 * 1024 * 1024;
 
@@ -288,6 +320,72 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function inferImageMimeType(file: File): string {
+  const rawMime = file.type?.toLowerCase().trim() || '';
+  if (rawMime.startsWith('image/')) return rawMime;
+  const ext = file.name.split('.').pop()?.toLowerCase() || '';
+  if (ext === 'svg') return 'image/svg+xml';
+  if (IMAGE_EXT_TO_MIME[ext]) return IMAGE_EXT_TO_MIME[ext];
+  return '';
+}
+
+function mimeToExtension(mimeType: string): string {
+  const clean = mimeType.toLowerCase().split(';')[0].trim();
+  if (clean === 'image/jpeg') return 'jpg';
+  if (clean === 'image/svg+xml') return 'svg';
+  if (clean.startsWith('image/')) return clean.slice(6).replace(/[^a-z0-9]/g, '') || 'png';
+  return 'png';
+}
+
+function extractClipboardFiles(clipboardData: DataTransfer | null): File[] {
+  if (!clipboardData) return [];
+  const collected: File[] = [];
+  const seenKeys = new Set<string>();
+  const stamp = Date.now();
+
+  const pushNormalized = (file: File, index: number) => {
+    const inferredMime = file.type || inferImageMimeType(file) || 'application/octet-stream';
+    const rawName = (file.name || '').trim();
+    const isGenericPasted =
+      !rawName ||
+      /^image(\.[a-z0-9]+)?$/i.test(rawName) ||
+      /^blob(\.[a-z0-9]+)?$/i.test(rawName);
+    const ext = mimeToExtension(inferredMime);
+    const finalName = isGenericPasted
+      ? `pasted-image-${stamp}${index > 0 ? `-${index + 1}` : ''}.${ext}`
+      : rawName;
+
+    const dedupeKey = `${rawName}:${file.size}:${inferredMime}`;
+    if (seenKeys.has(dedupeKey) && !isGenericPasted) return;
+    seenKeys.add(dedupeKey);
+
+    const normalizedFile =
+      finalName !== file.name || inferredMime !== file.type
+        ? new File([file], finalName, { type: inferredMime, lastModified: file.lastModified || stamp })
+        : file;
+    collected.push(normalizedFile);
+  };
+
+  if (clipboardData.items && clipboardData.items.length > 0) {
+    let idx = 0;
+    for (const item of Array.from(clipboardData.items)) {
+      if (item.kind === 'file') {
+        const file = item.getAsFile();
+        if (file) {
+          pushNormalized(file, idx);
+          idx += 1;
+        }
+      }
+    }
+  }
+
+  if (collected.length === 0 && clipboardData.files && clipboardData.files.length > 0) {
+    Array.from(clipboardData.files).forEach((file, idx) => pushNormalized(file, idx));
+  }
+
+  return collected;
 }
 
 function renderAttachmentIcon(att: AttachmentPayload) {
@@ -324,10 +422,9 @@ interface ComposerProps {
   onToolPresetChange: (preset: ToolPreset) => void;
   onLocationResolved?: (loc: { latitude: number; longitude: number } | undefined) => void;
   onOpenLiveStudio: () => void;
-  onOpenWorkbench: (
-    tab?: 'plugins' | 'apex_core' | 'tts' | 'deep_research' | 'visual_studio' | 'youtube' | 'video_editor',
-  ) => void;
+  onOpenWorkbench: (tab?: LabTab) => void;
   externalAppendText?: { id: number; text: string } | null;
+  externalDropFiles?: { id: number; files: File[] } | null;
   isStreaming: boolean;
   onStopStreaming: () => void;
   onSend: (prompt: string, attachments: AttachmentPayload[]) => void;
@@ -335,18 +432,20 @@ interface ComposerProps {
 
 async function readFileAsAttachment(file: File): Promise<AttachmentPayload> {
   const ext = file.name.split('.').pop()?.toLowerCase() || '';
-  const isImage = file.type.startsWith('image/') && file.type !== 'image/svg+xml';
-  const isPdf = file.type === 'application/pdf' || ext === 'pdf';
+  const inferredImageMime = inferImageMimeType(file);
+  const effectiveMime = file.type || inferredImageMime || 'application/octet-stream';
+  const isSvg = effectiveMime === 'image/svg+xml' || ext === 'svg';
+  const isPdf = effectiveMime === 'application/pdf' || ext === 'pdf';
   const isDocx =
     ext === 'docx' ||
-    file.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    effectiveMime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
   const isXlsx =
     ext === 'xlsx' ||
-    file.type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    effectiveMime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
   const isText =
-    file.type.startsWith('text/') ||
-    file.type === 'application/json' ||
-    file.type === 'image/svg+xml' ||
+    effectiveMime.startsWith('text/') ||
+    effectiveMime === 'application/json' ||
+    isSvg ||
     TEXT_EXTENSIONS.has(ext);
 
   if (isDocx) {
@@ -373,27 +472,36 @@ async function readFileAsAttachment(file: File): Promise<AttachmentPayload> {
     const textContent = await file.text();
     return {
       name: file.name,
-      mimeType: file.type || 'text/plain',
+      mimeType: effectiveMime || 'text/plain',
       size: file.size,
       textContent: textContent.slice(0, 50000),
+      previewUrl: isSvg
+        ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(textContent.slice(0, 120000))}`
+        : undefined,
     };
   }
 
   // Support any file format (Images, Audio MP3/WAV, Video MP4/WebM, PDFs, Documents, Code)
-  const dataUrl = await new Promise<string>((resolve, reject) => {
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ''));
     reader.onerror = () => reject(new Error('Failed to read file.'));
     reader.readAsDataURL(file);
   });
-  const base64 = dataUrl.split(',')[1] || '';
-  const fileIsImage = file.type.startsWith('image/') && file.type !== 'image/svg+xml';
+  const base64 = rawDataUrl.split(',')[1] || '';
+  const isRasterImage = Boolean(inferredImageMime && !isSvg);
+  const previewUrl = isRasterImage
+    ? rawDataUrl.startsWith('data:image/')
+      ? rawDataUrl
+      : `data:${inferredImageMime};base64,${base64}`
+    : undefined;
+
   return {
     name: file.name,
-    mimeType: file.type || 'application/octet-stream',
+    mimeType: isRasterImage ? inferredImageMime : effectiveMime,
     size: file.size,
     dataBase64: base64,
-    previewUrl: fileIsImage ? dataUrl : undefined,
+    previewUrl,
   };
 }
 
@@ -408,6 +516,7 @@ export function Composer({
   onOpenLiveStudio,
   onOpenWorkbench,
   externalAppendText,
+  externalDropFiles,
   isStreaming,
   onStopStreaming,
   onSend,
@@ -416,6 +525,7 @@ export function Composer({
   const [attachments, setAttachments] = useState<AttachmentPayload[]>([]);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [lightboxAtt, setLightboxAtt] = useState<AttachmentPayload | null>(null);
 
   const [engineMenuOpen, setEngineMenuOpen] = useState(false);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
@@ -437,6 +547,15 @@ export function Composer({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const lastAppendIdRef = useRef<number>(0);
+  const lastDropIdRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (externalDropFiles && externalDropFiles.id !== lastDropIdRef.current) {
+      lastDropIdRef.current = externalDropFiles.id;
+      void processFiles(externalDropFiles.files);
+      textareaRef.current?.focus();
+    }
+  });
 
   const isSlashQuery = /^\/[a-z0-9]*$/i.test(text) && !isStreaming && !transcribing;
   const filteredSlashCommands = isSlashQuery
@@ -445,6 +564,13 @@ export function Composer({
   const slashMenuOpen = isSlashQuery && !slashDismissed && filteredSlashCommands.length > 0;
 
   const applySlashCommand = (item: SlashCommandOption) => {
+    if (item.template === '__OPEN_FRONTIER__') {
+      setText('');
+      setSlashDismissed(false);
+      setSlashIndex(0);
+      onOpenWorkbench('frontier');
+      return;
+    }
     if (item.template === '__OPEN_TTS__') {
       setText('');
       setSlashDismissed(false);
@@ -581,7 +707,38 @@ export function Composer({
     }
   };
 
-  const processFiles = async (fileList: FileList | null) => {
+  useEffect(() => {
+    if (!lightboxAtt) return;
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxAtt(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxAtt]);
+
+  useEffect(() => {
+    const onWindowPaste = (e: globalThis.ClipboardEvent) => {
+      if (e.defaultPrevented) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        target !== textareaRef.current &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      ) {
+        return;
+      }
+      const pastedFiles = extractClipboardFiles(e.clipboardData);
+      if (pastedFiles.length > 0) {
+        e.preventDefault();
+        void processFiles(pastedFiles);
+        textareaRef.current?.focus();
+      }
+    };
+    window.addEventListener('paste', onWindowPaste);
+    return () => window.removeEventListener('paste', onWindowPaste);
+  });
+
+  const processFiles = async (fileList: FileList | File[] | null | undefined) => {
     if (!fileList || fileList.length === 0) return;
     setAttachError(null);
     const remainingSlots = 50 - attachments.length;
@@ -590,7 +747,7 @@ export function Composer({
       return;
     }
 
-    const allIncoming = Array.from(fileList);
+    const allIncoming = Array.isArray(fileList) ? fileList : Array.from(fileList);
     if (allIncoming.length > remainingSlots) {
       setAttachError(`Attached first ${remainingSlots} file(s); maximum 50 per message.`);
     }
@@ -633,8 +790,44 @@ export function Composer({
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
+    e.stopPropagation();
     setDragging(false);
-    void processFiles(e.dataTransfer.files);
+    void processFiles(e.dataTransfer?.files);
+  };
+
+  const handlePaste = (e: ClipboardEvent<HTMLElement>) => {
+    const pastedFiles = extractClipboardFiles(e.clipboardData);
+    if (pastedFiles.length > 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      void processFiles(pastedFiles);
+      return;
+    }
+
+    // Fallback: if clipboard contains HTML <img src="data:image/..."> (some browsers/apps)
+    const html = e.clipboardData?.getData('text/html') || '';
+    const dataImgMatch = html.match(/<img[^>]+src=["'](data:image\/[^"']+)["']/i);
+    if (dataImgMatch && dataImgMatch[1]) {
+      const dataUrl = dataImgMatch[1];
+      const commaIdx = dataUrl.indexOf(',');
+      if (commaIdx > 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        const header = dataUrl.slice(5, commaIdx);
+        const mimeType = header.split(';')[0] || 'image/png';
+        const base64 = dataUrl.slice(commaIdx + 1);
+        try {
+          const bin = window.atob(base64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+          const ext = mimeToExtension(mimeType);
+          const file = new File([bytes], `pasted-image-${Date.now()}.${ext}`, { type: mimeType });
+          void processFiles([file]);
+        } catch {
+          // Ignore malformed inline image HTML and allow default paste
+        }
+      }
+    }
   };
 
   const handleSubmit = () => {
@@ -762,35 +955,48 @@ export function Composer({
   const ActiveToolIcon = activeToolObj.icon;
 
   return (
-    <div className="relative z-10 shrink-0 px-3.5 sm:px-8 pb-3 sm:pb-5 pt-2 bg-transparent">
-      <div className="max-w-[840px] mx-auto space-y-2">
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragging(true);
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={handleDrop}
-          style={{ boxShadow: 'var(--clavion-shadow)' }}
-          className={`clavion-glass-card relative rounded-2xl border transition-all duration-200 bg-[var(--clavion-surface)] ${
-            dragging
-              ? 'border-[var(--clavion-accent)] bg-[var(--clavion-surface-subtle)]'
-              : 'border-[var(--clavion-border)] focus-within:border-[var(--clavion-accent)]'
-          }`}
-        >
+    <div className="relative z-10 shrink-0 px-4 sm:px-10 pb-4 sm:pb-6 pt-3 bg-transparent">
+      <div className="max-w-[880px] mx-auto space-y-2.5">
+        <div className="relative group rounded-[20px] p-[1.5px] google-animated-border shadow-[0_10px_36px_rgba(66,133,244,0.16)] transition-all duration-300 hover:shadow-[0_14px_44px_rgba(66,133,244,0.24)] focus-within:shadow-[0_16px_52px_rgba(66,133,244,0.3)]">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -inset-[1px] -z-10 rounded-[21px] google-animated-glow blur-md opacity-30 transition-opacity duration-300 group-hover:opacity-50 group-focus-within:opacity-70"
+          />
+          <div
+            onDragEnter={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setDragging(true);
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setDragging(true);
+            }}
+            onDragLeave={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                setDragging(false);
+              }
+            }}
+            onDrop={handleDrop}
+            onPaste={handlePaste}
+            className="clavion-glass-card relative rounded-[18.5px] border-0 transition-all duration-300 bg-[var(--clavion-surface)]"
+          >
           {dragging && (
-            <div className="absolute inset-0 z-10 rounded-2xl flex items-center justify-center gap-2 bg-[var(--clavion-surface-elevated)] text-sm font-medium text-[var(--clavion-accent-ink)] pointer-events-none">
+            <div className="absolute inset-0 z-10 rounded-[18.5px] flex items-center justify-center gap-2 bg-[var(--clavion-surface-elevated)] text-sm font-medium text-[var(--clavion-accent-ink)] pointer-events-none border-2 border-dashed border-[var(--clavion-accent)]">
               <Upload className="w-4 h-4" />
-              <span>Drop any files (Images, MP3, MP4, Docs, up to 50 files)</span>
+              <span>Drop images or files here (also supports Ctrl+V paste)</span>
             </div>
           )}
 
           {attachments.length > 0 && (
-            <div className="px-3.5 pt-3 pb-2 border-b border-[var(--clavion-border)]/50">
+            <div className="px-3.5 pt-3 pb-2.5 border-b border-[var(--clavion-border)]/50">
               <div className="flex items-center justify-between mb-2">
                 <span className="text-[11.5px] font-semibold text-[var(--clavion-ink-muted)] flex items-center gap-1.5">
                   <Paperclip className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
-                  Attached files ({attachments.length}/50)
+                  Attached ({attachments.length}/50)
                 </span>
                 {attachments.length > 1 && (
                   <button
@@ -802,33 +1008,81 @@ export function Composer({
                   </button>
                 )}
               </div>
-              <div className="flex flex-wrap gap-2 max-h-44 overflow-y-auto pr-1">
-                {attachments.map((att, idx) => (
-                  <div
-                    key={`${att.name}_${idx}`}
-                    className="inline-flex items-center gap-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-subtle)] px-2.5 py-1.5 text-xs shadow-xs"
-                  >
-                    {renderAttachmentIcon(att)}
-                    <div className="min-w-0">
-                      <div className="max-w-[140px] truncate text-[var(--clavion-ink)] font-medium leading-tight">
-                        {att.name}
-                      </div>
-                      <div className="text-[10px] text-[var(--clavion-ink-subtle)] tabular-nums">
-                        {formatBytes(att.size)}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setAttachments((prev) => prev.filter((_, i) => i !== idx))
-                      }
-                      className="p-1 rounded text-[var(--clavion-ink-subtle)] hover:text-rose-500 cursor-pointer transition-colors"
-                      aria-label={`Remove ${att.name}`}
+              <div className="flex flex-wrap gap-2.5 max-h-56 overflow-y-auto pr-1 pt-1">
+                {attachments.map((att, idx) =>
+                  att.previewUrl ? (
+                    <div
+                      key={`${att.name}_${idx}`}
+                      className="group/thumb relative w-22 h-22 rounded-xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface-subtle)] overflow-hidden shadow-sm shrink-0"
                     >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
+                      <button
+                        type="button"
+                        onClick={() => setLightboxAtt(att)}
+                        className="w-full h-full block cursor-zoom-in focus:outline-none"
+                        title={`Preview ${att.name} (${formatBytes(att.size)})`}
+                        aria-label={`Preview ${att.name}`}
+                      >
+                        <img
+                          src={att.previewUrl}
+                          alt={att.name}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover transition-transform duration-200 group-hover/thumb:scale-105"
+                        />
+                        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/20 opacity-85 group-hover/thumb:opacity-100 transition-opacity" />
+                        <span className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 group-hover/thumb:opacity-100 transition-opacity">
+                          <span className="w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center backdrop-blur-xs">
+                            <ZoomIn className="w-3.5 h-3.5" />
+                          </span>
+                        </span>
+                        <div className="pointer-events-none absolute bottom-1 left-1.5 right-1.5 text-left">
+                          <div className="text-[10px] font-medium text-white truncate leading-tight">
+                            {att.name}
+                          </div>
+                          <div className="text-[9px] text-white/80 tabular-nums">
+                            {formatBytes(att.size)}
+                          </div>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setAttachments((prev) => prev.filter((_, i) => i !== idx));
+                        }}
+                        className="absolute top-1 right-1 z-10 w-5 h-5 rounded-full bg-black/70 text-white hover:bg-rose-600 flex items-center justify-center cursor-pointer transition-colors shadow-xs"
+                        aria-label={`Remove ${att.name}`}
+                        title="Remove image"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ) : (
+                    <div
+                      key={`${att.name}_${idx}`}
+                      className="inline-flex items-center gap-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-subtle)] px-2.5 py-1.5 text-xs shadow-xs"
+                    >
+                      {renderAttachmentIcon(att)}
+                      <div className="min-w-0">
+                        <div className="max-w-[140px] truncate text-[var(--clavion-ink)] font-medium leading-tight">
+                          {att.name}
+                        </div>
+                        <div className="text-[10px] text-[var(--clavion-ink-subtle)] tabular-nums">
+                          {formatBytes(att.size)}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAttachments((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        className="p-1 rounded text-[var(--clavion-ink-subtle)] hover:text-rose-500 cursor-pointer transition-colors"
+                        aria-label={`Remove ${att.name}`}
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ),
+                )}
               </div>
             </div>
           )}
@@ -871,7 +1125,7 @@ export function Composer({
             </div>
           )}
 
-          <div className="px-4 sm:px-5 pt-3.5 pb-2">
+          <div className="px-5 sm:px-6 pt-4 pb-2.5">
             <textarea
               ref={textareaRef}
               value={text}
@@ -888,7 +1142,7 @@ export function Composer({
                     ? 'Ask Clavion to compute or verify with Python…'
                     : toolPreset === 'maps'
                       ? 'Ask about places, routes, or local spots…'
-                      : 'Ask Clavion anything, type / for commands, or drop files…'
+                      : 'Ask Clavion anything, paste (Ctrl+V) or drop images, or type /…'
               }
               rows={1}
               disabled={transcribing}
@@ -899,7 +1153,7 @@ export function Composer({
 
           <div
             data-testid="composer-toolbar"
-            className="flex items-center justify-between gap-2 px-3 sm:px-4 pb-3 pt-1"
+            className="flex items-center justify-between gap-2 px-4 sm:px-5 pb-3.5 pt-1.5"
           >
             {/* Left controls: Attach + Brain Engine + Mode selector + Tools selector */}
             <div className="flex items-center gap-1 min-w-0">
@@ -1330,15 +1584,52 @@ export function Composer({
             </div>
           </div>
         </div>
+      </div>
 
         <div className="px-1.5 text-center text-[11px] text-[var(--clavion-ink-subtle)]">
           {attachError ? (
             <span className="text-[var(--clavion-error-accent)]">{attachError}</span>
           ) : (
-            <span className="hidden sm:inline">Enter to send · Shift+Enter for new line</span>
+            <span className="hidden sm:inline">Enter to send · Shift+Enter for new line · Paste (Ctrl+V) or drop images</span>
           )}
         </div>
       </div>
+
+      {lightboxAtt && lightboxAtt.previewUrl && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Image preview: ${lightboxAtt.name}`}
+          onClick={() => setLightboxAtt(null)}
+          className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 sm:p-8"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-w-4xl max-h-[90vh] flex flex-col items-center gap-3"
+          >
+            <div className="w-full flex items-center justify-between gap-4 text-white/90 text-xs px-1">
+              <div className="truncate font-medium">
+                {lightboxAtt.name}{' '}
+                <span className="text-white/60 tabular-nums">({formatBytes(lightboxAtt.size)})</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLightboxAtt(null)}
+                className="p-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white transition-colors cursor-pointer"
+                aria-label="Close image preview"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <img
+              src={lightboxAtt.previewUrl}
+              alt={lightboxAtt.name}
+              referrerPolicy="no-referrer"
+              className="max-w-full max-h-[80vh] rounded-2xl object-contain border border-white/15 shadow-2xl bg-black/40"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

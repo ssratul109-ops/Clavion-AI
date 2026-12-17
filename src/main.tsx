@@ -8,7 +8,7 @@ function applyInitialThemeBeforeRender() {
   try {
     const raw = window.localStorage.getItem('clavion_workspace_prefs_v1');
     const parsed = raw ? (JSON.parse(raw) as { theme?: string }) : null;
-    const theme = parsed?.theme || 'system';
+    const theme = parsed?.theme || 'dark';
     const mediaDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
     const root = document.documentElement;
     const isDark = theme === 'dark' || (theme === 'system' && mediaDark);
@@ -18,7 +18,7 @@ function applyInitialThemeBeforeRender() {
 
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', isDark ? '#000000' : isGolden ? '#F4E3B5' : '#FAF8F4');
+      metaTheme.setAttribute('content', isDark ? '#050507' : isGolden ? '#F4E3B5' : '#FAF8F4');
     }
   } catch {
     // Ignore storage access errors

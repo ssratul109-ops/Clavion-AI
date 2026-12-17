@@ -9,7 +9,7 @@ import {
 } from '@google/genai';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { CLAVION_MODELS, getLiveClient, isTransientGeminiError } from './config.ts';
-import { buildClavionFunctionDeclarations, executeClavionToolCall } from './tools.ts';
+import { buildClavionFunctionDeclarations, executeClavionToolCallAsync } from './tools.ts';
 import { recordAiUsageEvent, recordOperationalEvent } from '../store/biStore.ts';
 
 type LiveMode = 'voice' | 'translate' | 'transcribe';
@@ -357,30 +357,43 @@ export function attachLiveWebSocketServer(httpServer: Server): WebSocketServer {
                 });
               }
 
-              // Execute non-blocking tool calls requested during live session
+              // Execute non-blocking async tool calls requested during live session
               if (message.toolCall?.functionCalls && session) {
-                const responses = [];
-                for (const call of message.toolCall.functionCalls) {
-                  if (!call.name) continue;
-                  const result = executeClavionToolCall(
-                    call.name,
-                    call.args as Record<string, unknown> | undefined,
-                    [],
-                  );
-                  sendJson(clientWs, {
-                    type: 'tool_call',
-                    toolCall: { name: call.name, summary: result.summary },
-                  });
-                  responses.push({
-                    id: call.id,
-                    name: call.name,
-                    response: result.payload,
-                  });
-                }
-                if (responses.length > 0) {
-                  // Do NOT set `scheduling` when thinkingLevel is LOW/MEDIUM/HIGH
-                  session.sendToolResponse({ functionResponses: responses });
-                }
+                const calls = message.toolCall.functionCalls;
+                void (async () => {
+                  const responses = [];
+                  for (const call of calls) {
+                    if (!call.name || closed || !session) continue;
+                    try {
+                      const result = await executeClavionToolCallAsync(
+                        call.name,
+                        call.args as Record<string, unknown> | undefined,
+                        [],
+                      );
+                      sendJson(clientWs, {
+                        type: 'tool_call',
+                        toolCall: { name: call.name, summary: result.summary },
+                      });
+                      responses.push({
+                        id: call.id,
+                        name: call.name,
+                        response: result.payload,
+                      });
+                    } catch (toolErr) {
+                      responses.push({
+                        id: call.id,
+                        name: call.name,
+                        response: {
+                          error: toolErr instanceof Error ? toolErr.message : 'Tool execution error.',
+                        },
+                      });
+                    }
+                  }
+                  if (responses.length > 0 && session && !closed) {
+                    // Do NOT set `scheduling` when thinkingLevel is LOW/MEDIUM/HIGH
+                    session.sendToolResponse({ functionResponses: responses });
+                  }
+                })();
               }
             },
             onerror: (err) => {

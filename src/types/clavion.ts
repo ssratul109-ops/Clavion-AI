@@ -82,6 +82,7 @@ export interface AttachmentMeta {
   name: string;
   mimeType: string;
   size: number;
+  previewUrl?: string;
 }
 
 export interface AttachmentPayload extends AttachmentMeta {
@@ -351,6 +352,7 @@ export interface ClavionPluginDefinition {
   directive: string;
   quickPrompt: string;
   targetTab?:
+    | 'frontier'
     | 'plugins'
     | 'apex_core'
     | 'youtube'
@@ -365,6 +367,44 @@ export interface ClavionPluginDefinition {
     | 'podcast';
   recommendedTool?: ToolPreset;
   isDefaultEnabled: boolean;
+}
+
+export type FrontierToolProfile = 'fusion' | 'python' | 'maps' | 'none';
+export type FrontierThinkingDepth = 'low' | 'medium' | 'high' | 'xhigh';
+
+export interface FrontierStreamEvent {
+  type:
+    | 'interaction_id'
+    | 'round'
+    | 'thought_delta'
+    | 'text_delta'
+    | 'tool_call'
+    | 'tool_result'
+    | 'code_exec_call'
+    | 'code_exec_result'
+    | 'citations'
+    | 'usage'
+    | 'done'
+    | 'error';
+  interactionId?: string;
+  round?: number;
+  text?: string;
+  name?: string;
+  args?: Record<string, unknown>;
+  summary?: string;
+  code?: string;
+  language?: string;
+  outcome?: string;
+  citations?: CitationItem[];
+  usage?: {
+    inputTokens: number;
+    outputTokens: number;
+    thoughtTokens: number;
+    cachedTokens: number;
+    totalTokens: number;
+  };
+  modelUsed?: string;
+  error?: string;
 }
 
 export type ApexCircuitStatus = 'closed' | 'open' | 'half_open';

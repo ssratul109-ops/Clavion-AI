@@ -38,8 +38,10 @@ import { YouTubeClonerPanel } from './YouTubeClonerPanel';
 import { VideoEditorPanel } from './VideoEditorPanel';
 import { ApexCorePanel } from './ApexCorePanel';
 import { PluginsPanel } from './PluginsPanel';
+import { FrontierPanel } from './FrontierPanel';
 
 export type LabTab =
+  | 'frontier'
   | 'plugins'
   | 'apex_core'
   | 'youtube'
@@ -52,6 +54,26 @@ export type LabTab =
   | 'podcast'
   | 'agents'
   | 'vision_ui';
+
+type LabGroupId = 'intelligence' | 'creative' | 'voice' | 'core';
+
+const LAB_GROUPS: Array<{
+  id: LabGroupId;
+  label: string;
+  tabs: LabTab[];
+}> = [
+  { id: 'intelligence', label: 'Frontier & Intel', tabs: ['frontier', 'deep_research', 'agents', 'decision'] },
+  { id: 'creative', label: 'Creative & Video', tabs: ['youtube', 'video_editor', 'visual_studio', 'vision_ui'] },
+  { id: 'voice', label: 'Voice & Audio', tabs: ['tts', 'podcast'] },
+  { id: 'core', label: 'Core & Extract', tabs: ['plugins', 'apex_core', 'structured'] },
+];
+
+function getGroupForTab(t: LabTab): LabGroupId {
+  for (const g of LAB_GROUPS) {
+    if (g.tabs.includes(t)) return g.id;
+  }
+  return 'intelligence';
+}
 
 const FALLBACK_STUDIO_VOICES: VoiceCatalogItem[] = [
   { id: 'kore', display_name: 'Kore', gender: 'female', language_code: 'en-US', accent: 'General American', persona: 'News & Podcast Host', description: 'Firm, direct, and authoritative voice.' },
@@ -160,7 +182,7 @@ export function WorkbenchModal({
   const [structResult, setStructResult] = useState<Record<string, unknown> | null>(null);
   const [structCopied, setStructCopied] = useState(false);
 
-  // Calibrated Decision state (gemini-decision-1)
+  // Calibrated Decision state (gemini-decision-2)
   const [decInput, setDecInput] = useState('');
   const [decQuestion, setDecQuestion] = useState('');
   const [decType, setDecType] = useState<DecisionQuestionType>('noul');
@@ -982,44 +1004,80 @@ export function WorkbenchModal({
           </button>
         </div>
 
-        <div className="px-5 sm:px-7 pt-3 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)] flex items-center gap-4 sm:gap-5 overflow-x-auto no-scrollbar shrink-0">
-          {(
-            [
-              { id: 'plugins', label: 'Free Plugins', icon: <Plug className="w-3.5 h-3.5" /> },
-              { id: 'apex_core', label: '8-Pillar Core', icon: <Cpu className="w-3.5 h-3.5" /> },
-              { id: 'youtube', label: 'YouTube Cloner', icon: <Youtube className="w-3.5 h-3.5" /> },
-              { id: 'video_editor', label: 'AI Video Editor', icon: <Film className="w-3.5 h-3.5" /> },
-              { id: 'tts', label: 'Text to Speech', icon: <Volume2 className="w-3.5 h-3.5" /> },
-              { id: 'deep_research', label: 'Deep Research', icon: <Compass className="w-3.5 h-3.5" /> },
-              { id: 'visual_studio', label: 'Visual Studio', icon: <Palette className="w-3.5 h-3.5" /> },
-              { id: 'agents', label: 'Multi-Agent Team', icon: <Bot className="w-3.5 h-3.5" /> },
-              { id: 'vision_ui', label: 'UI-to-Code Vision', icon: <ImageIcon className="w-3.5 h-3.5" /> },
-              { id: 'structured', label: 'Structured Extractor', icon: <Table2 className="w-3.5 h-3.5" /> },
-              { id: 'decision', label: 'Decision Calibrator', icon: <Scale className="w-3.5 h-3.5" /> },
-              { id: 'podcast', label: 'Audio Overview', icon: <Headphones className="w-3.5 h-3.5" /> },
-            ] as const
-          ).map((item) => {
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                data-testid={`lab-tab-${item.id}`}
-                onClick={() => {
-                  setTab(item.id);
-                  setError(null);
-                }}
-                className={`inline-flex items-center gap-1.5 pb-2.5 -mb-px text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  active
-                    ? 'text-[var(--clavion-ink)] border-[var(--clavion-accent)] font-semibold'
-                    : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] border-transparent'
-                }`}
-              >
-                {item.icon}
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
+        <div className="px-5 sm:px-7 pt-3 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)] shrink-0 space-y-2.5">
+          {/* Row 1: 4 Clean Domain Groups */}
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            {LAB_GROUPS.map((grp) => {
+              const activeGroupId = getGroupForTab(tab);
+              const isGroupActive = activeGroupId === grp.id;
+              return (
+                <button
+                  key={grp.id}
+                  type="button"
+                  onClick={() => {
+                    if (!grp.tabs.includes(tab)) {
+                      setTab(grp.tabs[0]);
+                      setError(null);
+                    }
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold tracking-wide transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
+                    isGroupActive
+                      ? 'border-[var(--clavion-accent)] bg-[var(--clavion-accent-soft)] text-[var(--clavion-ink)]'
+                      : 'border-transparent text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]'
+                  }`}
+                >
+                  {grp.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Row 2: Active Group Studios */}
+          <div className="flex items-center gap-5 overflow-x-auto no-scrollbar">
+            {(
+              [
+                { id: 'frontier', label: 'Frontier Chain', icon: <Sparkles className="w-3.5 h-3.5" /> },
+                { id: 'plugins', label: 'Free Plugins', icon: <Plug className="w-3.5 h-3.5" /> },
+                { id: 'apex_core', label: '8-Pillar Core', icon: <Cpu className="w-3.5 h-3.5" /> },
+                { id: 'youtube', label: 'YouTube Cloner', icon: <Youtube className="w-3.5 h-3.5" /> },
+                { id: 'video_editor', label: 'AI Video Editor', icon: <Film className="w-3.5 h-3.5" /> },
+                { id: 'tts', label: 'Text to Speech', icon: <Volume2 className="w-3.5 h-3.5" /> },
+                { id: 'deep_research', label: 'Deep Research', icon: <Compass className="w-3.5 h-3.5" /> },
+                { id: 'visual_studio', label: 'Visual Studio', icon: <Palette className="w-3.5 h-3.5" /> },
+                { id: 'agents', label: 'Multi-Agent Team', icon: <Bot className="w-3.5 h-3.5" /> },
+                { id: 'vision_ui', label: 'UI-to-Code Vision', icon: <ImageIcon className="w-3.5 h-3.5" /> },
+                { id: 'structured', label: 'Structured Extractor', icon: <Table2 className="w-3.5 h-3.5" /> },
+                { id: 'decision', label: 'Decision Calibrator', icon: <Scale className="w-3.5 h-3.5" /> },
+                { id: 'podcast', label: 'Audio Overview', icon: <Headphones className="w-3.5 h-3.5" /> },
+              ] as const
+            )
+              .filter((item) => {
+                const activeGrp = LAB_GROUPS.find((g) => g.id === getGroupForTab(tab));
+                return activeGrp ? activeGrp.tabs.includes(item.id) : true;
+              })
+              .map((item) => {
+                const active = tab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-testid={`lab-tab-${item.id}`}
+                    onClick={() => {
+                      setTab(item.id);
+                      setError(null);
+                    }}
+                    className={`inline-flex items-center gap-1.5 pb-2.5 -mb-px text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      active
+                        ? 'text-[var(--clavion-ink)] border-[var(--clavion-accent)] font-semibold'
+                        : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] border-transparent'
+                    }`}
+                  >
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+          </div>
         </div>
 
         <div className="p-5 sm:p-7 space-y-5 overflow-y-auto flex-1">
@@ -1027,6 +1085,21 @@ export function WorkbenchModal({
             <div className="rounded-xl border border-[var(--clavion-error-border)] bg-[var(--clavion-error-bg)] px-3.5 py-2.5 text-xs text-[var(--clavion-error-ink)]">
               {error}
             </div>
+          )}
+
+          {tab === 'frontier' && (
+            <FrontierPanel
+              memories={memories}
+              onOpenArtifact={onOpenArtifact}
+              onSendPromptToChat={
+                onSendPromptToChat
+                  ? (chatPrompt) => {
+                      onSendPromptToChat(chatPrompt);
+                      onClose();
+                    }
+                  : undefined
+              }
+            />
           )}
 
           {tab === 'plugins' && (
@@ -1911,7 +1984,7 @@ export function WorkbenchModal({
               {decResult && (
                 <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-2 text-xs">
                   <div className="font-semibold text-[var(--clavion-ink)]">
-                    Calibrated Decision Output (gemini-decision-1)
+                    Calibrated Decision Output (gemini-decision-2)
                   </div>
                   <pre className="font-mono-code text-[var(--clavion-ink-muted)] overflow-x-auto">
                     {JSON.stringify(decResult, null, 2)}

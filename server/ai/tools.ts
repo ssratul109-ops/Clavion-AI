@@ -1592,6 +1592,358 @@ export function cosineSimilarity(a: number[], b: number[]): number {
   return dot / (Math.sqrt(normA) * Math.sqrt(normB));
 }
 
+export async function searchPackageRegistry(
+  registry: 'npm' | 'pypi',
+  rawPackageName: string,
+): Promise<{
+  ok: boolean;
+  summary: string;
+  payload: Record<string, unknown>;
+  citations: Array<{ title: string; url: string }>;
+}> {
+  const pkg = rawPackageName.trim().slice(0, 120);
+  if (!pkg || !/^(@[a-z0-9._-]+\/)?[a-z0-9._-]+$/i.test(pkg)) {
+    return {
+      ok: false,
+      summary: 'Invalid package name format.',
+      payload: { error: 'Package name contains unsupported characters.' },
+      citations: [],
+    };
+  }
+
+  try {
+    if (registry === 'pypi') {
+      const apiUrl = `https://pypi.org/pypi/${encodeURIComponent(pkg)}/json`;
+      const res = await fetch(apiUrl, {
+        signal: AbortSignal.timeout(5000),
+        headers: { 'User-Agent': 'ClavionAI-PackageInspector/1.0' },
+      });
+      if (!res.ok) {
+        return {
+          ok: false,
+          summary: `PyPI package '${pkg}' returned HTTP ${res.status}`,
+          payload: { registry: 'pypi', packageName: pkg, status: res.status, error: `HTTP ${res.status}` },
+          citations: [],
+        };
+      }
+      const data = (await res.json()) as {
+        info?: {
+          name?: string;
+          version?: string;
+          summary?: string;
+          license?: string;
+          requires_python?: string;
+          home_page?: string;
+          project_url?: string;
+          package_url?: string;
+          requires_dist?: string[];
+        };
+      };
+      const info = data.info ?? {};
+      const pageUrl = info.package_url || info.project_url || `https://pypi.org/project/${encodeURIComponent(pkg)}/`;
+      return {
+        ok: true,
+        summary: `PyPI ${info.name || pkg} v${info.version || 'unknown'}`,
+        payload: {
+          registry: 'pypi',
+          name: info.name || pkg,
+          latestVersion: info.version,
+          summary: info.summary,
+          license: info.license,
+          requiresPython: info.requires_python,
+          homepage: info.home_page || pageUrl,
+          dependenciesSample: (info.requires_dist ?? []).slice(0, 15),
+        },
+        citations: [{ title: `${info.name || pkg} (${info.version || 'latest'}) — PyPI`, url: pageUrl }],
+      };
+    }
+
+    const encodedNpm = pkg.startsWith('@')
+      ? `@${encodeURIComponent(pkg.slice(1).split('/')[0])}/${encodeURIComponent(pkg.split('/')[1] || '')}`
+      : encodeURIComponent(pkg);
+    const res = await fetch(`https://registry.npmjs.org/${encodedNpm}/latest`, {
+      signal: AbortSignal.timeout(5000),
+      headers: { 'User-Agent': 'ClavionAI-PackageInspector/1.0' },
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        summary: `npm package '${pkg}' returned HTTP ${res.status}`,
+        payload: { registry: 'npm', packageName: pkg, status: res.status, error: `HTTP ${res.status}` },
+        citations: [],
+      };
+    }
+    const info = (await res.json()) as {
+      name?: string;
+      version?: string;
+      description?: string;
+      license?: string;
+      homepage?: string;
+      repository?: { url?: string } | string;
+      dependencies?: Record<string, string>;
+      peerDependencies?: Record<string, string>;
+      engines?: Record<string, string>;
+    };
+    const pageUrl = `https://www.npmjs.com/package/${pkg}`;
+    const repoUrl = typeof info.repository === 'string' ? info.repository : info.repository?.url;
+    return {
+      ok: true,
+      summary: `npm ${info.name || pkg} v${info.version || 'unknown'}`,
+      payload: {
+        registry: 'npm',
+        name: info.name || pkg,
+        latestVersion: info.version,
+        description: info.description,
+        license: info.license,
+        homepage: info.homepage || pageUrl,
+        repository: repoUrl,
+        engines: info.engines,
+        dependencies: Object.keys(info.dependencies ?? {}).slice(0, 20),
+        peerDependencies: Object.keys(info.peerDependencies ?? {}).slice(0, 15),
+      },
+      citations: [{ title: `${info.name || pkg} v${info.version || 'latest'} — npm`, url: pageUrl }],
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Package registry lookup failed.';
+    return {
+      ok: false,
+      summary: `Registry lookup failed: ${msg}`,
+      payload: { registry, packageName: pkg, error: msg },
+      citations: [],
+    };
+  }
+}
+
+export async function inspectGithubRepo(
+  rawOwner: string,
+  rawRepo: string,
+): Promise<{
+  ok: boolean;
+  summary: string;
+  payload: Record<string, unknown>;
+  citations: Array<{ title: string; url: string }>;
+}> {
+  const owner = rawOwner.trim().replace(/^@/, '');
+  const repo = rawRepo.trim().replace(/\.git$/i, '');
+  if (!/^[a-zA-Z0-9._-]{1,100}$/.test(owner) || !/^[a-zA-Z0-9._-]{1,100}$/.test(repo)) {
+    return {
+      ok: false,
+      summary: 'Invalid GitHub owner or repository name.',
+      payload: { error: 'Owner and repo must be valid GitHub identifiers.' },
+      citations: [],
+    };
+  }
+
+  const repoApi = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+  const headers = {
+    'User-Agent': 'ClavionAI-RepoInspector/1.0',
+    Accept: 'application/vnd.github+json',
+  };
+
+  try {
+    const [repoRes, readmeRes] = await Promise.allSettled([
+      fetch(repoApi, { signal: AbortSignal.timeout(5500), headers }),
+      fetch(`${repoApi}/readme`, {
+        signal: AbortSignal.timeout(5500),
+        headers: { ...headers, Accept: 'application/vnd.github.raw+json' },
+      }),
+    ]);
+
+    if (repoRes.status !== 'fulfilled' || !repoRes.value.ok) {
+      const status = repoRes.status === 'fulfilled' ? repoRes.value.status : 0;
+      return {
+        ok: false,
+        summary: `GitHub repo ${owner}/${repo} unavailable (HTTP ${status || 'network error'})`,
+        payload: { owner, repo, status, error: `Unable to fetch GitHub repo ${owner}/${repo}` },
+        citations: [],
+      };
+    }
+
+    const meta = (await repoRes.value.json()) as {
+      full_name?: string;
+      html_url?: string;
+      description?: string;
+      language?: string;
+      stargazers_count?: number;
+      forks_count?: number;
+      open_issues_count?: number;
+      default_branch?: string;
+      topics?: string[];
+      license?: { spdx_id?: string; name?: string } | null;
+      pushed_at?: string;
+    };
+
+    let readmeExcerpt = '';
+    if (readmeRes.status === 'fulfilled' && readmeRes.value.ok) {
+      readmeExcerpt = (await readmeRes.value.text()).replace(/\s+/g, ' ').trim().slice(0, 3500);
+    }
+
+    const htmlUrl = meta.html_url || `https://github.com/${owner}/${repo}`;
+    return {
+      ok: true,
+      summary: `GitHub ${meta.full_name || `${owner}/${repo}`} (${meta.stargazers_count ?? 0} stars, ${meta.language || 'multi-lang'})`,
+      payload: {
+        fullName: meta.full_name || `${owner}/${repo}`,
+        url: htmlUrl,
+        description: meta.description,
+        primaryLanguage: meta.language,
+        stars: meta.stargazers_count,
+        forks: meta.forks_count,
+        openIssues: meta.open_issues_count,
+        defaultBranch: meta.default_branch,
+        license: meta.license?.spdx_id || meta.license?.name || null,
+        topics: (meta.topics ?? []).slice(0, 12),
+        pushedAt: meta.pushed_at,
+        ...(readmeExcerpt ? { readmeExcerpt } : {}),
+      },
+      citations: [{ title: `${meta.full_name || `${owner}/${repo}`} — GitHub`, url: htmlUrl }],
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'GitHub lookup failed.';
+    return {
+      ok: false,
+      summary: `GitHub lookup failed: ${msg}`,
+      payload: { owner, repo, error: msg },
+      citations: [],
+    };
+  }
+}
+
+export function analyzeCodeAndSecurity(params: {
+  code: string;
+  language?: string;
+}): {
+  ok: boolean;
+  summary: string;
+  payload: Record<string, unknown>;
+} {
+  const code = (params.code || '').slice(0, 60_000);
+  const language = (params.language || 'typescript').trim().slice(0, 40);
+  if (!code.trim()) {
+    return { ok: false, summary: 'Empty code snippet provided.', payload: { error: 'Code input is required.' } };
+  }
+
+  const lines = code.split(/\r?\n/);
+  const findings: Array<{ severity: 'critical' | 'high' | 'medium' | 'info'; category: string; line: number; detail: string; fix: string }> = [];
+
+  const rules: Array<{
+    regex: RegExp;
+    severity: 'critical' | 'high' | 'medium' | 'info';
+    category: string;
+    detail: string;
+    fix: string;
+  }> = [
+    {
+      regex: /(?:AIza[0-9A-Za-z-_]{25,}|sk-[A-Za-z0-9]{18,}|ghp_[A-Za-z0-9]{20,}|-----BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+)?PRIVATE\s+KEY-----)/,
+      severity: 'critical',
+      category: 'Hardcoded Secret',
+      detail: 'Literal credential, API key, or private key detected in source code.',
+      fix: 'Move secrets strictly into server-side process.env variables.',
+    },
+    {
+      regex: /(?:innerHTML|outerHTML)\s*=|document\.write\s*\(|dangerouslySetInnerHTML/,
+      severity: 'high',
+      category: 'XSS Sink',
+      detail: 'Direct raw HTML injection sink detected.',
+      fix: 'Use safe framework text bindings or sanitize untrusted HTML strictly before rendering.',
+    },
+    {
+      regex: /(?:SELECT|INSERT|UPDATE|DELETE)\b[\s\S]{0,80}(?:\$\{[^}]+\}|['"]\s*\+\s*[a-zA-Z_$])/i,
+      severity: 'critical',
+      category: 'SQL Injection Risk',
+      detail: 'Dynamic string interpolation inside SQL statement detected.',
+      fix: 'Use parameterized queries / prepared statements with bound parameters.',
+    },
+    {
+      regex: /\b(?:exec|execSync)\s*\(|\bspawn\s*\([^)]*shell\s*:\s*true/,
+      severity: 'high',
+      category: 'Command Injection Risk',
+      detail: 'Shell command execution detected; unsafe if reached by untrusted input.',
+      fix: 'Use execFile/spawn with an argument array and shell: false, validating inputs strictly.',
+    },
+    {
+      regex: /\beval\s*\(|\bnew\s+Function\s*\(/,
+      severity: 'high',
+      category: 'Dynamic Code Execution',
+      detail: 'Dynamic eval / Function constructor detected.',
+      fix: 'Replace with a safe parser, AST evaluator, or structured lookup table.',
+    },
+    {
+      regex: /\bfetch\s*\(\s*(?:req\.|params\.|query\.|body\.|userUrl|url\b)/,
+      severity: 'medium',
+      category: 'Potential SSRF',
+      detail: 'Outbound fetch() using a dynamic or request-derived URL without visible allowlist guard.',
+      fix: 'Validate scheme (http/https) and block private/loopback/link-local IP ranges before fetching.',
+    },
+    {
+      regex: /__proto__|constructor\.prototype/,
+      severity: 'medium',
+      category: 'Prototype Pollution Vector',
+      detail: 'Direct prototype property access/assignment detected.',
+      fix: 'Reject __proto__, constructor, and prototype keys or use Map / Object.create(null).',
+    },
+    {
+      regex: /Access-Control-Allow-Origin['"`\s:=]+\*[\s\S]{0,120}(?:credentials\s*:\s*true|Authorization)/i,
+      severity: 'high',
+      category: 'CORS Misconfiguration',
+      detail: 'Wildcard CORS combined with credentials/authorization detected.',
+      fix: 'Explicitly allowlist trusted origins instead of using wildcard *.',
+    },
+    {
+      regex: /\b(?:TODO|FIXME|PLACEHOLDER)\b/,
+      severity: 'info',
+      category: 'Incomplete Marker',
+      detail: 'Unfinished TODO/placeholder marker detected.',
+      fix: 'Complete all production logic paths before shipping.',
+    },
+  ];
+
+  lines.forEach((lineText, idx) => {
+    for (const rule of rules) {
+      if (rule.regex.test(lineText) && findings.length < 30) {
+        findings.push({
+          severity: rule.severity,
+          category: rule.category,
+          line: idx + 1,
+          detail: rule.detail,
+          fix: rule.fix,
+        });
+      }
+    }
+  });
+
+  // Lightweight delimiter balance diagnostic for JS/TS/CSS/JSON/C-like code
+  let parens = 0;
+  let braces = 0;
+  let brackets = 0;
+  for (const ch of code) {
+    if (ch === '(') parens++;
+    else if (ch === ')') parens--;
+    else if (ch === '{') braces++;
+    else if (ch === '}') braces--;
+    else if (ch === '[') brackets++;
+    else if (ch === ']') brackets--;
+  }
+  const delimiterWarnings: string[] = [];
+  if (parens !== 0) delimiterWarnings.push(`Unbalanced parentheses delta: ${parens}`);
+  if (braces !== 0) delimiterWarnings.push(`Unbalanced curly braces delta: ${braces}`);
+  if (brackets !== 0) delimiterWarnings.push(`Unbalanced square brackets delta: ${brackets}`);
+
+  const criticalOrHigh = findings.filter((f) => f.severity === 'critical' || f.severity === 'high').length;
+  return {
+    ok: true,
+    summary: `Audited ${lines.length} lines (${language}): ${findings.length} finding(s), ${criticalOrHigh} high/critical`,
+    payload: {
+      language,
+      lineCount: lines.length,
+      findingCount: findings.length,
+      highOrCriticalCount: criticalOrHigh,
+      delimiterWarnings,
+      findings,
+    },
+  };
+}
+
 export function buildClavionFunctionDeclarations(options?: {
   nonBlocking?: boolean;
 }): FunctionDeclaration[] {
@@ -1813,6 +2165,55 @@ export function buildClavionFunctionDeclarations(options?: {
           },
         },
         required: ['url'],
+      },
+    },
+    {
+      name: 'search_package_registry',
+      description:
+        'Queries live npm or PyPI package registries directly to verify exact latest versions, license, dependencies, and repository URLs before writing code.',
+      ...behaviorProp,
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          registry: {
+            type: Type.STRING,
+            enum: ['npm', 'pypi'],
+            description: 'Target package ecosystem.',
+          },
+          packageName: {
+            type: Type.STRING,
+            description: 'Exact npm or PyPI package name (e.g. "@google/genai", "three", "fastapi").',
+          },
+        },
+        required: ['registry', 'packageName'],
+      },
+    },
+    {
+      name: 'inspect_github_repo',
+      description:
+        'Inspects a public GitHub repository via GitHub REST API, returning live stars, language, license, topics, pushed timestamp, and README overview.',
+      ...behaviorProp,
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          owner: { type: Type.STRING, description: 'GitHub username or org (e.g. "heygen-com").' },
+          repo: { type: Type.STRING, description: 'GitHub repository name (e.g. "hyperframes").' },
+        },
+        required: ['owner', 'repo'],
+      },
+    },
+    {
+      name: 'analyze_code_and_security',
+      description:
+        'Runs a static security, vulnerability, and delimiter-balance audit on code (detecting XSS sinks, SQLi concatenation, command injection, hardcoded secrets, SSRF, prototype pollution, incomplete TODOs, and unbalanced braces).',
+      ...behaviorProp,
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          code: { type: Type.STRING, description: 'Source code snippet to audit (up to 60,000 chars).' },
+          language: { type: Type.STRING, description: 'Language identifier (e.g. "typescript", "python", "html").' },
+        },
+        required: ['code'],
       },
     },
   ];
@@ -2086,6 +2487,35 @@ export async function executeClavionToolCallAsync(
       summary: res.summary,
       payload: res.payload,
       citations: res.citations,
+    };
+  }
+  if (name === 'search_package_registry') {
+    const registry = args?.registry === 'pypi' ? 'pypi' : 'npm';
+    const packageName = typeof args?.packageName === 'string' ? args.packageName : '';
+    const res = await searchPackageRegistry(registry, packageName);
+    return {
+      summary: res.summary,
+      payload: res.payload,
+      citations: res.citations,
+    };
+  }
+  if (name === 'inspect_github_repo') {
+    const owner = typeof args?.owner === 'string' ? args.owner : '';
+    const repo = typeof args?.repo === 'string' ? args.repo : '';
+    const res = await inspectGithubRepo(owner, repo);
+    return {
+      summary: res.summary,
+      payload: res.payload,
+      citations: res.citations,
+    };
+  }
+  if (name === 'analyze_code_and_security') {
+    const code = typeof args?.code === 'string' ? args.code : '';
+    const language = typeof args?.language === 'string' ? args.language : 'typescript';
+    const res = analyzeCodeAndSecurity({ code, language });
+    return {
+      summary: res.summary,
+      payload: res.payload,
     };
   }
   return executeClavionToolCall(name, args, memories);

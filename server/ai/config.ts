@@ -6,7 +6,7 @@ export const CLAVION_MODELS = {
   primary: process.env.CLAVION_MODEL || 'gemini-4-hydrogen',
   lite: process.env.CLAVION_LITE_MODEL || 'gemini-3.1-flash-lite',
   embedding: 'gemini-embedding-2',
-  decision: 'gemini-decision-1',
+  decision: 'gemini-decision-2',
   transcribe: 'gemini-3.5-transcribe',
   tts: 'gemini-3.8-flash-lite-tts',
   podcastTts: 'gemini-3.8-flash-tts',
@@ -336,7 +336,7 @@ export function getLiveClient(): GoogleGenAI {
   return cachedLiveAi;
 }
 
-// Required for Decisions API (gemini-decision-1) on @google/genai >= 3.2.0
+// Required for Decisions API (gemini-decision-2) on @google/genai >= 3.2.0
 export function getDecisionsClient(): GoogleGenAI {
   const apiKey = requireApiKey();
   if (!cachedDecisionsAi) {

@@ -11,6 +11,7 @@ import {
   Search,
   Share2,
   Sparkles,
+  Upload,
   Volume2,
   VolumeX,
   X,
@@ -430,6 +431,8 @@ export default function App() {
     undefined,
   );
   const [externalDraft, setExternalDraft] = useState<{ id: number; text: string } | null>(null);
+  const [externalDroppedFiles, setExternalDroppedFiles] = useState<{ id: number; files: File[] } | null>(null);
+  const [workspaceDragOver, setWorkspaceDragOver] = useState(false);
   const [runtimeExtrasByMsgId, setRuntimeExtrasByMsgId] = useState<
     Record<
       string,
@@ -438,6 +441,7 @@ export default function App() {
         places?: PlaceCitationItem[];
         toolSteps?: ToolExecutionStep[];
         modelUsed?: string;
+        attachmentPreviews?: Array<string | undefined>;
       }
     >
   >({});
@@ -726,22 +730,34 @@ export default function App() {
     [projects, activeProjectId],
   );
 
+  const enrichMessageWithExtras = useCallback(
+    (m: ChatMessageRecord): ChatMessageRecord => {
+      const active = streamingMessage && m.id === streamingMessage.id ? streamingMessage : m;
+      const extras = runtimeExtrasByMsgId[active.id];
+      if (!extras) return active;
+      const mergedAttachments =
+        extras.attachmentPreviews && active.attachments.length > 0
+          ? active.attachments.map((att, idx) =>
+              att.previewUrl || !extras.attachmentPreviews?.[idx]
+                ? att
+                : { ...att, previewUrl: extras.attachmentPreviews[idx] },
+            )
+          : active.attachments;
+      return {
+        ...active,
+        attachments: mergedAttachments,
+        codeExecutions: active.codeExecutions ?? extras.codeExecutions,
+        places: active.places ?? extras.places,
+        toolSteps: active.toolSteps ?? extras.toolSteps,
+        modelUsed: active.modelUsed ?? extras.modelUsed,
+      };
+    },
+    [streamingMessage, runtimeExtrasByMsgId],
+  );
+
   const displayedMessages = useMemo(() => {
     if (isTemporaryChat) {
-      const base = [...tempMessages];
-      const enriched = base.map((m) => {
-        const active = streamingMessage && m.id === streamingMessage.id ? streamingMessage : m;
-        const extras = runtimeExtrasByMsgId[active.id];
-        return extras
-          ? {
-              ...active,
-              codeExecutions: active.codeExecutions ?? extras.codeExecutions,
-              places: active.places ?? extras.places,
-              toolSteps: active.toolSteps ?? extras.toolSteps,
-              modelUsed: active.modelUsed ?? extras.modelUsed,
-            }
-          : active;
-      });
+      const enriched = tempMessages.map(enrichMessageWithExtras);
       if (streamingMessage && !enriched.some((m) => m.id === streamingMessage.id)) {
         return [...enriched, streamingMessage];
       }
@@ -760,19 +776,7 @@ export default function App() {
     for (const m of cloudList) mergedById.set(m.id, m);
 
     const base = Array.from(mergedById.values()).sort((a, b) => a.createdAtMs - b.createdAtMs);
-    const enriched = base.map((m) => {
-      const active = streamingMessage && m.id === streamingMessage.id ? streamingMessage : m;
-      const extras = runtimeExtrasByMsgId[active.id];
-      return extras
-        ? {
-            ...active,
-            codeExecutions: active.codeExecutions ?? extras.codeExecutions,
-            places: active.places ?? extras.places,
-            toolSteps: active.toolSteps ?? extras.toolSteps,
-            modelUsed: active.modelUsed ?? extras.modelUsed,
-          }
-        : active;
-    });
+    const enriched = base.map(enrichMessageWithExtras);
     if (streamingMessage && !enriched.some((m) => m.id === streamingMessage.id)) {
       return [...enriched, streamingMessage];
     }
@@ -786,7 +790,7 @@ export default function App() {
     localMessagesByConv,
     activeConversationId,
     streamingMessage,
-    runtimeExtrasByMsgId,
+    enrichMessageWithExtras,
   ]);
 
   useEffect(() => {
@@ -1374,6 +1378,43 @@ export default function App() {
     ],
   );
 
+  const compactImagePreviewUrl = async (dataUrl?: string): Promise<string | undefined> => {
+    if (!dataUrl) return undefined;
+    if (
+      !dataUrl.startsWith('data:image/') ||
+      dataUrl.startsWith('data:image/svg+xml') ||
+      dataUrl.length <= 120_000
+    ) {
+      return dataUrl;
+    }
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxEdge = 520;
+          const scale = Math.min(1, maxEdge / Math.max(img.width || 1, img.height || 1));
+          const w = Math.max(1, Math.round(img.width * scale));
+          const h = Math.max(1, Math.round(img.height * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(dataUrl);
+            return;
+          }
+          ctx.drawImage(img, 0, 0, w, h);
+          const webp = canvas.toDataURL('image/webp', 0.8);
+          resolve(webp.length < dataUrl.length ? webp : canvas.toDataURL('image/jpeg', 0.82));
+        } catch {
+          resolve(dataUrl);
+        }
+      };
+      img.onerror = () => resolve(dataUrl);
+      img.src = dataUrl;
+    });
+  };
+
   const handleSend = async (
     prompt: string,
     attachments: AttachmentPayload[],
@@ -1386,7 +1427,30 @@ export default function App() {
       size: a.size,
     }));
 
+    const fullPreviews = attachments.map((a) => a.previewUrl);
+    const hasPreviews = fullPreviews.some(Boolean);
+    const compactPreviews = hasPreviews
+      ? await Promise.all(attachments.map((a) => compactImagePreviewUrl(a.previewUrl)))
+      : [];
+
+    const userMsgAttachments = attachments.map((a, idx) => ({
+      name: a.name,
+      mimeType: a.mimeType,
+      size: a.size,
+      ...(compactPreviews[idx] ? { previewUrl: compactPreviews[idx] } : {}),
+    }));
+
     const userMsgId = generateRecordId('msg');
+    if (hasPreviews) {
+      setRuntimeExtrasByMsgId((prev) => ({
+        ...prev,
+        [userMsgId]: {
+          ...prev[userMsgId],
+          attachmentPreviews: fullPreviews,
+        },
+      }));
+    }
+
     const userMsg: ChatMessageRecord = {
       id: userMsgId,
       userId: user?.uid || 'guest',
@@ -1396,7 +1460,7 @@ export default function App() {
       detectedIntent: '',
       reasoningSummary: '',
       citations: [],
-      attachments: attachmentMeta,
+      attachments: userMsgAttachments,
       createdAtMs: Date.now(),
     };
 
@@ -1924,12 +1988,12 @@ export default function App() {
         <HauntedWorldBackdrop dimmed={displayedMessages.length > 0} />
 
         {/* Translucent Obsidian Workspace Header */}
-        <header className="relative z-20 h-[56px] shrink-0 flex items-center justify-between gap-2 sm:gap-5 px-3.5 sm:px-7 border-b border-[var(--clavion-border)]">
+        <header className="relative z-20 h-[60px] shrink-0 flex items-center justify-between gap-3 sm:gap-6 px-4 sm:px-8 border-b border-[var(--clavion-border)]">
           <div
             className="clavion-glass-card pointer-events-none absolute inset-0 -z-10 bg-[var(--clavion-rail)]"
             aria-hidden="true"
           />
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
             {!sidebarOpen && (
               <button
                 type="button"
@@ -1940,10 +2004,10 @@ export default function App() {
                 <Menu className="w-4 h-4" />
               </button>
             )}
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-2.5 min-w-0">
               {!sidebarOpen && (
                 <span className="hidden sm:inline-flex shrink-0">
-                  <ClavionLogo size={20} />
+                  <ClavionLogo size={22} />
                 </span>
               )}
               <span className="font-display text-[14px] sm:text-[15.5px] font-semibold tracking-normal sm:tracking-wide text-[var(--clavion-ink)] truncate">
@@ -2110,14 +2174,56 @@ export default function App() {
 
         {/* Main Conversation + Optional Side-by-Side Interactive Canvas */}
         <div className="relative z-10 flex-1 min-h-0 flex overflow-hidden">
-          <div className="relative flex-1 min-w-0 min-h-0 flex flex-col">
+          <div
+            onDragEnter={(e) => {
+              if (e.dataTransfer?.types?.includes('Files')) {
+                e.preventDefault();
+                setWorkspaceDragOver(true);
+              }
+            }}
+            onDragOver={(e) => {
+              if (e.dataTransfer?.types?.includes('Files')) {
+                e.preventDefault();
+                setWorkspaceDragOver(true);
+              }
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                setWorkspaceDragOver(false);
+              }
+            }}
+            onDragEnd={() => setWorkspaceDragOver(false)}
+            onDropCapture={() => setWorkspaceDragOver(false)}
+            onDrop={(e) => {
+              const dropped = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : [];
+              setWorkspaceDragOver(false);
+              if (dropped.length > 0) {
+                e.preventDefault();
+                setExternalDroppedFiles({ id: Date.now(), files: dropped });
+              }
+            }}
+            className="relative flex-1 min-w-0 min-h-0 flex flex-col"
+          >
+            {workspaceDragOver && (
+              <div className="pointer-events-none absolute inset-3 z-50 rounded-3xl border-2 border-dashed border-[var(--clavion-accent)] bg-[var(--clavion-surface-elevated)]/88 backdrop-blur-md flex flex-col items-center justify-center gap-2.5 shadow-2xl">
+                <div className="w-12 h-12 rounded-2xl bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)] flex items-center justify-center">
+                  <Upload className="w-6 h-6" />
+                </div>
+                <div className="text-sm font-semibold text-[var(--clavion-ink)]">
+                  Drop images or files anywhere to attach
+                </div>
+                <div className="text-xs text-[var(--clavion-ink-muted)]">
+                  Instant visual preview · PNG, JPG, WebP, SVG, PDF, Audio, Video
+                </div>
+              </div>
+            )}
             <main
               ref={mainScrollRef}
               onScroll={handleMainScroll}
               className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain"
             >
               {authError && (
-                <div className="max-w-[840px] mx-auto px-4 sm:px-8 pt-5">
+                <div className="max-w-[880px] mx-auto px-5 sm:px-10 pt-6">
                   <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border border-[var(--clavion-warning-border)] bg-[var(--clavion-warning-bg)] text-xs text-[var(--clavion-warning-ink)]">
                     <span>Sign-in notice: {authError}</span>
                   </div>
@@ -2125,7 +2231,7 @@ export default function App() {
               )}
 
               {isTemporaryChat && displayedMessages.length > 0 && (
-                <div className="max-w-[840px] mx-auto px-4 sm:px-8 pt-5">
+                <div className="max-w-[880px] mx-auto px-5 sm:px-10 pt-6">
                   <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-xs text-[var(--clavion-ink-muted)]">
                     <span className="inline-flex items-center gap-2">
                       <EyeOff className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
@@ -2167,7 +2273,7 @@ export default function App() {
                   }}
                 />
               ) : (
-                <div className="max-w-[840px] mx-auto px-4 sm:px-8 py-7 sm:py-9 space-y-9">
+                <div className="max-w-[880px] mx-auto px-5 sm:px-10 py-8 sm:py-12 space-y-10">
                   {displayedMessages.map((msg, msgIndex) => (
                     <MessageItem
                       key={msg.id}
@@ -2298,6 +2404,7 @@ export default function App() {
                 setWorkbenchOpen(true);
               }}
               externalAppendText={externalDraft}
+              externalDropFiles={externalDroppedFiles}
               isStreaming={Boolean(streamingMessage)}
               onStopStreaming={() => {
                 abortControllerRef.current?.abort();
