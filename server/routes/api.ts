@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import express, { type Request, type Response } from 'express';
-import { ThinkingLevel, Type } from '@google/genai';
+import { Modality, ThinkingLevel, Type } from '@google/genai';
 import type {
   ApexMetaRule,
   AttachmentPayload,
@@ -42,6 +42,7 @@ import {
   concatWavBuffers,
   convertWavToMp3Buffer,
   splitTextIntoTtsChunks,
+  wrapPcmToWavBuffer,
 } from '../ai/audioCodec.ts';
 import { analyzeCodeAndSecurity, fetchWebpageContent, searchWebSources } from '../ai/tools.ts';
 import {
@@ -110,6 +111,7 @@ const BASE64_PATTERN = /^[A-Za-z0-9+/=\s]+$/;
 
 // Bounded sliding-window in-memory rate limiter per IP
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+const ttsRestCooldownUntilMs = new Map<string, number>();
 
 function checkRateLimit(req: Request, maxRequests: number, windowMs: number): boolean {
   const ip = req.ip || req.socket.remoteAddress || 'unknown';
@@ -279,7 +281,7 @@ function formatGeminiError(error: unknown): { status: number; message: string } 
     };
   }
   if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429')) {
-    const zeroQuota = /limit:\s*0\b/i.test(raw) || /billing/i.test(raw);
+    const zeroQuota = /limit:\s*0\b/i.test(raw) || /"quotaValue":\s*"0"/i.test(raw);
     return {
       status: 429,
       message: zeroQuota
@@ -1608,6 +1610,7 @@ router.post('/audio/tts', async (req: Request, res: Response) => {
 
   try {
     const ttsAi = getTtsClient();
+    const liveAi = getLiveClient();
     const ttsModels = [CLAVION_MODELS.tts, CLAVION_MODELS.podcastTts];
     const wavChunks = new Array<Buffer>(chunks.length);
     let totalIn = 0;
@@ -1615,10 +1618,159 @@ router.post('/audio/tts', async (req: Request, res: Response) => {
     let totalCached = 0;
     let totalThinking = 0;
     let hasUsage = false;
+    let modelUsed: string = CLAVION_MODELS.tts;
+
+    const synthesizeChunkViaLiveApi = async (chunkText: string, voiceId: string): Promise<Buffer> => {
+      const attemptLive = async (targetVoice: string): Promise<Buffer> => {
+        const pcmParts: Buffer[] = [];
+        let sampleRate = 24000;
+        let sessionRef: { close: () => void } | null = null;
+        let settled = false;
+        const closeLiveSession = () => {
+          const active = sessionRef;
+          sessionRef = null;
+          if (active) {
+            try {
+              active.close();
+            } catch {
+              // Ignore close errors
+            }
+          }
+        };
+
+        try {
+          await new Promise<void>((resolve, reject) => {
+            const onAbort = () => {
+              if (!settled) {
+                settled = true;
+                closeLiveSession();
+                reject(controller.signal.reason || new Error('Speech synthesis aborted.'));
+              }
+            };
+            controller.signal.addEventListener('abort', onAbort, { once: true });
+
+            const liveTimer = setTimeout(() => {
+              if (!settled) {
+                settled = true;
+                closeLiveSession();
+                reject(new Error('Live TTS chunk timed out'));
+              }
+            }, 42_000);
+
+            liveAi.live
+              .connect({
+                model: CLAVION_MODELS.live,
+                config: {
+                  responseModalities: [Modality.AUDIO],
+                  systemInstruction:
+                    'You are a studio voice narrator. Read the exact user script aloud verbatim with natural clarity and pacing. Do not add commentary, greetings, or translations.',
+                  speechConfig: {
+                    voiceConfig: {
+                      prebuiltVoiceConfig: { voiceName: targetVoice },
+                    },
+                  },
+                },
+                callbacks: {
+                  onmessage: (msg) => {
+                    const parts = msg?.serverContent?.modelTurn?.parts || [];
+                    for (const p of parts) {
+                      if (p?.inlineData?.data) {
+                        const rateMatch = p.inlineData.mimeType?.match(/rate=(\d+)/i);
+                        if (rateMatch) {
+                          sampleRate = Number(rateMatch[1]) || 24000;
+                        }
+                        pcmParts.push(Buffer.from(p.inlineData.data, 'base64'));
+                      }
+                    }
+                    if (msg?.serverContent?.turnComplete && !settled) {
+                      settled = true;
+                      clearTimeout(liveTimer);
+                      controller.signal.removeEventListener('abort', onAbort);
+                      closeLiveSession();
+                      resolve();
+                    }
+                  },
+                  onerror: (err) => {
+                    if (!settled) {
+                      settled = true;
+                      clearTimeout(liveTimer);
+                      controller.signal.removeEventListener('abort', onAbort);
+                      closeLiveSession();
+                      reject(err instanceof Error ? err : new Error(String(err)));
+                    }
+                  },
+                  onclose: () => {
+                    if (!settled) {
+                      settled = true;
+                      clearTimeout(liveTimer);
+                      controller.signal.removeEventListener('abort', onAbort);
+                      resolve();
+                    }
+                  },
+                },
+              })
+              .then((session) => {
+                if (settled || controller.signal.aborted) {
+                  try {
+                    session.close();
+                  } catch {
+                    // Ignore close errors
+                  }
+                  return;
+                }
+                sessionRef = session;
+                session.sendClientContent({
+                  turns: [
+                    {
+                      role: 'user',
+                      parts: [
+                        {
+                          text: `Delivery style: ${deliveryStyle}.\nRead verbatim:\n${chunkText}`,
+                        },
+                      ],
+                    },
+                  ],
+                  turnComplete: true,
+                });
+              })
+              .catch((err) => {
+                if (!settled) {
+                  settled = true;
+                  clearTimeout(liveTimer);
+                  controller.signal.removeEventListener('abort', onAbort);
+                  reject(err);
+                }
+              });
+          });
+        } finally {
+          closeLiveSession();
+        }
+
+        const pcmBuffer = Buffer.concat(pcmParts);
+        if (pcmBuffer.length === 0) {
+          throw new Error('Live TTS returned empty audio stream.');
+        }
+        return wrapPcmToWavBuffer(pcmBuffer, sampleRate, 1, 16);
+      };
+
+      try {
+        return await attemptLive(voiceId);
+      } catch (err) {
+        if (voiceId !== 'Kore' && /voice|invalid|not found|unsupported/i.test(String(err))) {
+          return await attemptLive('Kore');
+        }
+        throw err;
+      }
+    };
 
     const synthesizeChunk = async (chunkText: string): Promise<Buffer> => {
       let lastErr: unknown;
+      const now = Date.now();
       for (const modelName of ttsModels) {
+        const cooledUntil = ttsRestCooldownUntilMs.get(modelName) ?? 0;
+        if (now < cooledUntil) {
+          continue;
+        }
         for (let attempt = 0; attempt < 2; attempt += 1) {
           if (controller.signal.aborted) {
             throw controller.signal.reason || new Error('Speech synthesis aborted.');
@@ -1664,20 +1816,35 @@ router.post('/audio/tts', async (req: Request, res: Response) => {
             }
             const b64 = resp.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
             if (b64) {
+              modelUsed = modelName;
               return Buffer.from(b64, 'base64');
             }
             lastErr = new Error('Speech synthesis returned empty audio chunk.');
           } catch (err) {
             lastErr = err;
+            const msg = err instanceof Error ? err.message : String(err);
+            if (/429|RESOURCE_EXHAUSTED/i.test(msg)) {
+              const isDaily = /PerDay|requests per day/i.test(msg);
+              ttsRestCooldownUntilMs.set(modelName, Date.now() + (isDaily ? 10 * 60_000 : 45_000));
+              break; // Move straight to next model instead of burning retry on quota error
+            }
           } finally {
             clearTimeout(chunkTimer);
           }
         }
       }
+
+      // Automatic fallback to Gemini Live API (gemini-4-live) when REST TTS daily quota (10 RPD) is exhausted
+      if (!controller.signal.aborted) {
+        const wav = await synthesizeChunkViaLiveApi(chunkText, selectedVoice);
+        modelUsed = CLAVION_MODELS.live;
+        return wav;
+      }
+
       throw lastErr || new Error('Speech synthesis failed for script segment.');
     };
 
-    const concurrency = Math.min(4, chunks.length);
+    const concurrency = Math.min(3, chunks.length);
     let nextIndex = 0;
     const workers = Array.from({ length: concurrency }, async () => {
       while (true) {
@@ -1695,7 +1862,7 @@ router.post('/audio/tts', async (req: Request, res: Response) => {
         userId: exec.userId,
         isGuest: exec.isGuest,
         endpoint: '/api/audio/tts',
-        model: CLAVION_MODELS.tts,
+        model: modelUsed,
         mode: 'audio_tts',
         inputTokens: hasUsage ? totalIn : null,
         outputTokens: hasUsage ? totalOut : null,
@@ -1722,7 +1889,7 @@ router.post('/audio/tts', async (req: Request, res: Response) => {
       userId: exec.userId,
       isGuest: exec.isGuest,
       endpoint: '/api/audio/tts',
-      model: CLAVION_MODELS.tts,
+      model: modelUsed,
       mode: 'audio_tts',
       inputTokens: hasUsage ? totalIn : null,
       outputTokens: hasUsage ? totalOut : null,
@@ -1737,6 +1904,7 @@ router.post('/audio/tts', async (req: Request, res: Response) => {
       mimeType: encoded.mimeType,
       format: encoded.format,
       voiceName: selectedVoice,
+      modelUsed,
       chunksSynthesized: chunks.length,
       wordCount,
       charCount: spokenText.length,
