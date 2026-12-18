@@ -1535,22 +1535,378 @@ router.post('/audio/transcribe', async (req: Request, res: Response) => {
   }
 });
 
-// 6. Single-Speaker Read-Aloud & Studio TTS (gemini-3.8-flash-lite-tts, v1beta -> MP3/WAV)
-router.post('/audio/tts', async (req: Request, res: Response) => {
-  if (!checkRateLimit(req, 20, 60_000)) {
-    res.status(429).json({ error: 'Too many speech synthesis requests.' });
-    return;
+interface SynthesizeSpeechOptions {
+  spokenText: string;
+  selectedVoice: string;
+  deliveryStyle: string;
+  requestedFormat: 'mp3' | 'wav';
+  signal: AbortSignal;
+  onProgress?: (info: {
+    completed: number;
+    total: number;
+    percent: number;
+    stage: string;
+    modelUsed: string;
+  }) => void;
+}
+
+async function synthesizeSpeechScript(opts: SynthesizeSpeechOptions) {
+  const { spokenText, selectedVoice, deliveryStyle, requestedFormat, signal, onProgress } = opts;
+  const wordCount = spokenText.split(/\s+/).filter(Boolean).length;
+  const chunks = splitTextIntoTtsChunks(spokenText, 850);
+  const ttsAi = getTtsClient();
+  const liveAi = getLiveClient();
+  const ttsModels = [CLAVION_MODELS.tts, CLAVION_MODELS.podcastTts];
+  const wavChunks = new Array<Buffer>(chunks.length);
+
+  let totalIn = 0;
+  let totalOut = 0;
+  let totalCached = 0;
+  let totalThinking = 0;
+  let hasUsage = false;
+  let modelUsed: string = CLAVION_MODELS.tts;
+  let completedChunks = 0;
+
+  onProgress?.({
+    completed: 0,
+    total: chunks.length,
+    percent: 2,
+    stage:
+      chunks.length > 1
+        ? `Preparing ${chunks.length} audio segments (${wordCount.toLocaleString()} words)…`
+        : 'Connecting to voice engine…',
+    modelUsed,
+  });
+
+  const synthesizeChunkViaLiveApi = async (chunkText: string, voiceId: string): Promise<Buffer> => {
+    const attemptLive = async (targetVoice: string): Promise<Buffer> => {
+      const pcmParts: Buffer[] = [];
+      let sampleRate = 24000;
+      let sessionRef: { close: () => void } | null = null;
+      let settled = false;
+      const closeLiveSession = () => {
+        const active = sessionRef;
+        sessionRef = null;
+        if (active) {
+          try {
+            active.close();
+          } catch {
+            // Ignore close errors
+          }
+        }
+      };
+
+      try {
+        await new Promise<void>((resolve, reject) => {
+          let idleTimer: ReturnType<typeof setTimeout> | undefined;
+          let maxTimer: ReturnType<typeof setTimeout> | undefined;
+
+          const clearTimers = () => {
+            if (idleTimer) clearTimeout(idleTimer);
+            if (maxTimer) clearTimeout(maxTimer);
+          };
+
+          const resetIdleTimer = () => {
+            if (idleTimer) clearTimeout(idleTimer);
+            idleTimer = setTimeout(() => {
+              if (!settled) {
+                settled = true;
+                clearTimers();
+                signal.removeEventListener('abort', onAbort);
+                closeLiveSession();
+                reject(new Error('Live TTS chunk stalled waiting for audio stream'));
+              }
+            }, 25_000);
+          };
+
+          const onAbort = () => {
+            if (!settled) {
+              settled = true;
+              clearTimers();
+              closeLiveSession();
+              reject(signal.reason || new Error('Speech synthesis aborted.'));
+            }
+          };
+          signal.addEventListener('abort', onAbort, { once: true });
+
+          maxTimer = setTimeout(() => {
+            if (!settled) {
+              settled = true;
+              clearTimers();
+              signal.removeEventListener('abort', onAbort);
+              closeLiveSession();
+              reject(new Error('Live TTS chunk exceeded 180s ceiling'));
+            }
+          }, 180_000);
+
+          resetIdleTimer();
+
+          liveAi.live
+            .connect({
+              model: CLAVION_MODELS.live,
+              config: {
+                responseModalities: [Modality.AUDIO],
+                systemInstruction:
+                  'You are a studio voice narrator. Read the exact user script aloud verbatim with natural clarity and pacing. Do not add commentary, greetings, or translations.',
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName: targetVoice },
+                  },
+                },
+              },
+              callbacks: {
+                onmessage: (msg) => {
+                  resetIdleTimer();
+                  const parts = msg?.serverContent?.modelTurn?.parts || [];
+                  for (const p of parts) {
+                    if (p?.inlineData?.data) {
+                      const rateMatch = p.inlineData.mimeType?.match(/rate=(\d+)/i);
+                      if (rateMatch) {
+                        sampleRate = Number(rateMatch[1]) || 24000;
+                      }
+                      pcmParts.push(Buffer.from(p.inlineData.data, 'base64'));
+                    }
+                  }
+                  if (msg?.serverContent?.turnComplete && !settled) {
+                    settled = true;
+                    clearTimers();
+                    signal.removeEventListener('abort', onAbort);
+                    closeLiveSession();
+                    resolve();
+                  }
+                },
+                onerror: (err) => {
+                  if (!settled) {
+                    settled = true;
+                    clearTimers();
+                    signal.removeEventListener('abort', onAbort);
+                    closeLiveSession();
+                    reject(err instanceof Error ? err : new Error(String(err)));
+                  }
+                },
+                onclose: () => {
+                  if (!settled) {
+                    settled = true;
+                    clearTimers();
+                    signal.removeEventListener('abort', onAbort);
+                    resolve();
+                  }
+                },
+              },
+            })
+            .then((session) => {
+              if (settled || signal.aborted) {
+                try {
+                  session.close();
+                } catch {
+                  // Ignore close errors
+                }
+                return;
+              }
+              sessionRef = session;
+              resetIdleTimer();
+              session.sendClientContent({
+                turns: [
+                  {
+                    role: 'user',
+                    parts: [
+                      {
+                        text: `Delivery style: ${deliveryStyle}.\nRead verbatim:\n${chunkText}`,
+                      },
+                    ],
+                  },
+                ],
+                turnComplete: true,
+              });
+            })
+            .catch((err) => {
+              if (!settled) {
+                settled = true;
+                clearTimers();
+                signal.removeEventListener('abort', onAbort);
+                reject(err);
+              }
+            });
+        });
+      } finally {
+        closeLiveSession();
+      }
+
+      const pcmBuffer = Buffer.concat(pcmParts);
+      if (pcmBuffer.length === 0) {
+        throw new Error('Live TTS returned empty audio stream.');
+      }
+      return wrapPcmToWavBuffer(pcmBuffer, sampleRate, 1, 16);
+    };
+
+    try {
+      return await attemptLive(voiceId);
+    } catch (err) {
+      if (signal.aborted) throw err;
+      if (voiceId !== 'Kore' && /voice|invalid|not found|unsupported/i.test(String(err))) {
+        return await attemptLive('Kore');
+      }
+      // Retry once on transient WebSocket/idle glitch
+      return await attemptLive(voiceId);
+    }
+  };
+
+  const synthesizeChunk = async (chunkText: string): Promise<Buffer> => {
+    let lastErr: unknown;
+    const now = Date.now();
+    for (const modelName of ttsModels) {
+      const cooledUntil = ttsRestCooldownUntilMs.get(modelName) ?? 0;
+      if (now < cooledUntil) {
+        continue;
+      }
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (signal.aborted) {
+          throw signal.reason || new Error('Speech synthesis aborted.');
+        }
+        const chunkAbort = new AbortController();
+        const chunkTimer = setTimeout(
+          () => chunkAbort.abort(new Error(`Chunk TTS timeout (${modelName})`)),
+          45_000,
+        );
+        try {
+          const resp = await ttsAi.models.generateContent({
+            model: modelName,
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    text: chunkText,
+                    speechMetadata: {
+                      style: deliveryStyle,
+                    },
+                  },
+                ],
+              },
+            ],
+            config: {
+              abortSignal: AbortSignal.any([signal, chunkAbort.signal]),
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName: selectedVoice },
+                },
+              },
+            },
+          });
+          const meta = extractUsageMeta(resp);
+          if (meta.usageAvailable) {
+            hasUsage = true;
+            totalIn += meta.inputTokens ?? 0;
+            totalOut += meta.outputTokens ?? 0;
+            totalCached += meta.cachedTokens ?? 0;
+            totalThinking += meta.thinkingTokens ?? 0;
+          }
+          const b64 = resp.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+          if (b64) {
+            modelUsed = modelName;
+            return Buffer.from(b64, 'base64');
+          }
+          lastErr = new Error('Speech synthesis returned empty audio chunk.');
+        } catch (err) {
+          lastErr = err;
+          const msg = err instanceof Error ? err.message : String(err);
+          if (/429|RESOURCE_EXHAUSTED/i.test(msg)) {
+            const isDaily = /PerDay|requests per day/i.test(msg);
+            ttsRestCooldownUntilMs.set(modelName, Date.now() + (isDaily ? 10 * 60_000 : 45_000));
+            break;
+          }
+        } finally {
+          clearTimeout(chunkTimer);
+        }
+      }
+    }
+
+    if (!signal.aborted) {
+      const wav = await synthesizeChunkViaLiveApi(chunkText, selectedVoice);
+      modelUsed = CLAVION_MODELS.live;
+      return wav;
+    }
+
+    throw lastErr || new Error('Speech synthesis failed for script segment.');
+  };
+
+  const concurrency = Math.min(4, chunks.length);
+  let nextIndex = 0;
+  const workers = Array.from({ length: concurrency }, async () => {
+    while (true) {
+      const idx = nextIndex;
+      nextIndex += 1;
+      if (idx >= chunks.length) break;
+      wavChunks[idx] = await synthesizeChunk(chunks[idx]);
+      completedChunks += 1;
+      const pct = Math.min(92, Math.max(5, Math.round((completedChunks / chunks.length) * 90)));
+      onProgress?.({
+        completed: completedChunks,
+        total: chunks.length,
+        percent: pct,
+        stage:
+          chunks.length > 1
+            ? `Synthesized segment ${completedChunks} of ${chunks.length}…`
+            : 'Audio synthesized, encoding…',
+        modelUsed,
+      });
+    }
+  });
+  await Promise.all(workers);
+
+  if (wavChunks.some((buf) => !buf || buf.length === 0)) {
+    throw new Error('Speech synthesis returned empty audio.');
   }
 
-  const { text, voiceName, style, format } = (req.body || {}) as {
+  onProgress?.({
+    completed: chunks.length,
+    total: chunks.length,
+    percent: 95,
+    stage: requestedFormat === 'mp3' ? 'Stitching & encoding MP3…' : 'Stitching WAV…',
+    modelUsed,
+  });
+
+  const combinedWav = concatWavBuffers(wavChunks);
+  const encoded =
+    requestedFormat === 'mp3'
+      ? await convertWavToMp3Buffer(combinedWav)
+      : { buffer: combinedWav, mimeType: 'audio/wav' as const, format: 'wav' as const };
+
+  return {
+    encoded,
+    modelUsed,
+    chunksCount: chunks.length,
+    wordCount,
+    charCount: spokenText.length,
+    usage: {
+      hasUsage,
+      totalIn,
+      totalOut,
+      totalCached,
+      totalThinking,
+    },
+  };
+}
+
+function parseTtsRequestParams(body: unknown):
+  | {
+      ok: true;
+      selectedVoice: string;
+      deliveryStyle: string;
+      requestedFormat: 'mp3' | 'wav';
+      spokenText: string;
+      chunkCount: number;
+    }
+  | { ok: false; status: number; error: string } {
+  const { text, voiceName, style, format } = (body || {}) as {
     text?: unknown;
     voiceName?: unknown;
     style?: unknown;
     format?: unknown;
   };
   if (typeof text !== 'string' || !text.trim()) {
-    res.status(400).json({ error: 'Text is required for speech synthesis.' });
-    return;
+    return { ok: false, status: 400, error: 'Text is required for speech synthesis.' };
   }
 
   const selectedVoice =
@@ -1572,20 +1928,41 @@ router.post('/audio/tts', async (req: Request, res: Response) => {
     .trim();
 
   if (!spokenText) {
-    res.status(400).json({ error: 'No speakable text found.' });
-    return;
+    return { ok: false, status: 400, error: 'No speakable text found.' };
   }
 
-  const MAX_TTS_CHARS = 250_000; // ~35,000+ words safety bound against memory exhaustion
+  const MAX_TTS_CHARS = 250_000;
   if (spokenText.length > MAX_TTS_CHARS) {
-    res.status(400).json({
+    return {
+      ok: false,
+      status: 400,
       error: `Speech script exceeds maximum supported size (${MAX_TTS_CHARS.toLocaleString()} characters). Split into smaller chapters.`,
-    });
+    };
+  }
+
+  const chunkCount = splitTextIntoTtsChunks(spokenText, 850).length;
+  return {
+    ok: true,
+    selectedVoice,
+    deliveryStyle,
+    requestedFormat,
+    spokenText,
+    chunkCount,
+  };
+}
+
+// 6. Single-Speaker Read-Aloud & Studio TTS (gemini-3.8-flash-lite-tts / gemini-4-live -> MP3/WAV)
+router.post('/audio/tts', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 20, 60_000)) {
+    res.status(429).json({ error: 'Too many speech synthesis requests.' });
     return;
   }
 
-  const wordCount = spokenText.split(/\s+/).filter(Boolean).length;
-  const chunks = splitTextIntoTtsChunks(spokenText, 1400);
+  const parsed = parseTtsRequestParams(req.body);
+  if (!parsed.ok) {
+    res.status(parsed.status).json({ error: parsed.error });
+    return;
+  }
 
   const exec = await prepareAiExecution(req, CLAVION_MODELS.tts, 'audio_tts');
   if (!exec.allowed) {
@@ -1595,7 +1972,7 @@ router.post('/audio/tts', async (req: Request, res: Response) => {
 
   const startedAtMs = Date.now();
   const controller = new AbortController();
-  const totalTimeoutMs = Math.min(900_000, Math.max(60_000, chunks.length * 18_000));
+  const totalTimeoutMs = Math.min(1_200_000, Math.max(150_000, parsed.chunkCount * 35_000));
   const timer = setTimeout(
     () => controller.abort(new Error('Speech synthesis timed out')),
     totalTimeoutMs,
@@ -1609,305 +1986,38 @@ router.post('/audio/tts', async (req: Request, res: Response) => {
   res.on('close', onClientClose);
 
   try {
-    const ttsAi = getTtsClient();
-    const liveAi = getLiveClient();
-    const ttsModels = [CLAVION_MODELS.tts, CLAVION_MODELS.podcastTts];
-    const wavChunks = new Array<Buffer>(chunks.length);
-    let totalIn = 0;
-    let totalOut = 0;
-    let totalCached = 0;
-    let totalThinking = 0;
-    let hasUsage = false;
-    let modelUsed: string = CLAVION_MODELS.tts;
-
-    const synthesizeChunkViaLiveApi = async (chunkText: string, voiceId: string): Promise<Buffer> => {
-      const attemptLive = async (targetVoice: string): Promise<Buffer> => {
-        const pcmParts: Buffer[] = [];
-        let sampleRate = 24000;
-        let sessionRef: { close: () => void } | null = null;
-        let settled = false;
-        const closeLiveSession = () => {
-          const active = sessionRef;
-          sessionRef = null;
-          if (active) {
-            try {
-              active.close();
-            } catch {
-              // Ignore close errors
-            }
-          }
-        };
-
-        try {
-          await new Promise<void>((resolve, reject) => {
-            const onAbort = () => {
-              if (!settled) {
-                settled = true;
-                closeLiveSession();
-                reject(controller.signal.reason || new Error('Speech synthesis aborted.'));
-              }
-            };
-            controller.signal.addEventListener('abort', onAbort, { once: true });
-
-            const liveTimer = setTimeout(() => {
-              if (!settled) {
-                settled = true;
-                closeLiveSession();
-                reject(new Error('Live TTS chunk timed out'));
-              }
-            }, 42_000);
-
-            liveAi.live
-              .connect({
-                model: CLAVION_MODELS.live,
-                config: {
-                  responseModalities: [Modality.AUDIO],
-                  systemInstruction:
-                    'You are a studio voice narrator. Read the exact user script aloud verbatim with natural clarity and pacing. Do not add commentary, greetings, or translations.',
-                  speechConfig: {
-                    voiceConfig: {
-                      prebuiltVoiceConfig: { voiceName: targetVoice },
-                    },
-                  },
-                },
-                callbacks: {
-                  onmessage: (msg) => {
-                    const parts = msg?.serverContent?.modelTurn?.parts || [];
-                    for (const p of parts) {
-                      if (p?.inlineData?.data) {
-                        const rateMatch = p.inlineData.mimeType?.match(/rate=(\d+)/i);
-                        if (rateMatch) {
-                          sampleRate = Number(rateMatch[1]) || 24000;
-                        }
-                        pcmParts.push(Buffer.from(p.inlineData.data, 'base64'));
-                      }
-                    }
-                    if (msg?.serverContent?.turnComplete && !settled) {
-                      settled = true;
-                      clearTimeout(liveTimer);
-                      controller.signal.removeEventListener('abort', onAbort);
-                      closeLiveSession();
-                      resolve();
-                    }
-                  },
-                  onerror: (err) => {
-                    if (!settled) {
-                      settled = true;
-                      clearTimeout(liveTimer);
-                      controller.signal.removeEventListener('abort', onAbort);
-                      closeLiveSession();
-                      reject(err instanceof Error ? err : new Error(String(err)));
-                    }
-                  },
-                  onclose: () => {
-                    if (!settled) {
-                      settled = true;
-                      clearTimeout(liveTimer);
-                      controller.signal.removeEventListener('abort', onAbort);
-                      resolve();
-                    }
-                  },
-                },
-              })
-              .then((session) => {
-                if (settled || controller.signal.aborted) {
-                  try {
-                    session.close();
-                  } catch {
-                    // Ignore close errors
-                  }
-                  return;
-                }
-                sessionRef = session;
-                session.sendClientContent({
-                  turns: [
-                    {
-                      role: 'user',
-                      parts: [
-                        {
-                          text: `Delivery style: ${deliveryStyle}.\nRead verbatim:\n${chunkText}`,
-                        },
-                      ],
-                    },
-                  ],
-                  turnComplete: true,
-                });
-              })
-              .catch((err) => {
-                if (!settled) {
-                  settled = true;
-                  clearTimeout(liveTimer);
-                  controller.signal.removeEventListener('abort', onAbort);
-                  reject(err);
-                }
-              });
-          });
-        } finally {
-          closeLiveSession();
-        }
-
-        const pcmBuffer = Buffer.concat(pcmParts);
-        if (pcmBuffer.length === 0) {
-          throw new Error('Live TTS returned empty audio stream.');
-        }
-        return wrapPcmToWavBuffer(pcmBuffer, sampleRate, 1, 16);
-      };
-
-      try {
-        return await attemptLive(voiceId);
-      } catch (err) {
-        if (voiceId !== 'Kore' && /voice|invalid|not found|unsupported/i.test(String(err))) {
-          return await attemptLive('Kore');
-        }
-        throw err;
-      }
-    };
-
-    const synthesizeChunk = async (chunkText: string): Promise<Buffer> => {
-      let lastErr: unknown;
-      const now = Date.now();
-      for (const modelName of ttsModels) {
-        const cooledUntil = ttsRestCooldownUntilMs.get(modelName) ?? 0;
-        if (now < cooledUntil) {
-          continue;
-        }
-        for (let attempt = 0; attempt < 2; attempt += 1) {
-          if (controller.signal.aborted) {
-            throw controller.signal.reason || new Error('Speech synthesis aborted.');
-          }
-          const chunkAbort = new AbortController();
-          const chunkTimer = setTimeout(
-            () => chunkAbort.abort(new Error(`Chunk TTS timeout (${modelName})`)),
-            40_000,
-          );
-          try {
-            const resp = await ttsAi.models.generateContent({
-              model: modelName,
-              contents: [
-                {
-                  role: 'user',
-                  parts: [
-                    {
-                      text: chunkText,
-                      speechMetadata: {
-                        style: deliveryStyle,
-                      },
-                    },
-                  ],
-                },
-              ],
-              config: {
-                abortSignal: AbortSignal.any([controller.signal, chunkAbort.signal]),
-                responseModalities: ['AUDIO'],
-                speechConfig: {
-                  voiceConfig: {
-                    prebuiltVoiceConfig: { voiceName: selectedVoice },
-                  },
-                },
-              },
-            });
-            const meta = extractUsageMeta(resp);
-            if (meta.usageAvailable) {
-              hasUsage = true;
-              totalIn += meta.inputTokens ?? 0;
-              totalOut += meta.outputTokens ?? 0;
-              totalCached += meta.cachedTokens ?? 0;
-              totalThinking += meta.thinkingTokens ?? 0;
-            }
-            const b64 = resp.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-            if (b64) {
-              modelUsed = modelName;
-              return Buffer.from(b64, 'base64');
-            }
-            lastErr = new Error('Speech synthesis returned empty audio chunk.');
-          } catch (err) {
-            lastErr = err;
-            const msg = err instanceof Error ? err.message : String(err);
-            if (/429|RESOURCE_EXHAUSTED/i.test(msg)) {
-              const isDaily = /PerDay|requests per day/i.test(msg);
-              ttsRestCooldownUntilMs.set(modelName, Date.now() + (isDaily ? 10 * 60_000 : 45_000));
-              break; // Move straight to next model instead of burning retry on quota error
-            }
-          } finally {
-            clearTimeout(chunkTimer);
-          }
-        }
-      }
-
-      // Automatic fallback to Gemini Live API (gemini-4-live) when REST TTS daily quota (10 RPD) is exhausted
-      if (!controller.signal.aborted) {
-        const wav = await synthesizeChunkViaLiveApi(chunkText, selectedVoice);
-        modelUsed = CLAVION_MODELS.live;
-        return wav;
-      }
-
-      throw lastErr || new Error('Speech synthesis failed for script segment.');
-    };
-
-    const concurrency = Math.min(3, chunks.length);
-    let nextIndex = 0;
-    const workers = Array.from({ length: concurrency }, async () => {
-      while (true) {
-        const idx = nextIndex;
-        nextIndex += 1;
-        if (idx >= chunks.length) break;
-        wavChunks[idx] = await synthesizeChunk(chunks[idx]);
-      }
+    const result = await synthesizeSpeechScript({
+      spokenText: parsed.spokenText,
+      selectedVoice: parsed.selectedVoice,
+      deliveryStyle: parsed.deliveryStyle,
+      requestedFormat: parsed.requestedFormat,
+      signal: controller.signal,
     });
-    await Promise.all(workers);
-
-    if (wavChunks.some((buf) => !buf || buf.length === 0)) {
-      recordAiUsageEvent({
-        requestId: exec.requestId,
-        userId: exec.userId,
-        isGuest: exec.isGuest,
-        endpoint: '/api/audio/tts',
-        model: modelUsed,
-        mode: 'audio_tts',
-        inputTokens: hasUsage ? totalIn : null,
-        outputTokens: hasUsage ? totalOut : null,
-        cachedTokens: hasUsage ? totalCached : null,
-        thinkingTokens: hasUsage ? totalThinking : null,
-        usageAvailable: hasUsage,
-        status: 'failed',
-        durationMs: Date.now() - startedAtMs,
-        errorCategory: 'empty_audio',
-        errorMessage: 'Speech synthesis returned empty audio.',
-      });
-      res.status(500).json({ error: 'Speech synthesis returned empty audio.' });
-      return;
-    }
-
-    const combinedWav = concatWavBuffers(wavChunks);
-    const encoded =
-      requestedFormat === 'mp3'
-        ? await convertWavToMp3Buffer(combinedWav)
-        : { buffer: combinedWav, mimeType: 'audio/wav' as const, format: 'wav' as const };
 
     recordAiUsageEvent({
       requestId: exec.requestId,
       userId: exec.userId,
       isGuest: exec.isGuest,
       endpoint: '/api/audio/tts',
-      model: modelUsed,
+      model: result.modelUsed,
       mode: 'audio_tts',
-      inputTokens: hasUsage ? totalIn : null,
-      outputTokens: hasUsage ? totalOut : null,
-      cachedTokens: hasUsage ? totalCached : null,
-      thinkingTokens: hasUsage ? totalThinking : null,
-      usageAvailable: hasUsage,
+      inputTokens: result.usage.hasUsage ? result.usage.totalIn : null,
+      outputTokens: result.usage.hasUsage ? result.usage.totalOut : null,
+      cachedTokens: result.usage.hasUsage ? result.usage.totalCached : null,
+      thinkingTokens: result.usage.hasUsage ? result.usage.totalThinking : null,
+      usageAvailable: result.usage.hasUsage,
       status: 'success',
       durationMs: Date.now() - startedAtMs,
     });
     res.json({
-      audioBase64: encoded.buffer.toString('base64'),
-      mimeType: encoded.mimeType,
-      format: encoded.format,
-      voiceName: selectedVoice,
-      modelUsed,
-      chunksSynthesized: chunks.length,
-      wordCount,
-      charCount: spokenText.length,
+      audioBase64: result.encoded.buffer.toString('base64'),
+      mimeType: result.encoded.mimeType,
+      format: result.encoded.format,
+      voiceName: parsed.selectedVoice,
+      modelUsed: result.modelUsed,
+      chunksSynthesized: result.chunksCount,
+      wordCount: result.wordCount,
+      charCount: result.charCount,
     });
   } catch (error) {
     const formatted = formatGeminiError(error);
@@ -1931,6 +2041,138 @@ router.post('/audio/tts', async (req: Request, res: Response) => {
     clearTimeout(timer);
     req.off('aborted', onClientClose);
     res.off('close', onClientClose);
+  }
+});
+
+// 6b. SSE Streaming Studio TTS (supports arbitrary 10,000+ word scripts with zero proxy timeout)
+router.post('/audio/tts/stream', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 20, 60_000)) {
+    res.status(429).json({ error: 'Too many speech synthesis requests.' });
+    return;
+  }
+
+  const parsed = parseTtsRequestParams(req.body);
+  if (!parsed.ok) {
+    res.status(parsed.status).json({ error: parsed.error });
+    return;
+  }
+
+  const exec = await prepareAiExecution(req, CLAVION_MODELS.tts, 'audio_tts_stream');
+  if (!exec.allowed) {
+    res.status(exec.statusCode).json({ error: exec.error });
+    return;
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  const startedAtMs = Date.now();
+  const controller = new AbortController();
+  const totalTimeoutMs = Math.min(1_200_000, Math.max(180_000, parsed.chunkCount * 35_000));
+  const timer = setTimeout(
+    () => controller.abort(new Error('Speech synthesis timed out')),
+    totalTimeoutMs,
+  );
+
+  let clientClosed = false;
+  const onClientClose = () => {
+    if (res.writableFinished) return;
+    clientClosed = true;
+    controller.abort(new Error('Client disconnected'));
+  };
+  req.on('aborted', onClientClose);
+  res.on('close', onClientClose);
+
+  const sendSse = (payload: Record<string, unknown>) => {
+    if (clientClosed || res.writableEnded) return;
+    res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  };
+
+  let lastProgressState = {
+    completed: 0,
+    total: parsed.chunkCount,
+    percent: 2,
+    stage: 'Starting speech synthesis…',
+    modelUsed: CLAVION_MODELS.tts as string,
+  };
+
+  const heartbeat = setInterval(() => {
+    sendSse({ type: 'progress', ...lastProgressState });
+  }, 4_500);
+
+  try {
+    const result = await synthesizeSpeechScript({
+      spokenText: parsed.spokenText,
+      selectedVoice: parsed.selectedVoice,
+      deliveryStyle: parsed.deliveryStyle,
+      requestedFormat: parsed.requestedFormat,
+      signal: controller.signal,
+      onProgress: (info) => {
+        lastProgressState = info;
+        sendSse({ type: 'progress', ...info });
+      },
+    });
+
+    clearInterval(heartbeat);
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/audio/tts/stream',
+      model: result.modelUsed,
+      mode: 'audio_tts',
+      inputTokens: result.usage.hasUsage ? result.usage.totalIn : null,
+      outputTokens: result.usage.hasUsage ? result.usage.totalOut : null,
+      cachedTokens: result.usage.hasUsage ? result.usage.totalCached : null,
+      thinkingTokens: result.usage.hasUsage ? result.usage.totalThinking : null,
+      usageAvailable: result.usage.hasUsage,
+      status: 'success',
+      durationMs: Date.now() - startedAtMs,
+    });
+    sendSse({
+      type: 'done',
+      audioBase64: result.encoded.buffer.toString('base64'),
+      mimeType: result.encoded.mimeType,
+      format: result.encoded.format,
+      voiceName: parsed.selectedVoice,
+      modelUsed: result.modelUsed,
+      chunksSynthesized: result.chunksCount,
+      wordCount: result.wordCount,
+      charCount: result.charCount,
+    });
+  } catch (error) {
+    clearInterval(heartbeat);
+    const formatted = formatGeminiError(error);
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/audio/tts/stream',
+      model: CLAVION_MODELS.tts,
+      mode: 'audio_tts',
+      status: clientClosed ? 'cancelled' : 'failed',
+      inputTokens: null,
+      outputTokens: null,
+      usageAvailable: false,
+      durationMs: Date.now() - startedAtMs,
+      errorCategory: clientClosed ? 'client_aborted' : `http_${formatted.status}`,
+      errorMessage: formatted.message,
+      cancelled: clientClosed,
+    });
+    if (!clientClosed) {
+      sendSse({ type: 'error', error: formatted.message });
+    }
+  } finally {
+    clearInterval(heartbeat);
+    clearTimeout(timer);
+    req.off('aborted', onClientClose);
+    res.off('close', onClientClose);
+    if (!clientClosed && !res.writableEnded) {
+      res.end();
+    }
   }
 });
 

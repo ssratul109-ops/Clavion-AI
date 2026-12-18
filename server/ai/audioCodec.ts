@@ -229,6 +229,8 @@ export async function convertWavToMp3Buffer(
     Math.min(180_000, Math.ceil(wavBuffer.length / 4096) * 25),
   );
 
+  const mp3Bitrate = wavBuffer.length > 15_000_000 ? '128k' : '192k';
+
   return new Promise<EncodedAudioOutput>((resolve) => {
     let settled = false;
     const finish = (out: EncodedAudioOutput) => {
@@ -253,7 +255,7 @@ export async function convertWavToMp3Buffer(
           '-codec:a',
           'libmp3lame',
           '-b:a',
-          '192k',
+          mp3Bitrate,
           '-f',
           'mp3',
           'pipe:1',

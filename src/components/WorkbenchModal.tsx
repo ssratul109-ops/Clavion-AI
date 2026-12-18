@@ -207,6 +207,13 @@ export function WorkbenchModal({
   const [ttsStyle, setTtsStyle] = useState(TTS_STYLE_PRESETS[0].style);
   const [ttsFormat, setTtsFormat] = useState<'mp3' | 'wav'>('mp3');
   const [ttsLoading, setTtsLoading] = useState(false);
+  const [ttsProgress, setTtsProgress] = useState<{
+    completed: number;
+    total: number;
+    percent: number;
+    stage: string;
+  } | null>(null);
+  const ttsAbortRef = useRef<AbortController | null>(null);
   const [ttsResult, setTtsResult] = useState<{
     src: string;
     ext: 'mp3' | 'wav';
@@ -419,14 +426,36 @@ export function WorkbenchModal({
     }
   };
 
+  const cancelTextToSpeech = () => {
+    try {
+      ttsAbortRef.current?.abort();
+    } catch {
+      // Ignore abort errors
+    }
+    ttsAbortRef.current = null;
+    setTtsLoading(false);
+    setTtsProgress(null);
+  };
+
   const runTextToSpeech = async () => {
     if (!ttsText.trim() || ttsLoading) return;
     setError(null);
     setTtsLoading(true);
+    setTtsProgress({
+      completed: 0,
+      total: Math.max(1, Math.ceil(ttsText.trim().length / 850)),
+      percent: 2,
+      stage: 'Starting speech synthesis…',
+    });
+
+    const abortController = new AbortController();
+    ttsAbortRef.current = abortController;
+
     try {
-      const res = await authFetch('/api/audio/tts', {
+      const res = await authFetch('/api/audio/tts/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: abortController.signal,
         body: JSON.stringify({
           text: ttsText.trim(),
           voiceName: ttsVoice,
@@ -434,27 +463,84 @@ export function WorkbenchModal({
           format: ttsFormat,
         }),
       });
-      const data = (await res.json()) as {
+
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok || !contentType.includes('text/event-stream') || !res.body) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errData.error || 'Speech generation failed.');
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let donePayload: {
         audioBase64?: string;
         mimeType?: string;
         format?: 'mp3' | 'wav';
         voiceName?: string;
-        error?: string;
-      };
-      if (!res.ok || !data.audioBase64) {
-        throw new Error(data.error || 'Speech generation failed.');
+      } | null = null;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) continue;
+          const jsonStr = line.slice(5).trim();
+          if (!jsonStr) continue;
+          const evt = JSON.parse(jsonStr) as {
+            type?: string;
+            completed?: number;
+            total?: number;
+            percent?: number;
+            stage?: string;
+            audioBase64?: string;
+            mimeType?: string;
+            format?: 'mp3' | 'wav';
+            voiceName?: string;
+            error?: string;
+          };
+
+          if (evt.type === 'progress') {
+            setTtsProgress({
+              completed: evt.completed ?? 0,
+              total: evt.total ?? 1,
+              percent: evt.percent ?? 5,
+              stage: evt.stage || 'Synthesizing audio…',
+            });
+          } else if (evt.type === 'error') {
+            throw new Error(evt.error || 'Speech generation failed.');
+          } else if (evt.type === 'done') {
+            donePayload = evt;
+          }
+        }
       }
-      const mimeType = data.mimeType || (ttsFormat === 'wav' ? 'audio/wav' : 'audio/mpeg');
-      const ext: 'mp3' | 'wav' = data.format === 'wav' || mimeType.includes('wav') ? 'wav' : 'mp3';
+
+      if (!donePayload?.audioBase64) {
+        throw new Error('Speech generation ended without audio output.');
+      }
+
+      const mimeType =
+        donePayload.mimeType || (ttsFormat === 'wav' ? 'audio/wav' : 'audio/mpeg');
+      const ext: 'mp3' | 'wav' =
+        donePayload.format === 'wav' || mimeType.includes('wav') ? 'wav' : 'mp3';
       setTtsResult({
-        src: createAudioBlobUrlFromBase64(data.audioBase64, mimeType),
+        src: createAudioBlobUrlFromBase64(donePayload.audioBase64, mimeType),
         ext,
-        voiceName: data.voiceName || ttsVoice,
+        voiceName: donePayload.voiceName || ttsVoice,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Speech generation failed.');
+      if ((err as { name?: string })?.name !== 'AbortError') {
+        setError(err instanceof Error ? err.message : 'Speech generation failed.');
+      }
     } finally {
+      ttsAbortRef.current = null;
       setTtsLoading(false);
+      setTtsProgress(null);
     }
   };
 
@@ -1395,27 +1481,55 @@ export function WorkbenchModal({
                 />
               </div>
 
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  data-testid="tts-generate-btn"
-                  disabled={ttsLoading || !ttsText.trim()}
-                  onClick={() => void runTextToSpeech()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:opacity-50 text-[var(--clavion-accent-contrast)] text-xs font-medium cursor-pointer"
-                >
-                  {ttsLoading ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Volume2 className="w-3.5 h-3.5" />
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                {ttsLoading && ttsProgress ? (
+                  <div className="flex-1 min-w-[200px] space-y-1">
+                    <div className="flex items-center justify-between text-[11px] text-[var(--clavion-ink-muted)]">
+                      <span className="truncate">{ttsProgress.stage}</span>
+                      <span className="font-mono shrink-0 ml-2">{ttsProgress.percent}%</span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-[var(--clavion-surface-subtle)] overflow-hidden">
+                      <div
+                        className="h-full bg-[var(--clavion-accent)] transition-all duration-300"
+                        style={{ width: `${ttsProgress.percent}%` }}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div />
+                )}
+
+                <div className="flex items-center gap-2">
+                  {ttsLoading && (
+                    <button
+                      type="button"
+                      onClick={cancelTextToSpeech}
+                      className="px-3 py-2 rounded-xl border border-[var(--clavion-border)] text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
                   )}
-                  <span>
-                    {ttsLoading
-                      ? ttsText.trim().length > 1400
-                        ? `Synthesizing Audio (${Math.ceil(ttsText.trim().length / 1400)} parts)…`
-                        : 'Synthesizing Speech…'
-                      : `Generate Speech (${ttsFormat.toUpperCase()})`}
-                  </span>
-                </button>
+                  <button
+                    type="button"
+                    data-testid="tts-generate-btn"
+                    disabled={ttsLoading || !ttsText.trim()}
+                    onClick={() => void runTextToSpeech()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:opacity-50 text-[var(--clavion-accent-contrast)] text-xs font-medium cursor-pointer"
+                  >
+                    {ttsLoading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {ttsLoading
+                        ? ttsProgress && ttsProgress.total > 1
+                          ? `Part ${ttsProgress.completed}/${ttsProgress.total}…`
+                          : 'Synthesizing Speech…'
+                        : `Generate Speech (${ttsFormat.toUpperCase()})`}
+                    </span>
+                  </button>
+                </div>
               </div>
 
               {ttsResult && (
