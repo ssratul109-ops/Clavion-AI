@@ -1357,7 +1357,8 @@ export function WorkbenchModal({
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                   <span className="font-medium text-[var(--clavion-ink-muted)]">
-                    Speech Script ({ttsText.length}/4500)
+                    Speech Script ({(ttsText.trim() ? ttsText.trim().split(/\s+/).length : 0).toLocaleString()} words ·{' '}
+                    {ttsText.length.toLocaleString()} chars · Unlimited)
                   </span>
                   <div className="flex items-center gap-2">
                     <button
@@ -1388,9 +1389,8 @@ export function WorkbenchModal({
                 <textarea
                   value={ttsText}
                   onChange={(e) => setTtsText(e.target.value)}
-                  maxLength={4500}
-                  rows={4}
-                  placeholder="Write or paste any English, বাংলা, or multilingual text to convert into natural speech and download as MP3..."
+                  rows={5}
+                  placeholder="Write or paste unlimited English, বাংলা, or multilingual text (10,000+ words supported with automatic seamless chunking) to convert into natural speech and download as MP3..."
                   className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-3 text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
                 />
               </div>
@@ -1410,7 +1410,9 @@ export function WorkbenchModal({
                   )}
                   <span>
                     {ttsLoading
-                      ? 'Synthesizing Speech…'
+                      ? ttsText.trim().length > 1400
+                        ? `Synthesizing Audio (${Math.ceil(ttsText.trim().length / 1400)} parts)…`
+                        : 'Synthesizing Speech…'
                       : `Generate Speech (${ttsFormat.toUpperCase()})`}
                   </span>
                 </button>

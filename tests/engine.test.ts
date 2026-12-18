@@ -697,4 +697,33 @@ describe('Clavion AI Intelligence Engine Helpers', () => {
     assert.equal(compiled.stats.sceneCount, 1);
     assert.equal(compiled.stats.gradingPreset, 'deep-contrast');
   });
+
+  it('guards thinking/function support per model, prefers pre-grounded fast search, and evaluates local edge tasks honestly', async () => {
+    const { supportsThinkingModel, supportsFunctionCallingModel } = await import('../server/ai/config.ts');
+    assert.equal(supportsThinkingModel('gemini-3.1-flash-lite'), true);
+    assert.equal(supportsThinkingModel('gemini-3.5-flash-lite'), false);
+    assert.equal(supportsThinkingModel('gemma-4-26b-a4b-it'), false);
+    assert.equal(supportsFunctionCallingModel('gemini-3.1-flash-lite'), true);
+    assert.equal(supportsFunctionCallingModel('gemma-4-26b-a4b-it'), false);
+
+    const searchPlan = buildStreamAttemptPlan({
+      enableSearch: true,
+      hasUrls: false,
+      hasFunctions: true,
+      preferPreGroundedToolMode: true,
+    });
+    assert.equal(searchPlan[0]?.model, 'gemini-3.1-flash-lite');
+    assert.equal(searchPlan[0]?.disableBuiltInSearch, true);
+
+    const { runEdgeLocalInference } = await import('../src/lib/edgeCompute.ts');
+    const mathOut = runEdgeLocalInference('calculate 25 * 4 + 19', []);
+    assert.match(mathOut.replyMarkdown, /119/);
+    assert.match(mathOut.replyMarkdown, /Local Arithmetic Result/);
+
+    const infoOut = runEdgeLocalInference('Explain quantum entanglement', [
+      { content: 'Quantum particles share correlated states', category: 'fact' },
+    ]);
+    assert.match(infoOut.replyMarkdown, /Honest Note/);
+    assert.equal(infoOut.replyMarkdown.includes('Gemma 4 31B-IT'), false);
+  });
 });

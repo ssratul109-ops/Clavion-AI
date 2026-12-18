@@ -16,9 +16,9 @@ export const FREE_CLAVION_PLUGINS: ClavionPluginDefinition[] = [
     id: 'frontier_chain',
     name: 'Frontier Stateful Interactions',
     category: 'apex',
-    tagline: 'Gemini 4 stateful multi-turn reasoning with live thought trace & tools',
+    tagline: 'Stateful multi-turn reasoning with live thought trace & tools',
     description:
-      'Runs Gemini 4 (gemini-4-hydrogen) via the official free-tier Interactions API with server-side previous_interaction_id chaining, live thought summaries, Google Search, URL Context, Python Code Execution, and Clavion deterministic tools.',
+      'Runs Google Gemini Interactions API with server-side previous_interaction_id chaining, live thought summaries, deterministic web search, URL fetch, Python Code Execution, and engineering tools.',
     badge: 'Free Tier',
     directive:
       'Frontier Stateful Reasoning Active: Ground claims with live tools, expose assumptions clearly, and execute deterministic checks.',
@@ -375,15 +375,15 @@ export const FREE_CLAVION_PLUGINS: ClavionPluginDefinition[] = [
   },
   {
     id: 'edge_offline_compute',
-    name: 'Edge WebGPU & Offline Fallback Engine',
+    name: 'On-Device Vector Recall & Local Sandbox',
     category: 'apex',
-    tagline: 'Zero-latency browser compute & automatic offline continuity',
+    tagline: 'Browser arithmetic evaluator & local 128-dim memory recall',
     description:
-      'Probes hardware WebGPU/WASM capacity, runs 128-dim local trigram memory search, and keeps Clavion usable even offline.',
+      'Probes browser hardware capabilities, runs 128-dim local trigram memory search, evaluates safe math expressions locally, and preserves offline access to saved chats.',
     badge: 'On-Device',
     directive:
       'Edge Compute Plugin Active: Respect local device constraints and deliver crisp low-latency responses.',
-    quickPrompt: 'Inspect my device Edge WebGPU/WASM capabilities and run a local vector recall check.',
+    quickPrompt: 'Inspect my browser hardware capabilities and run a local vector recall check.',
     targetTab: 'apex_core',
     isDefaultEnabled: true,
   },

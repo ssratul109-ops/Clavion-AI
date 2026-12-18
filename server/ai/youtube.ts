@@ -14,6 +14,7 @@ import {
   clampThinkingLevelForModel,
   generateContentWithModelFallback,
   getAiClient,
+  supportsThinkingModel,
 } from './config.ts';
 import { isSafePublicHttpUrl, searchWebSources } from './tools.ts';
 
@@ -447,17 +448,20 @@ export async function cloneYouTubeChannelWithAi(
 
   const response = await generateContentWithModelFallback(
     CLAVION_FALLBACK_MODELS.primaryChain,
-    (model) =>
+    (model, attemptSignal) =>
       ai.models.generateContent({
         model,
         contents: prompt,
         config: {
-          abortSignal: signal,
+          abortSignal:
+            signal && attemptSignal
+              ? AbortSignal.any([signal, attemptSignal])
+              : attemptSignal || signal,
           systemInstruction:
             'You are an Elite YouTube Growth Architect & Algorithm Strategist (MrBeast/Veritasium-tier retention analyst). Return strict JSON matching the schema.',
-          ...(model === 'gemini-3.5-flash-lite' || model.startsWith('gemma-')
-            ? {}
-            : { thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.MEDIUM) } }),
+          ...(supportsThinkingModel(model)
+            ? { thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.MEDIUM) } }
+            : {}),
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -512,7 +516,7 @@ export async function cloneYouTubeChannelWithAi(
     (m) => {
       modelUsed = m;
     },
-    30_000,
+    16_000,
   );
 
   const parsed = parseModelJson<{
@@ -669,17 +673,20 @@ export async function produceYouTubeVideoPackage(params: {
 
   const response = await generateContentWithModelFallback(
     CLAVION_FALLBACK_MODELS.primaryChain,
-    (model) =>
+    (model, attemptSignal) =>
       ai.models.generateContent({
         model,
         contents: prompt,
         config: {
-          abortSignal: params.signal,
+          abortSignal:
+            params.signal && attemptSignal
+              ? AbortSignal.any([params.signal, attemptSignal])
+              : attemptSignal || params.signal,
           systemInstruction:
             'You are the Chief Scriptwriter, Showrunner, AI Cinematographer, and YouTube Packaging Strategist for top 0.1% viral creators. Return strictly valid JSON matching the schema with zero generic filler.',
-          ...(model === 'gemini-3.5-flash-lite' || model.startsWith('gemma-')
-            ? {}
-            : { thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.HIGH) } }),
+          ...(supportsThinkingModel(model)
+            ? { thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.HIGH) } }
+            : {}),
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -788,7 +795,7 @@ export async function produceYouTubeVideoPackage(params: {
     (m) => {
       modelUsed = m;
     },
-    45_000,
+    20_000,
   );
 
   const parsed = parseModelJson<{

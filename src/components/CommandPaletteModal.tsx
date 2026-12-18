@@ -59,11 +59,10 @@ interface CommandPaletteModalProps {
 
 const ENGINES: Array<{ id: ClavionEngineId; label: string; hint: string }> = [
   { id: 'auto', label: 'Clavion Brain (Auto)', hint: 'Smart multi-engine router' },
-  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', hint: 'Flagship deep reasoning & accuracy' },
-  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', hint: 'Fast Pro multimodal & coding' },
-  { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash', hint: 'Balanced web search & docs' },
-  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite', hint: 'Instant ultra-fast responses' },
-  { id: 'gemma-4-31b-it', label: 'Gemma 4 31B (Open)', hint: 'Open-weights reasoning model' },
+  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite', hint: 'Flagship fast thinking & tool engine' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', hint: 'Sub-second lightweight synthesis' },
+  { id: 'gemma-4-26b-a4b-it', label: 'Gemma 4 26B (Open)', hint: 'Open-weights reasoning model' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', hint: 'Preview engine with auto-failover' },
 ];
 
 const THEMES: Array<{ id: ThemePreference; label: string; hint: string }> = [
@@ -125,7 +124,7 @@ export function CommandPaletteModal({
         id: 'studio_frontier',
         section: 'Studios & Tools',
         label: 'Open Frontier Stateful Chain',
-        hint: 'Gemini 4 free-tier Interactions API with live thinking stream, Search & Python',
+        hint: 'Gemini Interactions API with live thinking trace, deterministic tools & Python',
         icon: <Sparkles className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
         onExecute: () => onOpenWorkbench('frontier'),
       },

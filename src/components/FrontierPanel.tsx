@@ -82,7 +82,7 @@ const TOOL_PROFILES: Array<{
   { id: 'fusion', label: 'Search + URL + Dev Tools', shortDesc: 'Google Search, URL Reader, GitHub, npm/PyPI & Security' },
   { id: 'python', label: 'Python Code Sandbox', shortDesc: 'Server-side Python execution + Clavion deterministic tools' },
   { id: 'maps', label: 'Maps & Places', shortDesc: 'Google Maps grounding & spatial routing' },
-  { id: 'none', label: 'Pure Reasoning', shortDesc: 'Zero external tools — raw Gemini 4 thinking chain' },
+  { id: 'none', label: 'Pure Reasoning', shortDesc: 'Zero external tools — direct thinking chain' },
 ];
 
 const THINKING_DEPTHS: Array<{ id: FrontierThinkingDepth; label: string }> = [
@@ -386,7 +386,7 @@ export function FrontierPanel({
   const handleDownloadMarkdown = (turn: FrontierTurn) => {
     const md = [
       `# Clavion Frontier Report`,
-      `Model: ${turn.modelUsed || 'gemini-4-hydrogen'} · Thinking: ${thinkingDepth.toUpperCase()}`,
+      `Model: ${turn.modelUsed || 'gemini-3.1-flash-lite'} · Thinking: ${thinkingDepth.toUpperCase()}`,
       '',
       `## Prompt`,
       turn.prompt,
@@ -422,7 +422,7 @@ export function FrontierPanel({
             </h3>
           </div>
           <p className="text-xs text-[var(--clavion-ink-muted)] tabular-nums">
-            100% Free-Tier · gemini-4-hydrogen Interactions API · Server-state chaining · Live Thought Stream
+            100% Free-Tier · Gemini Interactions API · Server-state chaining · Live Thought &amp; Python Trace
           </p>
         </div>
 
@@ -711,7 +711,7 @@ export function FrontierPanel({
                     streaming &&
                     idx === turns.length - 1 && (
                       <div className="text-xs text-[var(--clavion-ink-muted)] tabular-nums py-2">
-                        Running Gemini 4 interaction round {currentRound}…
+                        Running Gemini Interactions round {currentRound}{turn.modelUsed ? ` (${turn.modelUsed})` : ''}…
                       </div>
                     )
                   )}
@@ -856,7 +856,7 @@ export function FrontierPanel({
           placeholder={
             activeInteractionId
               ? 'Ask a follow-up in this stateful chain (server remembers full reasoning & tool state)…'
-              : 'Enter a deep engineering, research, math, or strategy challenge for Gemini 4 Frontier…'
+              : 'Enter a deep engineering, research, math, or strategy challenge for Clavion Frontier…'
           }
           className="w-full resize-none bg-transparent text-sm text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none leading-relaxed"
         />

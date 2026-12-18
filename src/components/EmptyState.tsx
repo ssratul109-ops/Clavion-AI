@@ -146,7 +146,7 @@ export function EmptyState({
                   Frontier Chain
                 </div>
                 <p className="text-[11.5px] text-[var(--clavion-ink-muted)] line-clamp-1 mt-1">
-                  Gemini 4 live thought &amp; tools
+                  Stateful reasoning, Python &amp; tools
                 </p>
               </div>
             </button>

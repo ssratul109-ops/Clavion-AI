@@ -1,5 +1,10 @@
 import { Type } from '@google/genai';
-import { CLAVION_FALLBACK_MODELS, generateContentWithModelFallback, getAiClient } from './config.ts';
+import {
+  CLAVION_FALLBACK_MODELS,
+  CLAVION_MODELS,
+  generateContentWithModelFallback,
+  getAiClient,
+} from './config.ts';
 import { compileProjectToHyperframesHtml } from './hyperframesCompiler.ts';
 
 export interface VideoEditingRequestPayload {
@@ -16,7 +21,7 @@ export interface VideoEditingRequestPayload {
 
 export async function produceAiVideoEditProject(payload: VideoEditingRequestPayload) {
   const ai = getAiClient();
-  let modelUsed = 'gemini-3.8-flash';
+  let modelUsed: string = CLAVION_MODELS.primary;
 
   const prompt = `You are Clavion AI — an expert Hollywood-grade AI Video Editor and Motion Director.
 A creator has provided assets, voiceover/script notes, and custom editing instructions.
@@ -45,15 +50,17 @@ LIBRARY OF AVAILABLE FREE EFFECTS & TRANSITIONS:
 
 TASK:
 Match the uploaded images and video clips chronologically or semantically to the script sections. Choose the best free cinematic transitions and visual effects for each scene based on the user's instructions.
+Set exportFormats ONLY to formats Clavion directly exports: ["HyperFrames HTML5 Player (.html)", "Timeline EDL (.md)", "Project JSON (.json)"].
 Produce a precise, professional Video Editing Project JSON structure and markdown breakdown.`;
 
   const response = await generateContentWithModelFallback(
     CLAVION_FALLBACK_MODELS.primaryChain,
-    (model) =>
+    (model, attemptSignal) =>
       ai.models.generateContent({
         model,
         contents: prompt,
         config: {
+          ...(attemptSignal ? { abortSignal: attemptSignal } : {}),
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -116,6 +123,7 @@ Produce a precise, professional Video Editing Project JSON structure and markdow
     (m) => {
       modelUsed = m;
     },
+    16_000,
   );
 
   const rawJson = (response.text ?? '{}').trim();
@@ -133,7 +141,7 @@ Produce a precise, professional Video Editing Project JSON structure and markdow
       scenes: [],
       appliedFreeEffects: ['Cinematic Teal & Orange', 'Ken Burns Motion'],
       appliedTransitions: ['Cross Dissolve', 'Smooth Zoom'],
-      exportFormats: ['HyperFrames HTML5', 'MP4 1080p 60fps', 'CapCut/Premiere XML'],
+      exportFormats: ['HyperFrames HTML5 Player (.html)', 'Timeline EDL (.md)', 'Project JSON (.json)'],
       renderedMarkdownScript: payload.script,
     };
   }

@@ -130,9 +130,26 @@ export function rankMemoriesOnEdge(
     .map(({ rawSim: _raw, ...rest }) => rest);
 }
 
+function tryEvaluateLocalMath(input: string): number | null {
+  const cleaned = input.trim().replace(/^calculate\s+|^eval\s+|=\s*$/gi, '').trim();
+  if (!cleaned || cleaned.length > 160) return null;
+  if (!/^[0-9+\-*/().%\s^]+$/.test(cleaned)) return null;
+  if (!/\d/.test(cleaned) || !/[+\-*/%^]/.test(cleaned)) return null;
+  try {
+    const jsExpr = cleaned.replace(/\^/g, '**');
+    const fn = new Function(`"use strict"; return (${jsExpr});`);
+    const val = fn();
+    return typeof val === 'number' && Number.isFinite(val) ? Number(val.toFixed(6)) : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Local Edge Compute inference engine for instant zero-network assistance
- * (used when user is offline or benchmarks on-device synthesis).
+ * Genuine deterministic on-device compute for offline / local diagnostics:
+ * - Evaluates safe numeric expressions locally
+ * - Runs 128-dim trigram vector similarity over saved user memories
+ * - Computes exact text & token statistics without calling cloud APIs
  */
 export function runEdgeLocalInference(
   prompt: string,
@@ -141,38 +158,52 @@ export function runEdgeLocalInference(
   replyMarkdown: string;
   latencyMs: number;
   matchedMemories: ApexVectorSearchHit[];
-  deviceTier: 'webgpu-accelerated' | 'wasm-simd-cpu';
+  deviceTier: 'webgpu-capable' | 'wasm-simd-cpu';
 } {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const caps = probeEdgeCapabilities();
-  const hits = rankMemoriesOnEdge(prompt, memories, 5).filter((h) => h.similarity >= 0.48);
+  const hits = rankMemoriesOnEdge(prompt, memories, 5).filter((h) => h.similarity >= 0.45);
+  const mathResult = tryEvaluateLocalMath(prompt);
 
-  const memoryBlock =
-    hits.length > 0
-      ? `\n\n### Local Vector Memory Recall (Gemma Edge)\n${hits
-          .map((h) => `- **[${h.category}]** ${h.content} *(match ${(h.similarity * 100).toFixed(0)}%)*`)
-          .join('\n')}`
-      : '';
+  const trimmed = prompt.trim();
+  const wordCount = trimmed ? trimmed.split(/\s+/).length : 0;
+  const charCount = trimmed.length;
+  const estTokens = Math.max(1, Math.ceil(charCount / 4));
 
-  const qLower = prompt.toLowerCase();
-  let localAnswer = '';
+  const sections: string[] = [
+    `### On-Device Local Diagnostics (${caps.online ? 'Cloud Available · Local Sandbox' : 'Offline Mode'})`,
+  ];
 
-  if (qLower.includes('code') || qLower.includes('function') || qLower.includes('html') || qLower.includes('script') || qLower.includes('build')) {
-    localAnswer = `### Gemma 4 31B-IT (Offline Edge Synthesis)\n\nRunning locally via WebGPU/WASM SIMD vector engine (offline mode).\n\n\`\`\`typescript\n// Gemma 4 Local Edge Synthesizer\nfunction solveOfflineTask(query: string) {\n  console.log('Executing offline reasoning for:', query);\n  return {\n    status: 'success',\n    engine: 'Gemma 4 31B-IT (Edge SIMD)',\n    timestamp: Date.now()\n  };\n}\n\`\`\`\n\n*All local vector memory items have been indexed and synthesized successfully without internet access.*`;
-  } else if (qLower.includes('bangla') || qLower.includes('বাংলা')) {
-    localAnswer = `### জেম্মা ৪ লোকাল এপ্রোচ (অফলাইন মোড)\n\nআপনার ইন্টারনেট সংযোগ বিচ্ছিন্ন থাকায় এটি লোকাল **Gemma 4 31B-IT Edge Simulator** এর মাধ্যমে প্রসেস করা হয়েছে।\n\n- **বিশ্লেষণ:** ${prompt.trim().slice(0, 200)}\n- **স্ট্যাটাস:** অফলাইন মেমোরি ও লোকাল ভেক্টর সার্চ সফলভাবে সম্পন্ন হয়েছে।`;
-  } else {
-    localAnswer = `### Gemma 4 31B-IT (Offline Edge Mode)\n\nOperating in offline mode using on-device semantic vector memory and local reasoning rules.\n\n- **Prompt:** ${prompt.trim().slice(0, 240)}\n- **Hardware:** ${caps.webGpuAvailable ? 'WebGPU Accelerated' : 'WASM SIMD CPU'} (${caps.hardwareConcurrency} cores)\n\n${memoryBlock}\n\n> *Note: Full live web research and multi-modal cloud inference will resume automatically once your internet connection is restored.*`;
+  if (mathResult !== null) {
+    sections.push(`- **Local Arithmetic Result:** \`${trimmed}\` = **${mathResult}**`);
   }
 
-  const replyMarkdown = localAnswer;
+  sections.push(
+    `- **Input Metrics:** ${wordCount} words · ${charCount} chars · ~${estTokens} est. tokens`,
+    `- **Device Environment:** ${caps.hardwareConcurrency} CPU threads · WASM ${caps.wasmSupported ? 'Ready' : 'No'} · WebGPU API ${caps.webGpuAvailable ? 'Detected' : 'Unavailable'} · IndexedDB ${caps.indexedDbAvailable ? 'Ready' : 'No'}`,
+  );
+
+  if (hits.length > 0) {
+    sections.push(
+      `\n### Local 128-Dim Vector Memory Recall (${hits.length} match${hits.length === 1 ? '' : 'es'})\n` +
+        hits
+          .map((h) => `- **[${h.category}]** ${h.content} *(cosine ${(h.similarity * 100).toFixed(0)}%)*`)
+          .join('\n'),
+    );
+  } else {
+    sections.push(`\n*No local saved memory matched "${trimmed.slice(0, 80)}" above threshold (45%).*`);
+  }
+
+  sections.push(
+    `\n> *Honest Note: Full generative LLM inference runs via cloud Gemini models when online; this local module executes real arithmetic evaluation, text telemetry, and 128-dim vector memory search directly in your browser.*`,
+  );
 
   const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
   return {
-    replyMarkdown,
+    replyMarkdown: sections.join('\n'),
     latencyMs: Math.max(1, Math.round((t1 - t0) * 10) / 10),
     matchedMemories: hits,
-    deviceTier: caps.webGpuAvailable ? 'webgpu-accelerated' : 'wasm-simd-cpu',
+    deviceTier: caps.webGpuAvailable ? 'webgpu-capable' : 'wasm-simd-cpu',
   };
 }
 

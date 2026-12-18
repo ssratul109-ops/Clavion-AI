@@ -12,11 +12,11 @@ import type {
 import {
   CLAVION_FALLBACK_MODELS,
   CLAVION_MODELS,
+  generateContentWithModelFallback,
   getAllModelCircuitStates,
   getAiClient,
   getDecisionsClient,
   isGeminiConfigured,
-  isTransientGeminiError,
   rankHealthyModels,
   recordModelFailure,
   recordModelSuccess,
@@ -343,36 +343,36 @@ export async function runNextGenDagSolve(params: {
 
   let activeModel = chain[0] || CLAVION_MODELS.primary;
 
-  // Execute independent reasoning branches concurrently (speculative DAG wave)
+  // Execute independent reasoning branches concurrently (speculative DAG wave) with 8s timeout + fallback
   const branchResults = await Promise.all(
     branchPrompts.map(async (b) => {
       try {
-        const res = await ai.models.generateContent({
-          model: chain[0] || CLAVION_MODELS.lite,
-          contents: b.prompt,
-          config: {
-            systemInstruction: 'Be concise, dense, and technically exact.',
-          },
-        });
-        recordModelSuccess(chain[0] || CLAVION_MODELS.lite);
+        const res = await generateContentWithModelFallback(
+          CLAVION_FALLBACK_MODELS.fastChain,
+          (model, attemptSignal) =>
+            ai.models.generateContent({
+              model,
+              contents: b.prompt,
+              config: {
+                ...(attemptSignal ? { abortSignal: attemptSignal } : {}),
+                systemInstruction: 'Be concise, dense, and technically exact.',
+              },
+            }),
+          undefined,
+          8_000,
+        );
         return { lane: b.lane, insight: (res.text ?? '').trim() || 'Branch completed.' };
-      } catch (err) {
-        recordModelFailure(chain[0] || CLAVION_MODELS.lite, err);
+      } catch {
         return { lane: b.lane, insight: 'Evaluated inline during final synthesis.' };
       }
     }),
   );
 
-  // Final DAG merge wave
-  const primaryChain = rankHealthyModels(
-    CLAVION_FALLBACK_MODELS.primaryChain.map((m) => ({ model: m })),
-  ).map((x) => x.model);
-
-  let finalMarkdown = '';
-  let lastErr: unknown;
-  for (const m of primaryChain) {
-    try {
-      const merged = await ai.models.generateContent({
+  // Final DAG merge wave with fallback & 14s timeout
+  const merged = await generateContentWithModelFallback(
+    CLAVION_FALLBACK_MODELS.primaryChain,
+    (m, attemptSignal) =>
+      ai.models.generateContent({
         model: m,
         contents: [
           `Problem: ${problemText}`,
@@ -384,20 +384,19 @@ export async function runNextGenDagSolve(params: {
         ]
           .filter(Boolean)
           .join('\n\n'),
-      });
+        config: {
+          ...(attemptSignal ? { abortSignal: attemptSignal } : {}),
+        },
+      }),
+    (m) => {
       activeModel = m;
-      recordModelSuccess(m);
-      finalMarkdown = (merged.text ?? '').trim();
-      break;
-    } catch (err) {
-      lastErr = err;
-      recordModelFailure(m, err);
-      if (!isTransientGeminiError(err)) throw err;
-    }
-  }
+    },
+    14_000,
+  );
+  const finalMarkdown = (merged.text ?? '').trim();
 
   if (!finalMarkdown) {
-    throw lastErr || new Error('Next-Gen DAG solver failed across all models.');
+    throw new Error('Next-Gen DAG solver returned empty output.');
   }
 
   const latencyMs = Date.now() - startedAt;
@@ -421,16 +420,12 @@ export async function generateSyntheticDataset(params: {
   const ai = getAiClient();
   const count = Math.max(2, Math.min(12, Math.round(params.count || 5)));
   const cleanDomain = params.domain.trim().slice(0, 300);
-  const chain = rankHealthyModels(
-    CLAVION_FALLBACK_MODELS.primaryChain.map((m) => ({ model: m })),
-  ).map((x) => x.model);
+  let modelUsed: string = CLAVION_MODELS.primary;
 
-  let modelUsed = chain[0] || CLAVION_MODELS.primary;
-  let lastErr: unknown;
-
-  for (const m of chain) {
-    try {
-      const res = await ai.models.generateContent({
+  const res = await generateContentWithModelFallback(
+    CLAVION_FALLBACK_MODELS.primaryChain,
+    (m, attemptSignal) =>
+      ai.models.generateContent({
         model: m,
         contents: [
           `Generate exactly ${count} ultra-high-quality synthetic fine-tuning/evaluation samples for the domain: "${cleanDomain}".`,
@@ -440,6 +435,7 @@ export async function generateSyntheticDataset(params: {
           `- For adversarial difficulty, include tricky edge cases, bilingual phrasing, or ambiguous constraints.`,
         ].join('\n'),
         config: {
+          ...(attemptSignal ? { abortSignal: attemptSignal } : {}),
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -460,29 +456,25 @@ export async function generateSyntheticDataset(params: {
             required: ['samples'],
           },
         },
-      });
+      }),
+    (m) => {
       modelUsed = m;
-      recordModelSuccess(m);
-      const parsed = JSON.parse(res.text || '{}') as {
-        samples?: Array<{ instruction?: string; input?: string; expectedOutput?: string }>;
-      };
-      const samples: ApexSyntheticSample[] = (parsed.samples || []).slice(0, count).map((s, idx) => ({
-        id: `syn_${Date.now().toString(36)}_${idx + 1}`,
-        instruction: String(s.instruction || '').trim(),
-        input: String(s.input || '').trim(),
-        expectedOutput: String(s.expectedOutput || '').trim(),
-        difficulty: params.difficulty,
-        domain: cleanDomain,
-      }));
-      return { samples, modelUsed };
-    } catch (err) {
-      lastErr = err;
-      recordModelFailure(m, err);
-      if (!isTransientGeminiError(err)) throw err;
-    }
-  }
+    },
+    14_000,
+  );
 
-  throw lastErr || new Error('Synthetic data generation failed.');
+  const parsed = JSON.parse(res.text || '{}') as {
+    samples?: Array<{ instruction?: string; input?: string; expectedOutput?: string }>;
+  };
+  const samples: ApexSyntheticSample[] = (parsed.samples || []).slice(0, count).map((s, idx) => ({
+    id: `syn_${Date.now().toString(36)}_${idx + 1}`,
+    instruction: String(s.instruction || '').trim(),
+    input: String(s.input || '').trim(),
+    expectedOutput: String(s.expectedOutput || '').trim(),
+    difficulty: params.difficulty,
+    domain: cleanDomain,
+  }));
+  return { samples, modelUsed };
 }
 
 // ---------------------------------------------------------------------------

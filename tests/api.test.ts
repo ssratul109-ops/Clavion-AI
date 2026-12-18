@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { createClavionApp } from '../server.ts';
+import { setClavionDbPath } from '../server/store/biStore.ts';
 
 let server: Server;
 let baseUrl = '';
 
 before(async () => {
+  setClavionDbPath(':memory:');
   const app = await createClavionApp({ enableViteDev: false });
   await new Promise<void>((resolve) => {
     server = app.listen(0, '127.0.0.1', () => {
@@ -312,6 +314,59 @@ describe('Clavion API Security & Input Validation Integration Tests', () => {
     const isId3 = encoded.buffer.subarray(0, 3).toString('ascii') === 'ID3';
     const isMpegSync = encoded.buffer[0] === 0xff && (encoded.buffer[1] & 0xe0) === 0xe0;
     assert.ok(isId3 || isMpegSync, 'Expected valid ID3 or MPEG sync header on encoded MP3 buffer');
+  });
+
+  it('splits 10,000+ word scripts cleanly on sentence boundaries and stitches multi-part WAV into valid MP3', async () => {
+    const { concatWavBuffers, convertWavToMp3Buffer, splitTextIntoTtsChunks } = await import(
+      '../server/ai/audioCodec.ts'
+    );
+
+    // Build a >10,000 word multilingual (English + Bengali দাড়ি) script
+    const unitSentence =
+      'ক্লাভিওন এআই এখন আনলিমিটেড টেক্সট টু স্পিচ সাপোর্ট করে। Clavion AI processes long scripts seamlessly without truncation. ';
+    const hugeScript = unitSentence.repeat(680); // ~10,880 words
+    const wordCount = hugeScript.trim().split(/\s+/).length;
+    assert.ok(wordCount >= 10000, `Expected >= 10000 words, got ${wordCount}`);
+
+    const chunks = splitTextIntoTtsChunks(hugeScript, 3000);
+    assert.ok(chunks.length >= 20);
+    for (const c of chunks) {
+      assert.ok(c.length <= 3000 && c.length > 0);
+    }
+
+    // Create two 24kHz WAV clips and stitch them seamlessly
+    const makeToneWav = (freq: number) => {
+      const sampleRate = 24000;
+      const numSamples = 1200;
+      const dataBytes = numSamples * 2;
+      const buf = Buffer.alloc(44 + dataBytes);
+      buf.write('RIFF', 0);
+      buf.writeUInt32LE(36 + dataBytes, 4);
+      buf.write('WAVE', 8);
+      buf.write('fmt ', 12);
+      buf.writeUInt32LE(16, 16);
+      buf.writeUInt16LE(1, 20);
+      buf.writeUInt16LE(1, 22);
+      buf.writeUInt32LE(sampleRate, 24);
+      buf.writeUInt32LE(sampleRate * 2, 28);
+      buf.writeUInt16LE(2, 32);
+      buf.writeUInt16LE(16, 34);
+      buf.write('data', 36);
+      buf.writeUInt32LE(dataBytes, 40);
+      for (let i = 0; i < numSamples; i += 1) {
+        buf.writeInt16LE(Math.round(Math.sin((2 * Math.PI * freq * i) / sampleRate) * 7000), 44 + i * 2);
+      }
+      return buf;
+    };
+
+    const stitched = concatWavBuffers([makeToneWav(440), makeToneWav(660)], 100);
+    assert.equal(stitched.subarray(0, 4).toString('ascii'), 'RIFF');
+    assert.ok(stitched.length > 44 + 4800);
+
+    const mp3 = await convertWavToMp3Buffer(stitched);
+    assert.equal(mp3.mimeType, 'audio/mpeg');
+    assert.equal(mp3.format, 'mp3');
+    assert.ok(mp3.buffer.length > 200);
   });
 
   it('normalizes YouTube handles/URLs, parses Atom RSS feeds, and enforces strict YouTube-only SSRF guards', async () => {

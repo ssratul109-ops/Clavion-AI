@@ -1,10 +1,10 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import type { IntelligenceMode } from '../../src/types/clavion.ts';
 
-// Strictly FREE-TIER Google Gemini models only
+// Strictly FREE-TIER Google Gemini models only — verified live working fast models ordered first
 export const CLAVION_MODELS = {
-  primary: process.env.CLAVION_MODEL || 'gemini-4-hydrogen',
-  lite: process.env.CLAVION_LITE_MODEL || 'gemini-3.1-flash-lite',
+  primary: process.env.CLAVION_MODEL || 'gemini-3.1-flash-lite',
+  lite: process.env.CLAVION_LITE_MODEL || 'gemini-3.5-flash-lite',
   embedding: 'gemini-embedding-2',
   decision: 'gemini-decision-2',
   transcribe: 'gemini-3.5-transcribe',
@@ -19,12 +19,14 @@ export const CLAVION_FALLBACK_MODELS = {
   primaryChain: Array.from(
     new Set([
       CLAVION_MODELS.primary,
-      'gemini-3.5-flash',
       'gemini-3.1-flash-lite',
       'gemini-3.5-flash-lite',
-      'gemini-3.8-flash',
-      'gemini-3.7-flash',
+      'gemma-4-26b-a4b-it',
+      'gemini-4-hydrogen',
+      'gemini-3.5-flash',
       'gemini-3.6-flash',
+      'gemini-3.7-flash',
+      'gemini-3.8-flash',
       'gemma-4-31b-it',
     ]),
   ),
@@ -32,26 +34,32 @@ export const CLAVION_FALLBACK_MODELS = {
     new Set([
       'gemini-3.1-flash-lite',
       'gemini-3.5-flash-lite',
-      'gemini-3.5-flash',
+      'gemma-4-26b-a4b-it',
       CLAVION_MODELS.primary,
-      'gemini-3.8-flash',
-      'gemma-4-31b-it',
     ]),
   ),
   liteChain: Array.from(
     new Set([
       CLAVION_MODELS.lite,
       'gemini-3.5-flash-lite',
-      'gemini-3.5-flash',
-      'gemma-4-31b-it',
+      'gemini-3.1-flash-lite',
+      'gemma-4-26b-a4b-it',
     ]),
   ),
   transcribeChain: [
     CLAVION_MODELS.transcribe,
-    'gemini-3.5-flash',
     'gemini-3.1-flash-lite',
+    'gemini-3.5-flash',
   ],
 } as const;
+
+export function supportsThinkingModel(model: string): boolean {
+  return !model.startsWith('gemma-') && model !== 'gemini-3.5-flash-lite';
+}
+
+export function supportsFunctionCallingModel(model: string): boolean {
+  return !model.startsWith('gemma-') && model !== 'gemini-3.5-flash-lite';
+}
 
 const MINIMAL_THINKING_SUPPORTED_MODELS = new Set([
   'gemini-3.6-flash',
@@ -80,6 +88,8 @@ export function isTransientGeminiError(error: unknown): boolean {
     raw.includes('HIGH DEMAND') ||
     raw.includes('502') ||
     raw.includes('504') ||
+    raw.includes('500 INTERNAL') ||
+    raw.includes('FETCH FAILED') ||
     raw.includes('ECONNRESET') ||
     raw.includes('ETIMEDOUT') ||
     raw.includes('TIMED OUT') ||
@@ -196,20 +206,25 @@ export function resetAndHealAllCircuits(): ModelCircuitEntry[] {
 
 export async function generateContentWithModelFallback<T>(
   models: readonly string[],
-  invoke: (model: string) => Promise<T>,
+  invoke: (model: string, attemptSignal?: AbortSignal) => Promise<T>,
   onSuccessModel?: (model: string) => void,
-  perAttemptTimeoutMs = 24_000,
+  perAttemptTimeoutMs = 12_000,
 ): Promise<T> {
   const orderedModels = rankHealthyModels(models.map((m) => ({ model: m }))).map((x) => x.model);
   let lastError: unknown;
   for (let i = 0; i < orderedModels.length; i++) {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const attemptController = new AbortController();
     try {
       const result = await Promise.race([
-        invoke(orderedModels[i]),
+        invoke(orderedModels[i], attemptController.signal),
         new Promise<never>((_resolve, reject) => {
           timer = setTimeout(() => {
-            reject(new Error(`ATTEMPT_TIMEOUT: ${orderedModels[i]} exceeded ${perAttemptTimeoutMs}ms`));
+            const timeoutErr = new Error(
+              `ATTEMPT_TIMEOUT: ${orderedModels[i]} exceeded ${perAttemptTimeoutMs}ms`,
+            );
+            attemptController.abort(timeoutErr);
+            reject(timeoutErr);
           }, perAttemptTimeoutMs);
         }),
       ]);
@@ -219,7 +234,13 @@ export async function generateContentWithModelFallback<T>(
     } catch (error) {
       lastError = error;
       recordModelFailure(orderedModels[i], error);
-      if (i === orderedModels.length - 1 || !isTransientGeminiError(error)) {
+      const rawUpper = (error instanceof Error ? error.message : String(error)).toUpperCase();
+      const canFallback =
+        isTransientGeminiError(error) ||
+        rawUpper.includes('NOT_FOUND') ||
+        rawUpper.includes('THINKING LEVEL IS NOT SUPPORTED') ||
+        rawUpper.includes('INVALID_ARGUMENT');
+      if (i === orderedModels.length - 1 || !canFallback) {
         throw error;
       }
     } finally {

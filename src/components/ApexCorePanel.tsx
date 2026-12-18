@@ -283,10 +283,13 @@ export function ApexCorePanel({
     try {
       const res = await authFetch('/api/apex/heal', { method: 'POST' });
       const data = await res.json();
-      if (res.ok && data.snapshot) {
+      if (!res.ok) throw new Error(data.error || 'Failed to reset circuits.');
+      if (data.snapshot) {
         setCircuits(data.snapshot.circuits || []);
         setOverallStatus(data.snapshot.overallStatus || 'optimal');
       }
+    } catch (err) {
+      onError?.(err instanceof Error ? err.message : 'Failed to reset model circuits.');
     } finally {
       setHealing(false);
     }
@@ -336,8 +339,8 @@ export function ApexCorePanel({
 
   const PILLAR_TABS: Array<{ id: PillarSectionId; label: string; badge: string }> = [
     { id: 'nextgen', label: '1. Next-Gen DAG', badge: 'Parallel' },
-    { id: 'synthetic_edge', label: '2. Synthetic & Edge', badge: edgeCaps.webGpuAvailable ? 'WebGPU' : 'Local SIMD' },
-    { id: 'omnimodal', label: '3. Omni-Modal', badge: '50-File + Sensors' },
+    { id: 'synthetic_edge', label: '2. Synthetic & Local', badge: edgeCaps.webGpuAvailable ? 'WebGPU API' : 'Local SIMD' },
+    { id: 'omnimodal', label: '3. Multimodal Context', badge: '50-File + Sensors' },
     { id: 'vector_memory', label: '4. Vector Memory', badge: `${memories.length}` },
     { id: 'predictive', label: '5. Predictive', badge: 'Anticipate' },
     { id: 'safety', label: '6. Ethics & Safety', badge: 'Decisions API' },
@@ -532,13 +535,13 @@ export function ApexCorePanel({
             )}
           </div>
 
-          {/* Local Edge Inference */}
+          {/* On-Device Vector Recall & Local Diagnostics */}
           <div className="rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Cpu className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                 <h3 className="text-xs font-semibold text-[var(--clavion-ink)]">
-                  Zero-Latency On-Device Edge Compute ({edgeCaps.webGpuAvailable ? 'WebGPU Active' : 'Local SIMD CPU'})
+                  On-Device Vector Recall &amp; Local Evaluator ({edgeCaps.webGpuAvailable ? 'WebGPU Probe OK' : 'Local CPU'})
                 </h3>
               </div>
               <span className="text-[10.5px] text-[var(--clavion-ink-subtle)]">
@@ -553,7 +556,7 @@ export function ApexCorePanel({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') handleEdgeCompute();
                 }}
-                placeholder="Test instant offline/on-device vector recall & synthesis…"
+                placeholder="Test local math (e.g. 24*60/5), token metrics, or 128-dim memory recall…"
                 className="flex-1 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] px-3 py-2 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
               />
               <button
@@ -578,23 +581,23 @@ export function ApexCorePanel({
         </div>
       )}
 
-      {/* 3. Native Omni-Modal Unified Processing */}
+      {/* 3. Native Multimodal Unified Processing */}
       {section === 'omnimodal' && (
         <div className="rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-3">
           <div className="flex items-center gap-2">
             <Layers className="w-4 h-4 text-[var(--clavion-accent-ink)]" />
             <h3 className="text-xs font-semibold text-[var(--clavion-ink)]">
-              Native Omni-Modal Stream Fusion (Active in Main Chat)
+              Native Multimodal Stream Context (Active in Main Chat)
             </h3>
           </div>
           <p className="text-xs text-[var(--clavion-ink-muted)] leading-relaxed">
-            Every Clavion turn now fuses Text, up to 50 Images/Video/MP3 Audio/Documents, and live Browser Environmental Context into one unified native Gemini multimodal tensor without conversion bottlenecks.
+            Every Clavion turn supports up to 50 mixed Images, Video, MP3/WAV Audio, PDFs, Office files, and live Browser Timezone/Locale context in one unified Gemini request.
           </p>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
             <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] p-2.5">
-              <div className="text-[var(--clavion-ink-subtle)]">WebGPU Compute</div>
+              <div className="text-[var(--clavion-ink-subtle)]">WebGPU API Probe</div>
               <div className="font-semibold text-[var(--clavion-ink)]">
-                {edgeCaps.webGpuAvailable ? 'Hardware Ready' : 'WASM SIMD Fallback'}
+                {edgeCaps.webGpuAvailable ? 'Detected' : 'WASM CPU Active'}
               </div>
             </div>
             <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] p-2.5">

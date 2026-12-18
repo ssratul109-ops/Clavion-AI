@@ -1288,7 +1288,7 @@ export function buildStreamAttemptPlan(options: {
   }
 
   const isPinnedToolOnlyModel =
-    pinned === 'gemma-4-31b-it' ||
+    pinned?.startsWith('gemma-') ||
     pinned === 'gemini-3.1-flash-lite' ||
     pinned === 'gemini-3.5-flash-lite' ||
     Boolean(options.preferPreGroundedToolMode && !pinned);
@@ -1302,7 +1302,7 @@ export function buildStreamAttemptPlan(options: {
     new Set([
       ...(pinned ? [pinned] : []),
       models[0],
-      ...models.filter((m) => m === 'gemini-3.1-flash-lite' || m === 'gemma-4-31b-it'),
+      ...models.filter((m) => m === 'gemini-3.1-flash-lite' || m === 'gemini-3.5-flash-lite' || m.startsWith('gemma-')),
       ...models.filter((m) => !nativeCandidates.includes(m)),
     ]),
   ).filter(Boolean);
@@ -1642,7 +1642,7 @@ export async function runClavionStream(
     if (tasks.length > 0) {
       await Promise.race([
         Promise.allSettled(tasks),
-        sleepWithSignal(1250, request.signal),
+        sleepWithSignal(2600, request.signal),
       ]);
       if (allCitations.length > 0 && !request.signal?.aborted) {
         emit({ type: 'citations', citations: allCitations.slice(0, 12) });
@@ -1729,7 +1729,7 @@ export async function runClavionStream(
     hasMaps
       ? await Promise.race([
           searchPlacesAndMaps(request.prompt, request.userLocation).catch(() => null),
-          sleepWithSignal(1800, request.signal).then(() => null),
+          sleepWithSignal(2800, request.signal).then(() => null),
         ])
       : null;
 
@@ -1749,7 +1749,7 @@ export async function runClavionStream(
     models: useFastInstantLane ? CLAVION_FALLBACK_MODELS.fastChain : CLAVION_FALLBACK_MODELS.primaryChain,
     preferredModel: request.preferredModel,
     fastInstant: useFastInstantLane,
-    preferPreGroundedToolMode: useFastInstantLane && hasPreGroundedEvidence,
+    preferPreGroundedToolMode: !hasPinnedEngine,
     enableSearch,
     hasUrls,
     hasFunctions,
@@ -1758,26 +1758,43 @@ export async function runClavionStream(
   // Filter & reorder through Self-Healing Circuit Breakers (skips currently open failing models)
   const rawAttempts = hasMaps
     ? [
-        basePlan[0],
+        ...(mapsPreGrounded && mapsPreGrounded.places.length > 0
+          ? [
+              {
+                model: CLAVION_MODELS.primary,
+                useThinking: true,
+                includeFunctions: false,
+                disableBuiltInSearch: true,
+                backoffMs: 0,
+              },
+              {
+                model: 'gemini-3.5-flash-lite',
+                useThinking: false,
+                includeFunctions: false,
+                disableBuiltInSearch: true,
+                backoffMs: 100,
+              },
+            ]
+          : []),
         {
-          model: CLAVION_MODELS.primary,
+          model: 'gemini-3.1-flash-lite',
           useThinking: true,
           includeFunctions: false,
           disableBuiltInSearch: true,
           backoffMs: 0,
         },
         {
-          model: 'gemini-3.5-flash',
+          model: 'gemini-3.5-flash-lite',
           useThinking: false,
           includeFunctions: false,
           disableBuiltInSearch: true,
-          backoffMs: 120,
+          backoffMs: 100,
         },
         {
-          model: 'gemini-3.1-flash-lite',
-          useThinking: false,
+          model: 'gemini-4-hydrogen',
+          useThinking: true,
           includeFunctions: false,
-          disableBuiltInSearch: true,
+          disableBuiltInSearch: false,
           backoffMs: 120,
         },
       ]
@@ -1897,32 +1914,19 @@ export async function runClavionStream(
           const attemptAbort = new AbortController();
           const onOuterAbort = () => attemptAbort.abort(request.signal?.reason);
           request.signal?.addEventListener('abort', onOuterAbort, { once: true });
-          const connectTimeoutMs =
+          const streamTimeoutMs =
             attempt.useThinking &&
             (effectiveThinkingLevel === ThinkingLevel.HIGH || effectiveThinkingLevel === ThinkingLevel.XHIGH)
-              ? 45_000
-              : 24_000;
-          const connectTimer = setTimeout(() => {
-            attemptAbort.abort(new Error(`ATTEMPT_TIMEOUT: ${attempt.model} stream stalled`));
-          }, connectTimeoutMs);
-
-          let stream: AsyncIterable<any>;
-          try {
-            stream = await ai.models.generateContentStream({
-              model: attempt.model,
-              contents: conversationContents,
-              config: {
-                abortSignal: attemptAbort.signal,
-                systemInstruction: roundSystemInstruction,
-                ...(attempt.useThinking ? { thinkingConfig: { thinkingLevel: effectiveThinkingLevel } } : {}),
-                ...(roundTools.length > 0 ? { tools: roundTools } : {}),
-                ...(roundToolConfig && roundTools.length > 0 ? { toolConfig: roundToolConfig } : {}),
-              },
-            });
-          } finally {
-            clearTimeout(connectTimer);
-            request.signal?.removeEventListener('abort', onOuterAbort);
-          }
+              ? 16_000
+              : 10_000;
+          let streamIdleTimer: ReturnType<typeof setTimeout> | undefined;
+          const resetStreamIdleTimer = () => {
+            if (streamIdleTimer) clearTimeout(streamIdleTimer);
+            streamIdleTimer = setTimeout(() => {
+              attemptAbort.abort(new Error(`ATTEMPT_TIMEOUT: ${attempt.model} stream stalled (${streamTimeoutMs}ms)`));
+            }, streamTimeoutMs);
+          };
+          resetStreamIdleTimer();
 
           const roundModelParts: Part[] = [];
           const roundFunctionCalls: Array<{ id?: string; name: string; args?: Record<string, unknown> }> = [];
@@ -1933,22 +1937,36 @@ export async function runClavionStream(
             thoughtsTokenCount?: number;
           } | null = null;
 
-          for await (const chunk of stream) {
-            const meta = (
-              chunk as {
-                usageMetadata?: {
-                  promptTokenCount?: number;
-                  candidatesTokenCount?: number;
-                  cachedContentTokenCount?: number;
-                  thoughtsTokenCount?: number;
-                };
-              }
-            ).usageMetadata;
-            if (meta) {
-              roundUsage = meta;
-            }
+          try {
+            const stream = await ai.models.generateContentStream({
+              model: attempt.model,
+              contents: conversationContents,
+              config: {
+                abortSignal: attemptAbort.signal,
+                systemInstruction: roundSystemInstruction,
+                ...(attempt.useThinking ? { thinkingConfig: { thinkingLevel: effectiveThinkingLevel } } : {}),
+                ...(roundTools.length > 0 ? { tools: roundTools } : {}),
+                ...(roundToolConfig && roundTools.length > 0 ? { toolConfig: roundToolConfig } : {}),
+              },
+            });
 
-            if (request.signal?.aborted) break;
+            for await (const chunk of stream) {
+              resetStreamIdleTimer();
+              const meta = (
+                chunk as {
+                  usageMetadata?: {
+                    promptTokenCount?: number;
+                    candidatesTokenCount?: number;
+                    cachedContentTokenCount?: number;
+                    thoughtsTokenCount?: number;
+                  };
+                }
+              ).usageMetadata;
+              if (meta) {
+                roundUsage = meta;
+              }
+
+              if (request.signal?.aborted) break;
 
             const newCitations = extractCitationsFromChunk(chunk, seenUrls);
             if (newCitations.length > 0) {
@@ -2001,43 +2019,47 @@ export async function runClavionStream(
               }
             }
 
-            const piece = chunk.text ?? '';
-            if (!piece) continue;
+              const piece = chunk.text ?? '';
+              if (!piece) continue;
 
-            if (briefResolved) {
-              emitVisibleAnswerChunk(piece);
-              continue;
-            }
+              if (briefResolved) {
+                emitVisibleAnswerChunk(piece);
+                continue;
+              }
 
-            rawBuffer += piece;
+              rawBuffer += piece;
 
-            if (!rawBuffer.includes(OPEN_TAG)) {
-              const trimmedLead = rawBuffer.trimStart();
-              if (
-                trimmedLead.length >= OPEN_TAG.length &&
-                !OPEN_TAG.startsWith(trimmedLead.slice(0, OPEN_TAG.length))
-              ) {
+              if (!rawBuffer.includes(OPEN_TAG)) {
+                const trimmedLead = rawBuffer.trimStart();
+                if (
+                  trimmedLead.length >= OPEN_TAG.length &&
+                  !OPEN_TAG.startsWith(trimmedLead.slice(0, OPEN_TAG.length))
+                ) {
+                  briefResolved = true;
+                  emitVisibleAnswerChunk(rawBuffer);
+                  rawBuffer = '';
+                }
+                continue;
+              }
+
+              const closeIndex = rawBuffer.indexOf(CLOSE_TAG);
+              if (closeIndex !== -1) {
+                const openIndex = rawBuffer.indexOf(OPEN_TAG);
+                const briefText = rawBuffer.slice(openIndex + OPEN_TAG.length, closeIndex).trim();
+                const remainder = rawBuffer.slice(closeIndex + CLOSE_TAG.length).replace(/^\s+/, '');
                 briefResolved = true;
-                emitVisibleAnswerChunk(rawBuffer);
                 rawBuffer = '';
-              }
-              continue;
-            }
-
-            const closeIndex = rawBuffer.indexOf(CLOSE_TAG);
-            if (closeIndex !== -1) {
-              const openIndex = rawBuffer.indexOf(OPEN_TAG);
-              const briefText = rawBuffer.slice(openIndex + OPEN_TAG.length, closeIndex).trim();
-              const remainder = rawBuffer.slice(closeIndex + CLOSE_TAG.length).replace(/^\s+/, '');
-              briefResolved = true;
-              rawBuffer = '';
-              if (briefText) {
-                emit({ type: 'brief', text: briefText.slice(0, 2000) });
-              }
-              if (remainder) {
-                emitVisibleAnswerChunk(remainder);
+                if (briefText) {
+                  emit({ type: 'brief', text: briefText.slice(0, 2000) });
+                }
+                if (remainder) {
+                  emitVisibleAnswerChunk(remainder);
+                }
               }
             }
+          } finally {
+            if (streamIdleTimer) clearTimeout(streamIdleTimer);
+            request.signal?.removeEventListener('abort', onOuterAbort);
           }
 
           if (roundUsage) {

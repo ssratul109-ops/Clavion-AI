@@ -13,10 +13,12 @@ import {
   rankHealthyModels,
   recordModelFailure,
   recordModelSuccess,
+  supportsThinkingModel,
 } from './config.ts';
 import {
   buildClavionFunctionDeclarations,
   executeClavionToolCallAsync,
+  searchPlacesAndMaps,
   type ToolMemoryItem,
 } from './tools.ts';
 
@@ -52,18 +54,25 @@ function buildFrontierTools(
   profile: FrontierToolProfile,
   userLocation?: { latitude: number; longitude: number },
   includeBuiltins = true,
+  activeModel = CLAVION_MODELS.primary,
 ): Interactions.Tool[] {
   if (profile === 'none') {
     return [];
   }
 
   const tools: Interactions.Tool[] = [];
+  const allowBuiltInSearch =
+    includeBuiltins &&
+    activeModel !== 'gemini-3.1-flash-lite' &&
+    activeModel !== 'gemini-3.5-flash-lite' &&
+    !activeModel.startsWith('gemma-');
+
   if (includeBuiltins) {
-    if (profile === 'fusion') {
+    if (profile === 'fusion' && allowBuiltInSearch) {
       tools.push({ type: 'google_search' }, { type: 'url_context' });
     } else if (profile === 'python') {
       tools.push({ type: 'code_execution' });
-    } else if (profile === 'maps') {
+    } else if (profile === 'maps' && allowBuiltInSearch) {
       tools.push({
         type: 'google_maps',
         ...(userLocation
@@ -79,9 +88,7 @@ function buildFrontierTools(
   const decls = buildClavionFunctionDeclarations();
   for (const decl of decls) {
     if (!decl.name) continue;
-    // When Google Search grounding is active, let native google_search handle web search
-    // while keeping Clavion's specialized GitHub, npm/PyPI, books, channel audit, code audit, and math tools.
-    if (profile === 'fusion' && includeBuiltins && decl.name === 'search_web_sources') {
+    if (profile === 'fusion' && allowBuiltInSearch && decl.name === 'search_web_sources') {
       continue;
     }
     tools.push({
@@ -118,22 +125,28 @@ export async function runFrontierInteractionStream(
 }> {
   const ai = getAiClient();
   const memories = params.memories ?? [];
+  const interactionsCompatible = CLAVION_FALLBACK_MODELS.primaryChain.filter((m) =>
+    supportsThinkingModel(m),
+  );
   const candidates = rankHealthyModels(
-    CLAVION_FALLBACK_MODELS.primaryChain.map((m) => ({ model: m })),
+    (interactionsCompatible.length > 0 ? interactionsCompatible : [CLAVION_MODELS.primary]).map((m) => ({
+      model: m,
+    })),
   ).map((x) => x.model);
 
   const todayIso = new Date().toISOString().slice(0, 10);
-  const systemInstruction = [
-    `You are Clavion Frontier, powered by Google's free-tier Gemini 4 Interactions engine (date: ${todayIso}).`,
-    'Deliver rigorous, deep, verified, and crystal-clear engineering, analytical, and creative outputs.',
-    'When tools (Google Search, URL Context, Code Execution, Google Maps, npm/PyPI, GitHub, security analyzer, math) are available, actively verify facts before claiming them.',
-    'Never fabricate URLs, benchmarks, package versions, or execution outputs. Cite verified URLs inline.',
-    params.customInstructions?.trim()
-      ? `User custom instructions:\n${params.customInstructions.trim()}`
-      : '',
-  ]
-    .filter(Boolean)
-    .join('\n\n');
+  const makeSystemInstruction = (modelName: string) =>
+    [
+      `You are Clavion Frontier (${modelName}), powered by Google's Gemini Interactions API (date: ${todayIso}).`,
+      'Deliver rigorous, deep, verified, and crystal-clear engineering, analytical, and creative outputs.',
+      'When tools (search_web_sources, fetch_webpage, search_free_books, inspect_channel_or_business, Code Execution, npm/PyPI, GitHub, security analyzer, math) are available, actively verify facts before claiming them.',
+      'Never fabricate URLs, benchmarks, package versions, or execution outputs. Cite verified URLs inline.',
+      params.customInstructions?.trim()
+        ? `User custom instructions:\n${params.customInstructions.trim()}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
 
   const seenCitationUrls = new Set<string>();
   const collectedCitations: CitationItem[] = [];
@@ -156,6 +169,26 @@ export async function runFrontierInteractionStream(
   let activeModel = candidates[0] || CLAVION_MODELS.primary;
   let latestInteractionId = params.previousInteractionId?.trim() || undefined;
   let nextInput: string | Interactions.FunctionResultStep[] = params.prompt;
+
+  if (params.toolProfile === 'maps') {
+    const mapsRes = await Promise.race([
+      searchPlacesAndMaps(params.prompt, params.userLocation).catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2600)),
+    ]);
+    if (mapsRes && mapsRes.places.length > 0) {
+      for (const pl of mapsRes.places) {
+        pushCitation(pl.title, pl.url);
+      }
+      params.onEvent({ type: 'citations', citations: [...collectedCitations] });
+      params.onEvent({
+        type: 'tool_call',
+        name: 'google_maps',
+        summary: `OpenStreetMap lookup (${mapsRes.places.length} places)`,
+      });
+      nextInput = `[Verified Places Lookup Context]\n${JSON.stringify(mapsRes.rawRecords).slice(0, 5500)}\n\nUser request:\n${params.prompt}`;
+    }
+  }
+
   let hasEmittedContent = false;
   let modelCandidateIndex = 0;
   let includeBuiltins = true;
@@ -169,7 +202,12 @@ export async function runFrontierInteractionStream(
 
     params.onEvent({ type: 'round', round });
 
-    const tools = buildFrontierTools(params.toolProfile, params.userLocation, includeBuiltins);
+    const tools = buildFrontierTools(
+      params.toolProfile,
+      params.userLocation,
+      includeBuiltins,
+      activeModel,
+    );
     const generationConfig: Interactions.GenerationConfig = {
       thinking_level: clampFrontierThinking(activeModel, params.thinkingDepth),
       thinking_summaries: 'auto',
@@ -183,6 +221,19 @@ export async function runFrontierInteractionStream(
     let streamedCodeLang = 'PYTHON';
     let roundHadBuiltInTools = false;
 
+    const roundAbort = new AbortController();
+    const onOuterAbort = () => roundAbort.abort(params.signal?.reason);
+    params.signal?.addEventListener('abort', onOuterAbort, { once: true });
+    const roundTimeoutMs = params.thinkingDepth === 'xhigh' || params.thinkingDepth === 'high' ? 18_000 : 12_000;
+    let roundTimer: ReturnType<typeof setTimeout> | undefined;
+    const resetRoundTimer = () => {
+      if (roundTimer) clearTimeout(roundTimer);
+      roundTimer = setTimeout(() => {
+        roundAbort.abort(new Error(`ATTEMPT_TIMEOUT: Frontier ${activeModel} exceeded ${roundTimeoutMs}ms`));
+      }, roundTimeoutMs);
+    };
+    resetRoundTimer();
+
     try {
       const stream = await ai.interactions.create(
         {
@@ -191,14 +242,15 @@ export async function runFrontierInteractionStream(
           ...(latestInteractionId ? { previous_interaction_id: latestInteractionId } : {}),
           ...(tools.length > 0 ? { tools } : {}),
           generation_config: generationConfig,
-          system_instruction: systemInstruction,
+          system_instruction: makeSystemInstruction(activeModel),
           store: true,
           stream: true,
         },
-        params.signal ? { signal: params.signal } : undefined,
+        { signal: roundAbort.signal },
       );
 
       for await (const event of stream) {
+        resetRoundTimer();
         if (params.signal?.aborted) break;
 
         if (event.event_type === 'interaction.created') {
@@ -463,6 +515,9 @@ export async function runFrontierInteractionStream(
       }
 
       throw error;
+    } finally {
+      if (roundTimer) clearTimeout(roundTimer);
+      params.signal?.removeEventListener('abort', onOuterAbort);
     }
 
     const pendingCalls = Array.from(functionCallsMap.values());

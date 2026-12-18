@@ -19,8 +19,9 @@ const MAX_APK_BYTES = 150 * 1024 * 1024;
 const MIN_APK_BYTES = 256;
 
 function getUploadedApkFilePath(): string {
-  const dbDir = path.dirname(getClavionDbPath());
-  return path.join(dbDir, 'clavion-ai.apk');
+  const dbPath = getClavionDbPath();
+  const dbDir = dbPath === ':memory:' ? path.resolve(process.cwd(), 'data') : path.dirname(dbPath);
+  return path.resolve(dbDir, 'clavion-ai.apk');
 }
 
 function getBundledApkCandidates(): string[] {

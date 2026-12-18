@@ -29,6 +29,7 @@ import {
   getLiveClient,
   getTranscribeClient,
   getTtsClient,
+  supportsThinkingModel,
 } from '../ai/config.ts';
 import {
   extractUrls,
@@ -37,8 +38,12 @@ import {
   type HistoryTurn,
   type MemoryContextItem,
 } from '../ai/engine.ts';
-import { convertWavToMp3Buffer } from '../ai/audioCodec.ts';
-import { analyzeCodeAndSecurity, searchWebSources } from '../ai/tools.ts';
+import {
+  concatWavBuffers,
+  convertWavToMp3Buffer,
+  splitTextIntoTtsChunks,
+} from '../ai/audioCodec.ts';
+import { analyzeCodeAndSecurity, fetchWebpageContent, searchWebSources } from '../ai/tools.ts';
 import {
   YouTubeChannelValidationError,
   cloneYouTubeChannelWithAi,
@@ -1239,26 +1244,40 @@ router.post('/structured', async (req: Request, res: Response) => {
     return;
   }
 
+  let enrichedInput = cleanInput;
+  if (urls.length > 0) {
+    const fetched = await Promise.race([
+      fetchWebpageContent(urls[0]).catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 3500)),
+    ]);
+    if (fetched && fetched.ok) {
+      enrichedInput = `${cleanInput}\n\n[Fetched Webpage Context for ${urls[0]}]:\n${JSON.stringify(fetched.payload).slice(0, 12000)}`;
+    }
+  }
+
   const startedAtMs = Date.now();
   let modelUsed: string = CLAVION_MODELS.primary;
   try {
     const ai = getAiClient();
     const response = await generateContentWithModelFallback(
       CLAVION_FALLBACK_MODELS.primaryChain,
-      (model) =>
+      (model, attemptSignal) =>
         ai.models.generateContent({
           model,
-          contents: `Analyze the following content and extract structured output strictly matching the requested schema:\n\n${cleanInput}`,
+          contents: `Analyze the following content and extract structured output strictly matching the requested schema:\n\n${enrichedInput}`,
           config: {
+            ...(attemptSignal ? { abortSignal: attemptSignal } : {}),
             responseMimeType: 'application/json',
             responseSchema: schemaByPreset[selectedPreset],
-            thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.MEDIUM) },
-            ...(urls.length > 0 ? { tools: [{ urlContext: {} }] } : {}),
+            ...(supportsThinkingModel(model)
+              ? { thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.MEDIUM) } }
+              : {}),
           },
         }),
       (m) => {
         modelUsed = m;
       },
+      14_000,
     );
     const parsed = JSON.parse((response.text ?? '{}').trim()) as Record<string, unknown>;
     recordAiUsageEvent({
@@ -1548,13 +1567,23 @@ router.post('/audio/tts', async (req: Request, res: Response) => {
     .replace(/```[\s\S]*?```/g, ' Code block omitted. ')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/[#*_>[\]]/g, '')
-    .trim()
-    .slice(0, 4500);
+    .trim();
 
   if (!spokenText) {
     res.status(400).json({ error: 'No speakable text found.' });
     return;
   }
+
+  const MAX_TTS_CHARS = 250_000; // ~35,000+ words safety bound against memory exhaustion
+  if (spokenText.length > MAX_TTS_CHARS) {
+    res.status(400).json({
+      error: `Speech script exceeds maximum supported size (${MAX_TTS_CHARS.toLocaleString()} characters). Split into smaller chapters.`,
+    });
+    return;
+  }
+
+  const wordCount = spokenText.split(/\s+/).filter(Boolean).length;
+  const chunks = splitTextIntoTtsChunks(spokenText, 1400);
 
   const exec = await prepareAiExecution(req, CLAVION_MODELS.tts, 'audio_tts');
   if (!exec.allowed) {
@@ -1564,37 +1593,103 @@ router.post('/audio/tts', async (req: Request, res: Response) => {
 
   const startedAtMs = Date.now();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new Error('Speech synthesis timed out')), 30_000);
+  const totalTimeoutMs = Math.min(900_000, Math.max(60_000, chunks.length * 18_000));
+  const timer = setTimeout(
+    () => controller.abort(new Error('Speech synthesis timed out')),
+    totalTimeoutMs,
+  );
+  const onClientClose = () => {
+    if (!res.writableFinished) {
+      controller.abort(new Error('Client disconnected'));
+    }
+  };
+  req.on('aborted', onClientClose);
+  res.on('close', onClientClose);
+
   try {
     const ttsAi = getTtsClient();
-    const response = await ttsAi.models.generateContent({
-      model: CLAVION_MODELS.tts,
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            {
-              text: spokenText,
-              speechMetadata: {
-                style: deliveryStyle,
-              },
-            },
-          ],
-        },
-      ],
-      config: {
-        abortSignal: controller.signal,
-        responseModalities: ['AUDIO'],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName: selectedVoice },
-          },
-        },
-      },
-    });
+    const ttsModels = [CLAVION_MODELS.tts, CLAVION_MODELS.podcastTts];
+    const wavChunks = new Array<Buffer>(chunks.length);
+    let totalIn = 0;
+    let totalOut = 0;
+    let totalCached = 0;
+    let totalThinking = 0;
+    let hasUsage = false;
 
-    const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-    if (!base64Audio) {
+    const synthesizeChunk = async (chunkText: string): Promise<Buffer> => {
+      let lastErr: unknown;
+      for (const modelName of ttsModels) {
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          if (controller.signal.aborted) {
+            throw controller.signal.reason || new Error('Speech synthesis aborted.');
+          }
+          const chunkAbort = new AbortController();
+          const chunkTimer = setTimeout(
+            () => chunkAbort.abort(new Error(`Chunk TTS timeout (${modelName})`)),
+            40_000,
+          );
+          try {
+            const resp = await ttsAi.models.generateContent({
+              model: modelName,
+              contents: [
+                {
+                  role: 'user',
+                  parts: [
+                    {
+                      text: chunkText,
+                      speechMetadata: {
+                        style: deliveryStyle,
+                      },
+                    },
+                  ],
+                },
+              ],
+              config: {
+                abortSignal: AbortSignal.any([controller.signal, chunkAbort.signal]),
+                responseModalities: ['AUDIO'],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName: selectedVoice },
+                  },
+                },
+              },
+            });
+            const meta = extractUsageMeta(resp);
+            if (meta.usageAvailable) {
+              hasUsage = true;
+              totalIn += meta.inputTokens ?? 0;
+              totalOut += meta.outputTokens ?? 0;
+              totalCached += meta.cachedTokens ?? 0;
+              totalThinking += meta.thinkingTokens ?? 0;
+            }
+            const b64 = resp.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+            if (b64) {
+              return Buffer.from(b64, 'base64');
+            }
+            lastErr = new Error('Speech synthesis returned empty audio chunk.');
+          } catch (err) {
+            lastErr = err;
+          } finally {
+            clearTimeout(chunkTimer);
+          }
+        }
+      }
+      throw lastErr || new Error('Speech synthesis failed for script segment.');
+    };
+
+    const concurrency = Math.min(4, chunks.length);
+    let nextIndex = 0;
+    const workers = Array.from({ length: concurrency }, async () => {
+      while (true) {
+        const idx = nextIndex;
+        nextIndex += 1;
+        if (idx >= chunks.length) break;
+        wavChunks[idx] = await synthesizeChunk(chunks[idx]);
+      }
+    });
+    await Promise.all(workers);
+
+    if (wavChunks.some((buf) => !buf || buf.length === 0)) {
       recordAiUsageEvent({
         requestId: exec.requestId,
         userId: exec.userId,
@@ -1602,7 +1697,11 @@ router.post('/audio/tts', async (req: Request, res: Response) => {
         endpoint: '/api/audio/tts',
         model: CLAVION_MODELS.tts,
         mode: 'audio_tts',
-        ...extractUsageMeta(response),
+        inputTokens: hasUsage ? totalIn : null,
+        outputTokens: hasUsage ? totalOut : null,
+        cachedTokens: hasUsage ? totalCached : null,
+        thinkingTokens: hasUsage ? totalThinking : null,
+        usageAvailable: hasUsage,
         status: 'failed',
         durationMs: Date.now() - startedAtMs,
         errorCategory: 'empty_audio',
@@ -1612,11 +1711,11 @@ router.post('/audio/tts', async (req: Request, res: Response) => {
       return;
     }
 
-    const wavBuffer = Buffer.from(base64Audio, 'base64');
+    const combinedWav = concatWavBuffers(wavChunks);
     const encoded =
       requestedFormat === 'mp3'
-        ? await convertWavToMp3Buffer(wavBuffer)
-        : { buffer: wavBuffer, mimeType: 'audio/wav' as const, format: 'wav' as const };
+        ? await convertWavToMp3Buffer(combinedWav)
+        : { buffer: combinedWav, mimeType: 'audio/wav' as const, format: 'wav' as const };
 
     recordAiUsageEvent({
       requestId: exec.requestId,
@@ -1625,7 +1724,11 @@ router.post('/audio/tts', async (req: Request, res: Response) => {
       endpoint: '/api/audio/tts',
       model: CLAVION_MODELS.tts,
       mode: 'audio_tts',
-      ...extractUsageMeta(response),
+      inputTokens: hasUsage ? totalIn : null,
+      outputTokens: hasUsage ? totalOut : null,
+      cachedTokens: hasUsage ? totalCached : null,
+      thinkingTokens: hasUsage ? totalThinking : null,
+      usageAvailable: hasUsage,
       status: 'success',
       durationMs: Date.now() - startedAtMs,
     });
@@ -1634,6 +1737,9 @@ router.post('/audio/tts', async (req: Request, res: Response) => {
       mimeType: encoded.mimeType,
       format: encoded.format,
       voiceName: selectedVoice,
+      chunksSynthesized: chunks.length,
+      wordCount,
+      charCount: spokenText.length,
     });
   } catch (error) {
     const formatted = formatGeminiError(error);
@@ -1655,6 +1761,8 @@ router.post('/audio/tts', async (req: Request, res: Response) => {
     res.status(formatted.status).json({ error: formatted.message });
   } finally {
     clearTimeout(timer);
+    req.off('aborted', onClientClose);
+    res.off('close', onClientClose);
   }
 });
 
@@ -1950,39 +2058,31 @@ router.post('/agent/orchestrate', async (req: Request, res: Response) => {
         // Proceed with model knowledge
       }
     }
-    const callResearcher = (withBuiltInGoogleSearch: boolean) =>
+    const callResearcher = () =>
       generateContentWithModelFallback(
-        withBuiltInGoogleSearch ? [CLAVION_MODELS.primary] : CLAVION_FALLBACK_MODELS.primaryChain,
-        (model) =>
+        CLAVION_FALLBACK_MODELS.primaryChain,
+        (model, attemptSignal) =>
           ai.models.generateContent({
             model,
             contents: `Task Goal:\n${goal.trim()}${preGroundedWebContext}\n\nExtract key facts, technical constraints, security/concurrency boundaries, proven patterns, and open risks in crisp bullet points.`,
             config: {
-              abortSignal: controller.signal,
+              abortSignal: attemptSignal
+                ? AbortSignal.any([controller.signal, attemptSignal])
+                : controller.signal,
               systemInstruction:
                 'You are the Researcher Agent in a 4-agent team. Gather accurate facts, technical constraints, and edge cases concisely.',
-              ...(withBuiltInGoogleSearch
-                ? { tools: [{ googleSearch: {} }] }
-                : { thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.MEDIUM) } }),
+              ...(supportsThinkingModel(model)
+                ? { thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.MEDIUM) } }
+                : {}),
             },
           }),
         (m) => {
           modelUsed = m;
         },
-        withBuiltInGoogleSearch ? 10_000 : 18_000,
+        14_000,
       );
 
-    let researchResp;
-    if (enableWebResearch) {
-      try {
-        researchResp = await callResearcher(true);
-      } catch (err) {
-        if (clientClosed) throw err;
-        researchResp = await callResearcher(false);
-      }
-    } else {
-      researchResp = await callResearcher(false);
-    }
+    const researchResp = await callResearcher();
     trackMeta(researchResp);
     const researchText = (researchResp.text ?? '').trim();
     const modelCitations = extractCitationsFromUrls(researchResp);
@@ -2003,21 +2103,25 @@ router.post('/agent/orchestrate', async (req: Request, res: Response) => {
     sendSse({ type: 'agent_stage', agent: 'Architect', status: 'running' });
     const buildResp = await generateContentWithModelFallback(
       CLAVION_FALLBACK_MODELS.primaryChain,
-      (model) =>
+      (model, attemptSignal) =>
         ai.models.generateContent({
           model,
           contents: `Task Goal:\n${goal.trim()}\n\nResearch Findings:\n${researchText.slice(0, 6000)}\n\nProduce a complete, zero-placeholder, production-ready technical architecture, implementation, or deliverable with explicit error handling, type safety, and security invariants.`,
           config: {
-            abortSignal: controller.signal,
+            abortSignal: attemptSignal
+              ? AbortSignal.any([controller.signal, attemptSignal])
+              : controller.signal,
             systemInstruction:
               'You are the Principal Architect & Coder Agent. Trace data flows end-to-end (storage -> API -> UI), write complete runnable code without placeholders or TODOs, enforce security-by-default rules, and state trade-offs clearly.',
-            thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.HIGH) },
+            ...(supportsThinkingModel(model)
+              ? { thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.HIGH) } }
+              : {}),
           },
         }),
       (m) => {
         modelUsed = m;
       },
-      26_000,
+      18_000,
     );
     trackMeta(buildResp);
     const buildText = (buildResp.text ?? '').trim();
@@ -2050,21 +2154,25 @@ router.post('/agent/orchestrate', async (req: Request, res: Response) => {
 
     const reviewResp = await generateContentWithModelFallback(
       CLAVION_FALLBACK_MODELS.primaryChain,
-      (model) =>
+      (model, attemptSignal) =>
         ai.models.generateContent({
           model,
           contents: `Goal:\n${goal.trim()}\n\nDraft Solution:\n${buildText.slice(0, 9000)}${staticAuditContext}\n\nAudit strictly for bugs, race conditions, security risks (XSS, SQLi, SSRF, hardcoded secrets, auth bypass), ungrounded claims, missing edge cases, and unbalanced syntax. Provide exact actionable fixes.`,
           config: {
-            abortSignal: controller.signal,
+            abortSignal: attemptSignal
+              ? AbortSignal.any([controller.signal, attemptSignal])
+              : controller.signal,
             systemInstruction:
               'You are an adversarial Principal Security & Code Reviewer Agent. Catch concrete flaws, delimiter mismatches, missing error paths, and edge cases concisely.',
-            thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.HIGH) },
+            ...(supportsThinkingModel(model)
+              ? { thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.HIGH) } }
+              : {}),
           },
         }),
       (m) => {
         modelUsed = m;
       },
-      24_000,
+      16_000,
     );
     trackMeta(reviewResp);
     const reviewText = (reviewResp.text ?? '').trim();
@@ -2083,21 +2191,25 @@ router.post('/agent/orchestrate', async (req: Request, res: Response) => {
     sendSse({ type: 'agent_stage', agent: 'Synthesizer', status: 'running' });
     const synthResp = await generateContentWithModelFallback(
       CLAVION_FALLBACK_MODELS.primaryChain,
-      (model) =>
+      (model, attemptSignal) =>
         ai.models.generateContent({
           model,
           contents: `Original Goal:\n${goal.trim()}\n\nResearcher Notes:\n${researchText.slice(0, 4000)}\n\nArchitect Solution:\n${buildText.slice(0, 7000)}\n\nReviewer Critique & Static Audit:\n${reviewText.slice(0, 4000)}\n\nSynthesize the final polished, corrected, verified deliverable incorporating every valid reviewer and security-audit fix with zero placeholders.`,
           config: {
-            abortSignal: controller.signal,
+            abortSignal: attemptSignal
+              ? AbortSignal.any([controller.signal, attemptSignal])
+              : controller.signal,
             systemInstruction:
               'You are the Principal Synthesizer Agent. Merge the engineering, security, and research passes into one authoritative, verified Markdown deliverable.',
-            thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.HIGH) },
+            ...(supportsThinkingModel(model)
+              ? { thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.HIGH) } }
+              : {}),
           },
         }),
       (m) => {
         modelUsed = m;
       },
-      28_000,
+      18_000,
     );
     trackMeta(synthResp);
     const finalText = (synthResp.text ?? '').trim();
@@ -2468,43 +2580,26 @@ router.post('/research/deep', async (req: Request, res: Response) => {
           ? `\n\nRetrieved Live Web Sources:\n${JSON.stringify(webGround.payload).slice(0, 5000)}`
           : '';
 
-        let resp;
-        try {
-          resp = await generateContentWithModelFallback(
-            [CLAVION_MODELS.primary, 'gemini-3.5-flash'],
-            (model) =>
-              ai.models.generateContent({
-                model,
-                contents: `Investigate rigorously using live Google Search.${webContextBlock}\nTopic: ${cleanTopic}\nAngle: ${item.angle}\nSearch Focus: ${item.query}\n\nRules:\n- Prioritize official, institutional, or primary sources.\n- Extract exact numbers, dates, versions, and entity names.\n- Flag any conflicting data or unverified claims explicitly instead of guessing.`,
-                config: {
-                  abortSignal: controller.signal,
-                  tools: [{ googleSearch: {} }],
-                },
-              }),
-            (m) => {
-              modelUsed = m;
-            },
-            10_000,
-          );
-        } catch {
-          if (clientClosed) throw new Error('Client disconnected');
-          resp = await generateContentWithModelFallback(
-            CLAVION_FALLBACK_MODELS.primaryChain,
-            (model) =>
-              ai.models.generateContent({
-                model,
-                contents: `Investigate rigorously from the verified retrieved sources.${webContextBlock}\nTopic: ${cleanTopic}\nAngle: ${item.angle}\nResearch Query: ${item.query}\n\nRules:\n- Synthesize concrete numbers, dates, versions, and engineering trade-offs concisely.\n- Flag unverified or missing details explicitly instead of guessing.`,
-                config: {
-                  abortSignal: controller.signal,
-                  thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.MEDIUM) },
-                },
-              }),
-            (m) => {
-              modelUsed = m;
-            },
-            20_000,
-          );
-        }
+        const resp = await generateContentWithModelFallback(
+          CLAVION_FALLBACK_MODELS.primaryChain,
+          (model, attemptSignal) =>
+            ai.models.generateContent({
+              model,
+              contents: `Investigate rigorously from the verified retrieved sources.${webContextBlock}\nTopic: ${cleanTopic}\nAngle: ${item.angle}\nResearch Query: ${item.query}\n\nRules:\n- Synthesize concrete numbers, dates, versions, and engineering trade-offs concisely.\n- Flag unverified or missing details explicitly instead of guessing.`,
+              config: {
+                abortSignal: attemptSignal
+                  ? AbortSignal.any([controller.signal, attemptSignal])
+                  : controller.signal,
+                ...(supportsThinkingModel(model)
+                  ? { thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.MEDIUM) } }
+                  : {}),
+              },
+            }),
+          (m) => {
+            modelUsed = m;
+          },
+          14_000,
+        );
         trackMeta(resp);
         const text = (resp.text ?? '').trim();
         const modelCites = extractCitationsFromUrls(resp);
@@ -2548,7 +2643,7 @@ router.post('/research/deep', async (req: Request, res: Response) => {
     sendSse({ type: 'research_stage', stage: 'Synthesizing fact-checked Markdown report…' });
     const synthResp = await generateContentWithModelFallback(
       CLAVION_FALLBACK_MODELS.primaryChain,
-      (model) =>
+      (model, attemptSignal) =>
         ai.models.generateContent({
           model,
           contents: [
@@ -2557,14 +2652,18 @@ router.post('/research/deep', async (req: Request, res: Response) => {
             'Synthesize an authoritative, strictly fact-checked Markdown research report with:\n1. **Bottom-Line Executive Summary** (direct answer upfront)\n2. **Verified Evidence & Comparison Table** (with exact dates/figures from the retrieved tracks)\n3. **Conflicting Reports, Risks & Unverified Gaps** (explicitly distinguish verified claims from unconfirmed details—zero fabrication)\n4. **Concrete Actionable Recommendations**\nMatch the language of the research topic (Bengali, Banglish, or English).',
           ].join('\n\n'),
           config: {
-            abortSignal: controller.signal,
-            thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.XHIGH) },
+            abortSignal: attemptSignal
+              ? AbortSignal.any([controller.signal, attemptSignal])
+              : controller.signal,
+            ...(supportsThinkingModel(model)
+              ? { thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.XHIGH) } }
+              : {}),
           },
         }),
       (m) => {
         modelUsed = m;
       },
-      32_000,
+      18_000,
     );
     trackMeta(synthResp);
     const reportMarkdown = (synthResp.text ?? '').trim();
@@ -2675,7 +2774,7 @@ router.post('/studio/visual', async (req: Request, res: Response) => {
     const ai = getAiClient();
     const response = await generateContentWithModelFallback(
       CLAVION_FALLBACK_MODELS.primaryChain,
-      (model) =>
+      (model, attemptSignal) =>
         ai.models.generateContent({
           model,
           contents: [
@@ -2690,15 +2789,18 @@ router.post('/studio/visual', async (req: Request, res: Response) => {
             `- Return ONLY the raw <svg ...>...</svg> markup.`,
           ].join('\n'),
           config: {
+            ...(attemptSignal ? { abortSignal: attemptSignal } : {}),
             systemInstruction:
               'You are a Principal Brand & Vector Graphics Designer. Output only clean, rich, production-grade standalone <svg> artwork.',
-            thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.HIGH) },
+            ...(supportsThinkingModel(model)
+              ? { thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.HIGH) } }
+              : {}),
           },
         }),
       (m) => {
         modelUsed = m;
       },
-      28_000,
+      15_000,
     );
 
     const svg = sanitizeGeneratedSvg(response.text ?? '');

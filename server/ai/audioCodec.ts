@@ -7,8 +7,185 @@ export interface EncodedAudioOutput {
 }
 
 /**
+ * Splits long TTS text on paragraph, sentence (English & Bengali দাড়ি `।`), or word boundaries
+ * so arbitrarily long scripts (10,000+ words) synthesize cleanly without hitting single-call output caps.
+ */
+export function splitTextIntoTtsChunks(text: string, maxChars = 3200): string[] {
+  const normalized = text.replace(/\r\n/g, '\n').trim();
+  if (!normalized) return [];
+  if (normalized.length <= maxChars) return [normalized];
+
+  const chunks: string[] = [];
+  const paragraphs = normalized.split(/\n+/).map((p) => p.trim()).filter(Boolean);
+  let current = '';
+
+  const flushCurrent = () => {
+    if (current.trim()) {
+      chunks.push(current.trim());
+      current = '';
+    }
+  };
+
+  const pushOversizedSegment = (segment: string) => {
+    // Split on sentence endings (., !, ?, Bengali `।`, ;) while keeping punctuation attached
+    const sentences = segment
+      .split(/(?<=[.!?।;])\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    for (const sentence of sentences) {
+      if (sentence.length <= maxChars) {
+        if (!current) {
+          current = sentence;
+        } else if (current.length + 1 + sentence.length <= maxChars) {
+          current += ` ${sentence}`;
+        } else {
+          flushCurrent();
+          current = sentence;
+        }
+        continue;
+      }
+
+      // Sentence itself exceeds maxChars: split by whitespace words
+      const words = sentence.split(/\s+/).filter(Boolean);
+      for (const word of words) {
+        if (word.length > maxChars) {
+          flushCurrent();
+          for (let i = 0; i < word.length; i += maxChars) {
+            chunks.push(word.slice(i, i + maxChars));
+          }
+          continue;
+        }
+        if (!current) {
+          current = word;
+        } else if (current.length + 1 + word.length <= maxChars) {
+          current += ` ${word}`;
+        } else {
+          flushCurrent();
+          current = word;
+        }
+      }
+    }
+  };
+
+  for (const para of paragraphs) {
+    if (para.length > maxChars) {
+      pushOversizedSegment(para);
+      flushCurrent();
+      continue;
+    }
+    if (!current) {
+      current = para;
+    } else if (current.length + 2 + para.length <= maxChars) {
+      current += `\n\n${para}`;
+    } else {
+      flushCurrent();
+      current = para;
+    }
+  }
+  flushCurrent();
+
+  return chunks;
+}
+
+interface ParsedWav {
+  fmtPayload: Buffer;
+  dataPayload: Buffer;
+  sampleRate: number;
+  blockAlign: number;
+}
+
+function parseWavBuffer(buf: Buffer): ParsedWav | null {
+  if (buf.length < 44) return null;
+  if (buf.subarray(0, 4).toString('ascii') !== 'RIFF' || buf.subarray(8, 12).toString('ascii') !== 'WAVE') {
+    return null;
+  }
+
+  let offset = 12;
+  let fmtPayload: Buffer | null = null;
+  const dataParts: Buffer[] = [];
+
+  while (offset + 8 <= buf.length) {
+    const chunkId = buf.subarray(offset, offset + 4).toString('ascii');
+    const chunkSize = buf.readUInt32LE(offset + 4);
+    const payloadStart = offset + 8;
+    const payloadEnd = Math.min(buf.length, payloadStart + chunkSize);
+
+    if (chunkId === 'fmt ') {
+      fmtPayload = buf.subarray(payloadStart, payloadEnd);
+    } else if (chunkId === 'data') {
+      dataParts.push(buf.subarray(payloadStart, payloadEnd));
+    }
+
+    const paddedSize = chunkSize + (chunkSize % 2);
+    offset = payloadStart + paddedSize;
+    if (chunkSize === 0 && payloadStart >= buf.length) break;
+  }
+
+  if (!fmtPayload || fmtPayload.length < 16 || dataParts.length === 0) {
+    return null;
+  }
+
+  const sampleRate = fmtPayload.readUInt32LE(4) || 24000;
+  const blockAlign = fmtPayload.readUInt16LE(12) || 2;
+  const dataPayload = dataParts.length === 1 ? dataParts[0] : Buffer.concat(dataParts);
+  return { fmtPayload, dataPayload, sampleRate, blockAlign };
+}
+
+/**
+ * Stitches multiple RIFF/WAVE PCM buffers into one seamless WAV buffer with a clean header.
+ */
+export function concatWavBuffers(wavBuffers: readonly Buffer[], interChunkSilenceMs = 110): Buffer {
+  if (wavBuffers.length === 0) {
+    throw new Error('Cannot concatenate empty WAV buffer list.');
+  }
+  if (wavBuffers.length === 1) {
+    return wavBuffers[0];
+  }
+
+  const parsed = wavBuffers.map(parseWavBuffer);
+  if (parsed.some((p) => p === null)) {
+    throw new Error('Malformed WAV chunk returned by speech synthesizer.');
+  }
+
+  const first = parsed[0]!;
+  const silenceByteCount =
+    Math.max(0, Math.round((first.sampleRate * interChunkSilenceMs) / 1000)) * first.blockAlign;
+  const silenceBuffer = silenceByteCount > 0 ? Buffer.alloc(silenceByteCount, 0) : null;
+
+  const dataSegments: Buffer[] = [];
+  let totalDataBytes = 0;
+
+  for (let i = 0; i < parsed.length; i += 1) {
+    const item = parsed[i]!;
+    if (i > 0 && silenceBuffer) {
+      dataSegments.push(silenceBuffer);
+      totalDataBytes += silenceBuffer.length;
+    }
+    dataSegments.push(item.dataPayload);
+    totalDataBytes += item.dataPayload.length;
+  }
+
+  const fmtSize = first.fmtPayload.length;
+  const headerSize = 12 + 8 + fmtSize + 8;
+  const header = Buffer.alloc(headerSize);
+
+  header.write('RIFF', 0, 'ascii');
+  header.writeUInt32LE(headerSize - 8 + totalDataBytes, 4);
+  header.write('WAVE', 8, 'ascii');
+  header.write('fmt ', 12, 'ascii');
+  header.writeUInt32LE(fmtSize, 16);
+  first.fmtPayload.copy(header, 20);
+  const dataHeaderOffset = 20 + fmtSize;
+  header.write('data', dataHeaderOffset, 'ascii');
+  header.writeUInt32LE(totalDataBytes, dataHeaderOffset + 4);
+
+  return Buffer.concat([header, ...dataSegments]);
+}
+
+/**
  * Converts a PCM/WAV audio buffer into a 192kbps MP3 buffer in-memory via ffmpeg (libmp3lame).
- * Falls back cleanly to the original WAV buffer only if ffmpeg is unavailable or fails.
+ * Scales encoding timeout with buffer size and falls back cleanly to WAV if ffmpeg fails.
  */
 export async function convertWavToMp3Buffer(
   wavBuffer: Buffer,
@@ -17,6 +194,11 @@ export async function convertWavToMp3Buffer(
   if (!wavBuffer || wavBuffer.length === 0) {
     throw new Error('Cannot encode an empty audio buffer.');
   }
+
+  const scaledTimeoutMs = Math.max(
+    timeoutMs,
+    Math.min(180_000, Math.ceil(wavBuffer.length / 4096) * 25),
+  );
 
   return new Promise<EncodedAudioOutput>((resolve) => {
     let settled = false;
@@ -64,7 +246,7 @@ export async function convertWavToMp3Buffer(
         // Ignore already exited
       }
       finish({ buffer: wavBuffer, mimeType: 'audio/wav', format: 'wav' });
-    }, timeoutMs);
+    }, scaledTimeoutMs);
 
     proc.stdout.on('data', (chunk: Buffer) => {
       stdoutChunks.push(chunk);
