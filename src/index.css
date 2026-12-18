@@ -193,6 +193,25 @@
   -webkit-backdrop-filter: blur(20px);
   background: var(--clavion-surface);
   border: 1px solid var(--clavion-border);
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.clavion-glass-panel:hover {
+  border-color: var(--clavion-border-strong);
+  box-shadow: var(--clavion-shadow-elevated);
+}
+
+.clavion-interactive-card {
+  transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.25s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.25s;
+}
+
+.clavion-interactive-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--clavion-shadow-elevated);
+}
+
+.clavion-interactive-card:active {
+  transform: translateY(0px) scale(0.99);
 }
 
 /* Responsive home screen tuning: generous breathing room on desktop while keeping compact screens crisp */

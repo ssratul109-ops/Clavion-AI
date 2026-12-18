@@ -126,7 +126,6 @@ function buildLidPaths(
   upperLidCurve: string;
   lowerLidCurve: string;
 } {
-  // Eye center at (42, 34), sharp almond outer corner
   const clamped = Math.max(0.02, Math.min(1.16, openness));
   const upperLift = 18.8 * clamped;
   const lowerDrop = 15.2 * Math.min(1.04, clamped);
@@ -134,7 +133,6 @@ function buildLidPaths(
   const botY = 34 + lowerDrop;
 
   if (predatory) {
-    // Angled predatory supernatural eye shape (inner corner angled lower/sharper)
     const isLeft = side === 'left';
     const xOuter = isLeft ? 5 : 79;
     const yOuter = 29;
@@ -159,6 +157,7 @@ function buildLidPaths(
 export function AnimatedEyes({ mode = 'auto', onTap }: AnimatedEyesProps) {
   const [colors, setColors] = useState<EyeThemeColors>(() => readEyeThemeColors(mode));
   const [lightningFlare, setLightningFlare] = useState(false);
+  const [isHypnotized, setIsHypnotized] = useState(false);
 
   const leftIrisRef = useRef<SVGGElement | null>(null);
   const rightIrisRef = useRef<SVGGElement | null>(null);
@@ -240,7 +239,7 @@ export function AnimatedEyes({ mode = 'auto', onTap }: AnimatedEyesProps) {
 
     const handlePointerDown = (e: PointerEvent) => {
       handlePointerMove(e);
-      state.targetSlitWidth = 1.65; // Razor-sharp predatory constriction on click
+      state.targetSlitWidth = 1.65;
       state.curiosityUntil = performance.now() + 800;
     };
 
@@ -422,6 +421,11 @@ export function AnimatedEyes({ mode = 'auto', onTap }: AnimatedEyesProps) {
     state.targetGazeX = 0;
     state.targetGazeY = 0;
     state.pointerActiveUntil = now + 1400;
+
+    // Toggle hypnotic trance mode!
+    setIsHypnotized((prev) => !prev);
+    window.dispatchEvent(new CustomEvent('clavion:hypnotize', { detail: { active: !isHypnotized } }));
+
     onTap?.();
   };
 
@@ -452,14 +456,25 @@ export function AnimatedEyes({ mode = 'auto', onTap }: AnimatedEyesProps) {
           </radialGradient>
 
           <radialGradient id={irisGradId} cx="50%" cy="48%" r="54%">
-            <stop offset="0%" stopColor={colors.irisInner} />
-            <stop offset="56%" stopColor={colors.irisOuter} />
-            <stop offset="100%" stopColor={colors.pupil} />
+            <stop offset="0%" stopColor={isHypnotized ? '#FF007F' : colors.irisInner} />
+            <stop offset="56%" stopColor={isHypnotized ? '#7F00FF' : colors.irisOuter} />
+            <stop offset="100%" stopColor={isHypnotized ? '#00FFFF' : colors.pupil} />
           </radialGradient>
         </defs>
 
-        {/* Menacing orbital hollow shadow */}
-        {colors.isDark && (
+        {/* Hypnotic aura glow */}
+        {isHypnotized && (
+          <ellipse
+            cx="42"
+            cy="34"
+            rx="40"
+            ry="22"
+            fill="rgba(255, 0, 127, 0.45)"
+            style={{ filter: 'blur(10px)', animation: 'pulse 1.2s infinite' }}
+          />
+        )}
+
+        {colors.isDark && !isHypnotized && (
           <ellipse
             cx="42"
             cy="34"
@@ -470,7 +485,6 @@ export function AnimatedEyes({ mode = 'auto', onTap }: AnimatedEyesProps) {
           />
         )}
 
-        {/* Sharp furrowed brow ridge */}
         <path
           ref={isLeft ? leftBrowRef : rightBrowRef}
           d={
@@ -483,20 +497,18 @@ export function AnimatedEyes({ mode = 'auto', onTap }: AnimatedEyesProps) {
                 : 'M 14 12 Q 42 4 70 11'
           }
           fill="none"
-          stroke={colors.brow}
+          stroke={isHypnotized ? '#FF007F' : colors.brow}
           strokeOpacity={colors.isDark ? '0.68' : '0.45'}
           strokeWidth={colors.isDark ? '2.0' : '1.6'}
           strokeLinecap="round"
         />
 
-        {/* Sclera */}
         <path
           ref={isLeft ? leftScleraRef : rightScleraRef}
           d="M 6 34 C 22 33.4, 62 33.4, 78 34 C 62 34.5, 22 34.5, 6 34 Z"
           fill={`url(#${scleraGradId})`}
         />
 
-        {/* Clipped Iris + Crimson/Spectral Veins + Predatory Slit Pupil */}
         <g clipPath={`url(#${clipId})`}>
           {colors.isDark && (
             <g stroke={colors.vein} strokeOpacity="0.58" strokeWidth="0.8" fill="none">
@@ -509,43 +521,50 @@ export function AnimatedEyes({ mode = 'auto', onTap }: AnimatedEyesProps) {
 
           <g ref={isLeft ? leftIrisRef : rightIrisRef} transform="translate(0 0)">
             <g transform="translate(42 34)">
-              {/* Outer supernatural halo */}
               <circle r="14.2" fill={`url(#${irisGradId})`} />
 
-              {/* Crisp iris rim */}
               <circle
                 r="13.8"
                 fill="none"
-                stroke={colors.isDark ? '#A6CFFF' : colors.irisInner}
-                strokeOpacity={lightningFlare ? '0.92' : '0.36'}
+                stroke={isHypnotized ? '#00FFFF' : colors.isDark ? '#A6CFFF' : colors.irisInner}
+                strokeOpacity={lightningFlare || isHypnotized ? '0.95' : '0.36'}
                 strokeWidth="0.9"
               />
 
-              {/* Radial iris filaments */}
-              <g stroke={colors.irisInner} strokeOpacity="0.46" strokeWidth="0.8">
-                <line x1="0" y1="-13" x2="0" y2="-7.6" />
-                <line x1="6.5" y1="-11.2" x2="3.8" y2="-6.5" />
-                <line x1="11.2" y1="-6.5" x2="6.5" y2="-3.8" />
-                <line x1="13" y1="0" x2="7.6" y2="0" />
-                <line x1="11.2" y1="6.5" x2="6.5" y2="3.8" />
-                <line x1="6.5" y1="11.2" x2="3.8" y2="6.5" />
-                <line x1="0" y1="13" x2="0" y2="7.6" />
-                <line x1="-6.5" y1="11.2" x2="-3.8" y2="6.5" />
-                <line x1="-11.2" y1="6.5" x2="-6.5" y2="3.8" />
-                <line x1="-13" y1="0" x2="-7.6" y2="0" />
-                <line x1="-11.2" y1="-6.5" x2="-6.5" y2="-3.8" />
-                <line x1="-6.5" y1="-11.2" x2="-3.8" y2="-6.5" />
-              </g>
+              {/* Hypnotic Spiral Rings when Hypnotized */}
+              {isHypnotized ? (
+                <g className="origin-center animate-spin" style={{ animationDuration: '3s' }}>
+                  <circle r="11" fill="none" stroke="#FF007F" strokeWidth="1.2" strokeDasharray="3 3" />
+                  <circle r="8" fill="none" stroke="#00FFFF" strokeWidth="1.2" strokeDasharray="4 2" />
+                  <circle r="5" fill="none" stroke="#FFFF00" strokeWidth="1.2" strokeDasharray="2 2" />
+                  <ellipse rx="3" ry="8" fill="#030206" />
+                </g>
+              ) : (
+                <>
+                  <g stroke={colors.irisInner} strokeOpacity="0.46" strokeWidth="0.8">
+                    <line x1="0" y1="-13" x2="0" y2="-7.6" />
+                    <line x1="6.5" y1="-11.2" x2="3.8" y2="-6.5" />
+                    <line x1="11.2" y1="-6.5" x2="6.5" y2="-3.8" />
+                    <line x1="13" y1="0" x2="7.6" y2="0" />
+                    <line x1="11.2" y1="6.5" x2="6.5" y2="3.8" />
+                    <line x1="6.5" y1="11.2" x2="3.8" y2="6.5" />
+                    <line x1="0" y1="13" x2="0" y2="7.6" />
+                    <line x1="-6.5" y1="11.2" x2="-3.8" y2="6.5" />
+                    <line x1="-11.2" y1="6.5" x2="-6.5" y2="3.8" />
+                    <line x1="-13" y1="0" x2="-7.6" y2="0" />
+                    <line x1="-11.2" y1="-6.5" x2="-6.5" y2="-3.8" />
+                    <line x1="-6.5" y1="-11.2" x2="-3.8" y2="-6.5" />
+                  </g>
 
-              {/* Razor vertical slit pupil (or round in light/golden) */}
-              <ellipse
-                ref={isLeft ? leftPupilRef : rightPupilRef}
-                rx={colors.isDark ? '2.8' : '6.3'}
-                ry={colors.isDark ? '10.6' : '6.3'}
-                fill={colors.pupil}
-              />
+                  <ellipse
+                    ref={isLeft ? leftPupilRef : rightPupilRef}
+                    rx={colors.isDark ? '2.8' : '6.3'}
+                    ry={colors.isDark ? '10.6' : '6.3'}
+                    fill={colors.pupil}
+                  />
+                </>
+              )}
 
-              {/* Piercing spectral catchlights */}
               <circle
                 cx="-4.2"
                 cy="-4.6"
@@ -564,12 +583,11 @@ export function AnimatedEyes({ mode = 'auto', onTap }: AnimatedEyesProps) {
           </g>
         </g>
 
-        {/* Shadowed upper & lower eyelid contours */}
         <path
           ref={isLeft ? leftUpperLidRef : rightUpperLidRef}
           d="M 5 34.4 C 22 33.4, 62 33.4, 79 34.4"
           fill="none"
-          stroke={colors.lidStroke}
+          stroke={isHypnotized ? '#FF007F' : colors.lidStroke}
           strokeWidth="2.1"
           strokeLinecap="round"
         />
@@ -598,12 +616,18 @@ export function AnimatedEyes({ mode = 'auto', onTap }: AnimatedEyesProps) {
           handleEyeInteraction();
         }
       }}
-      aria-label="Clavion Abyssal Gaze — supernatural eyes tracking presence"
-      title="The Entity Watches — tap to strike a blink"
+      aria-label="Clavion Hypnotic Gaze — click to toggle hypnotic trance"
+      title={isHypnotized ? 'Hypnotic Trance Active — click to restore' : 'The Entity Watches — click to activate Hypnotize mode'}
       className="group relative inline-flex items-center justify-center gap-2 sm:gap-3 px-3 py-1 rounded-2xl cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
     >
       {renderSingleEye('left')}
       {renderSingleEye('right')}
+      {isHypnotized && (
+        <span className="absolute -bottom-4 text-[10px] font-bold text-pink-500 tracking-wider uppercase animate-pulse">
+          HYPNOTIZING…
+        </span>
+      )}
     </div>
   );
 }
+
