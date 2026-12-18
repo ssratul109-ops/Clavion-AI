@@ -68,9 +68,8 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
       const accepted = await install();
       if (accepted) return;
     }
-    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://clavion-ai-1.onrender.com';
-    const pwabuilderUrl = `https://www.pwabuilder.com/reportcard?site=${encodeURIComponent(origin)}`;
-    window.open(pwabuilderUrl, '_blank');
+    setInitialModalTab(apkStatus.available ? 'apk' : 'install');
+    setShowGuideModal(true);
   };
 
   const dismissBanner = () => {
@@ -87,7 +86,8 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
     const shouldShowBanner =
       !isInstalled &&
       !bannerDismissed &&
-      (isInstallable || apkStatus.available || (isMobile && (isInIframe || isWebView || isIOS || isAndroid)));
+      isMobile &&
+      (isInstallable || apkStatus.available || isInIframe || isWebView || isIOS || isAndroid);
     if (!shouldShowBanner) return null;
 
     const currentUrl = typeof window !== 'undefined' ? window.location.href : '/';

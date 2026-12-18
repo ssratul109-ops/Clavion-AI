@@ -11,6 +11,8 @@ import {
   Headphones,
   Image as ImageIcon,
   Loader2,
+  Maximize2,
+  Minimize2,
   Palette,
   PanelRightOpen,
   Plug,
@@ -67,6 +69,61 @@ const LAB_GROUPS: Array<{
   { id: 'voice', label: 'Voice & Audio', tabs: ['tts', 'podcast'] },
   { id: 'core', label: 'Core & Extract', tabs: ['plugins', 'apex_core', 'structured'] },
 ];
+
+const STUDIO_TAB_META: Record<LabTab, { label: string; subtitle: string }> = {
+  frontier: {
+    label: 'Frontier Chain',
+    subtitle: 'Stateful reasoning, Search grounding, URL inspection, Python execution & Maps.',
+  },
+  deep_research: {
+    label: 'Deep Research',
+    subtitle: 'Multi-wave parallel investigation pipeline with verified source synthesis.',
+  },
+  agents: {
+    label: 'Multi-Agent Team',
+    subtitle: 'Researcher, Architect, Reviewer & Synthesizer autonomous orchestration.',
+  },
+  decision: {
+    label: 'Decision Calibrator',
+    subtitle: 'Structured probability, option ranking & ordered rubric evaluation.',
+  },
+  youtube: {
+    label: 'YouTube Cloner',
+    subtitle: 'Channel DNA extraction, viral topic discovery, scripts & SEO packs.',
+  },
+  video_editor: {
+    label: 'AI Video Editor',
+    subtitle: 'HyperFrames multi-track composition, color grading & visual effects.',
+  },
+  visual_studio: {
+    label: 'Visual Studio',
+    subtitle: 'Vector graphics generation, photo color tuning & background removal.',
+  },
+  vision_ui: {
+    label: 'UI-to-Code Vision',
+    subtitle: 'Convert interface screenshots & wireframes into responsive HTML5 previews.',
+  },
+  tts: {
+    label: 'Text to Speech',
+    subtitle: 'Unlimited-length multilingual voiceover studio with live segment stitching & MP3/WAV export.',
+  },
+  podcast: {
+    label: 'Audio Overview',
+    subtitle: 'Turn articles or notes into a natural two-host conversational broadcast.',
+  },
+  plugins: {
+    label: 'Free Plugins',
+    subtitle: 'Manage built-in search, compute, creative & productivity extensions.',
+  },
+  apex_core: {
+    label: '8-Pillar Core',
+    subtitle: 'Speculative solver, edge compute, vector memory, safety audit & circuit health.',
+  },
+  structured: {
+    label: 'Structured Extractor',
+    subtitle: 'Extract validated action plans, decision matrices & data tables into JSON.',
+  },
+};
 
 function getGroupForTab(t: LabTab): LabGroupId {
   for (const g of LAB_GROUPS) {
@@ -164,6 +221,7 @@ export function WorkbenchModal({
     ? youtubeAssistantActive
     : localAssistantActive;
   const [tab, setTab] = useState<LabTab>(initialTab);
+  const [isFullscreen, setIsFullscreen] = useState(true);
 
   // Deep Research Report Pipeline state
   const [researchTopic, setResearchTopic] = useState('');
@@ -218,6 +276,7 @@ export function WorkbenchModal({
     src: string;
     ext: 'mp3' | 'wav';
     voiceName: string;
+    wordCount?: number;
   } | null>(null);
 
   // Podcast Audio Overview state (gemini-3.8-flash-tts)
@@ -473,12 +532,43 @@ export function WorkbenchModal({
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
-      let donePayload: {
+      interface TtsStreamDone {
         audioBase64?: string;
         mimeType?: string;
         format?: 'mp3' | 'wav';
         voiceName?: string;
-      } | null = null;
+        wordCount?: number;
+      }
+      let donePayload: TtsStreamDone | null = null;
+
+      const processSseLine = (rawLine: string): TtsStreamDone | null => {
+        const line = rawLine.trim();
+        if (!line.startsWith('data:')) return null;
+        const jsonStr = line.slice(5).trim();
+        if (!jsonStr) return null;
+        const evt = JSON.parse(jsonStr) as TtsStreamDone & {
+          type?: string;
+          completed?: number;
+          total?: number;
+          percent?: number;
+          stage?: string;
+          error?: string;
+        };
+
+        if (evt.type === 'progress') {
+          setTtsProgress({
+            completed: evt.completed ?? 0,
+            total: evt.total ?? 1,
+            percent: evt.percent ?? 5,
+            stage: evt.stage || 'Synthesizing audio…',
+          });
+        } else if (evt.type === 'error') {
+          throw new Error(evt.error || 'Speech generation failed.');
+        } else if (evt.type === 'done') {
+          return evt;
+        }
+        return null;
+      };
 
       while (true) {
         const { done, value } = await reader.read();
@@ -488,35 +578,16 @@ export function WorkbenchModal({
         buffer = lines.pop() ?? '';
 
         for (const rawLine of lines) {
-          const line = rawLine.trim();
-          if (!line.startsWith('data:')) continue;
-          const jsonStr = line.slice(5).trim();
-          if (!jsonStr) continue;
-          const evt = JSON.parse(jsonStr) as {
-            type?: string;
-            completed?: number;
-            total?: number;
-            percent?: number;
-            stage?: string;
-            audioBase64?: string;
-            mimeType?: string;
-            format?: 'mp3' | 'wav';
-            voiceName?: string;
-            error?: string;
-          };
+          const parsedDone = processSseLine(rawLine);
+          if (parsedDone) donePayload = parsedDone;
+        }
+      }
 
-          if (evt.type === 'progress') {
-            setTtsProgress({
-              completed: evt.completed ?? 0,
-              total: evt.total ?? 1,
-              percent: evt.percent ?? 5,
-              stage: evt.stage || 'Synthesizing audio…',
-            });
-          } else if (evt.type === 'error') {
-            throw new Error(evt.error || 'Speech generation failed.');
-          } else if (evt.type === 'done') {
-            donePayload = evt;
-          }
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        for (const rawLine of buffer.split('\n')) {
+          const parsedDone = processSseLine(rawLine);
+          if (parsedDone) donePayload = parsedDone;
         }
       }
 
@@ -528,10 +599,14 @@ export function WorkbenchModal({
         donePayload.mimeType || (ttsFormat === 'wav' ? 'audio/wav' : 'audio/mpeg');
       const ext: 'mp3' | 'wav' =
         donePayload.format === 'wav' || mimeType.includes('wav') ? 'wav' : 'mp3';
+      const displayVoiceLabel = selectedTtsVoiceObj
+        ? `${selectedTtsVoiceObj.display_name}${selectedTtsVoiceObj.language_code ? ` · ${selectedTtsVoiceObj.language_code}` : ''}`
+        : donePayload.voiceName || ttsVoice;
       setTtsResult({
         src: createAudioBlobUrlFromBase64(donePayload.audioBase64, mimeType),
         ext,
-        voiceName: donePayload.voiceName || ttsVoice,
+        voiceName: displayVoiceLabel,
+        wordCount: donePayload.wordCount,
       });
     } catch (err) {
       if ((err as { name?: string })?.name !== 'AbortError') {
@@ -1049,9 +1124,30 @@ export function WorkbenchModal({
     a.remove();
   };
 
+  const studioItems = [
+    { id: 'frontier', label: 'Frontier Chain', icon: <Sparkles className="w-4 h-4 shrink-0" /> },
+    { id: 'deep_research', label: 'Deep Research', icon: <Compass className="w-4 h-4 shrink-0" /> },
+    { id: 'agents', label: 'Multi-Agent Team', icon: <Bot className="w-4 h-4 shrink-0" /> },
+    { id: 'decision', label: 'Decision Calibrator', icon: <Scale className="w-4 h-4 shrink-0" /> },
+    { id: 'youtube', label: 'YouTube Cloner', icon: <Youtube className="w-4 h-4 shrink-0" /> },
+    { id: 'video_editor', label: 'AI Video Editor', icon: <Film className="w-4 h-4 shrink-0" /> },
+    { id: 'visual_studio', label: 'Visual Studio', icon: <Palette className="w-4 h-4 shrink-0" /> },
+    { id: 'vision_ui', label: 'UI-to-Code Vision', icon: <ImageIcon className="w-4 h-4 shrink-0" /> },
+    { id: 'tts', label: 'Text to Speech', icon: <Volume2 className="w-4 h-4 shrink-0" /> },
+    { id: 'podcast', label: 'Audio Overview', icon: <Headphones className="w-4 h-4 shrink-0" /> },
+    { id: 'plugins', label: 'Free Plugins', icon: <Plug className="w-4 h-4 shrink-0" /> },
+    { id: 'apex_core', label: '8-Pillar Core', icon: <Cpu className="w-4 h-4 shrink-0" /> },
+    { id: 'structured', label: 'Structured Extractor', icon: <Table2 className="w-4 h-4 shrink-0" /> },
+  ] as const;
+
+  const activeTabMeta = STUDIO_TAB_META[tab];
+  const activeGroupObj = LAB_GROUPS.find((g) => g.id === getGroupForTab(tab));
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-5"
+      className={`fixed inset-0 z-50 flex ${
+        isFullscreen ? 'items-stretch justify-stretch sm:p-2.5 lg:p-3' : 'items-end sm:items-center justify-center sm:p-5'
+      }`}
       style={{ backgroundColor: 'var(--clavion-overlay)' }}
       role="dialog"
       aria-modal="true"
@@ -1060,118 +1156,153 @@ export function WorkbenchModal({
     >
       <div
         style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
-        className="w-full max-w-5xl rounded-t-3xl sm:rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] overflow-hidden flex flex-col max-h-[92vh] sm:max-h-[88vh]"
+        className={`w-full border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] overflow-hidden flex flex-col ${
+          isFullscreen
+            ? 'h-full sm:rounded-2xl'
+            : 'max-w-6xl rounded-t-3xl sm:rounded-2xl h-[92vh] sm:h-[88vh]'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-5 sm:px-7 py-4 border-b border-[var(--clavion-border)] shrink-0">
+        {/* Single-Row Top Studio Header Bar (3 clean zones) */}
+        <header className="flex items-center justify-between gap-4 px-4 sm:px-6 h-14 border-b border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-[var(--clavion-accent-soft)] flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-[var(--clavion-accent-soft)] flex items-center justify-center shrink-0">
               <FlaskConical className="w-4 h-4 text-[var(--clavion-accent-ink)]" />
             </div>
-            <div className="min-w-0">
+            <div className="flex items-center gap-2 min-w-0 text-sm">
               <h2
                 id="workbench-title"
-                className="font-display text-lg font-semibold text-[var(--clavion-ink)] truncate"
+                className="font-semibold tracking-tight text-[var(--clavion-ink)] whitespace-nowrap shrink-0"
               >
-                Clavion Intelligence Lab
+                Clavion Studio
               </h2>
-              <p className="text-xs text-[var(--clavion-ink-muted)] truncate">
-                YouTube channel cloning, HyperFrames video studio, voiceover lab, free plugins &amp; research pipelines.
-              </p>
+              <span className="hidden sm:inline text-[var(--clavion-ink-subtle)] shrink-0" aria-hidden="true">
+                /
+              </span>
+              <span className="hidden md:inline text-xs font-medium text-[var(--clavion-ink-muted)] whitespace-nowrap shrink-0">
+                {activeGroupObj?.label}
+              </span>
+              <span className="hidden md:inline text-[var(--clavion-ink-subtle)] shrink-0" aria-hidden="true">
+                /
+              </span>
+              <span className="hidden sm:inline text-xs font-semibold text-[var(--clavion-ink)] truncate">
+                {activeTabMeta.label}
+              </span>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 rounded-xl text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] transition-colors cursor-pointer shrink-0"
-            aria-label="Close intelligence lab"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
 
-        <div className="px-5 sm:px-7 pt-3 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)] shrink-0 space-y-2.5">
-          {/* Row 1: 4 Clean Domain Groups */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsFullscreen((prev) => !prev)}
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:border-[var(--clavion-border-strong)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label={isFullscreen ? 'Switch to windowed view' : 'Expand to full screen'}
+              title={isFullscreen ? 'Compact window' : 'Full screen workspace'}
+            >
+              {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              <span>{isFullscreen ? 'Windowed' : 'Full Screen'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label="Close intelligence lab"
+            >
+              <X className="w-4 h-4" />
+              <span className="hidden sm:inline">Close</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Compact Horizontal Studio Navigation for Mobile & Tablet */}
+        <div className="lg:hidden px-4 py-2 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)] shrink-0">
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-            {LAB_GROUPS.map((grp) => {
-              const activeGroupId = getGroupForTab(tab);
-              const isGroupActive = activeGroupId === grp.id;
+            {studioItems.map((item) => {
+              const active = tab === item.id;
               return (
                 <button
-                  key={grp.id}
+                  key={item.id}
                   type="button"
                   onClick={() => {
-                    if (!grp.tabs.includes(tab)) {
-                      setTab(grp.tabs[0]);
-                      setError(null);
-                    }
+                    setTab(item.id);
+                    setError(null);
                   }}
-                  className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold tracking-wide transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
-                    isGroupActive
-                      ? 'border-[var(--clavion-accent)] bg-[var(--clavion-accent-soft)] text-[var(--clavion-ink)]'
-                      : 'border-transparent text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]'
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)] font-semibold'
+                      : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]'
                   }`}
                 >
-                  {grp.label}
+                  {item.icon}
+                  <span>{item.label}</span>
                 </button>
               );
             })}
           </div>
-
-          {/* Row 2: Active Group Studios */}
-          <div className="flex items-center gap-5 overflow-x-auto no-scrollbar">
-            {(
-              [
-                { id: 'frontier', label: 'Frontier Chain', icon: <Sparkles className="w-3.5 h-3.5" /> },
-                { id: 'plugins', label: 'Free Plugins', icon: <Plug className="w-3.5 h-3.5" /> },
-                { id: 'apex_core', label: '8-Pillar Core', icon: <Cpu className="w-3.5 h-3.5" /> },
-                { id: 'youtube', label: 'YouTube Cloner', icon: <Youtube className="w-3.5 h-3.5" /> },
-                { id: 'video_editor', label: 'AI Video Editor', icon: <Film className="w-3.5 h-3.5" /> },
-                { id: 'tts', label: 'Text to Speech', icon: <Volume2 className="w-3.5 h-3.5" /> },
-                { id: 'deep_research', label: 'Deep Research', icon: <Compass className="w-3.5 h-3.5" /> },
-                { id: 'visual_studio', label: 'Visual Studio', icon: <Palette className="w-3.5 h-3.5" /> },
-                { id: 'agents', label: 'Multi-Agent Team', icon: <Bot className="w-3.5 h-3.5" /> },
-                { id: 'vision_ui', label: 'UI-to-Code Vision', icon: <ImageIcon className="w-3.5 h-3.5" /> },
-                { id: 'structured', label: 'Structured Extractor', icon: <Table2 className="w-3.5 h-3.5" /> },
-                { id: 'decision', label: 'Decision Calibrator', icon: <Scale className="w-3.5 h-3.5" /> },
-                { id: 'podcast', label: 'Audio Overview', icon: <Headphones className="w-3.5 h-3.5" /> },
-              ] as const
-            )
-              .filter((item) => {
-                const activeGrp = LAB_GROUPS.find((g) => g.id === getGroupForTab(tab));
-                return activeGrp ? activeGrp.tabs.includes(item.id) : true;
-              })
-              .map((item) => {
-                const active = tab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    data-testid={`lab-tab-${item.id}`}
-                    onClick={() => {
-                      setTab(item.id);
-                      setError(null);
-                    }}
-                    className={`inline-flex items-center gap-1.5 pb-2.5 -mb-px text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      active
-                        ? 'text-[var(--clavion-ink)] border-[var(--clavion-accent)] font-semibold'
-                        : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] border-transparent'
-                    }`}
-                  >
-                    {item.icon}
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
-          </div>
         </div>
 
-        <div className="p-5 sm:p-7 space-y-5 overflow-y-auto flex-1">
-          {error && (
-            <div className="rounded-xl border border-[var(--clavion-error-border)] bg-[var(--clavion-error-bg)] px-3.5 py-2.5 text-xs text-[var(--clavion-error-ink)]">
-              {error}
-            </div>
-          )}
+        {/* Main 2-Zone Studio Body: Left Studio Rail + Spacious Main Canvas */}
+        <div className="flex flex-1 min-h-0 overflow-hidden">
+          <aside
+            aria-label="Studio tools navigation"
+            className="hidden lg:flex w-60 shrink-0 flex-col border-r border-[var(--clavion-border)] bg-[var(--clavion-rail)] overflow-y-auto p-3.5 space-y-5"
+          >
+            {LAB_GROUPS.map((grp) => (
+              <div key={grp.id} className="space-y-1">
+                <div className="px-2.5 pb-1 text-[11px] font-semibold text-[var(--clavion-ink-subtle)]">
+                  {grp.label}
+                </div>
+                <div className="space-y-0.5">
+                  {grp.tabs.map((tabId) => {
+                    const item = studioItems.find((s) => s.id === tabId);
+                    if (!item) return null;
+                    const active = tab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        data-testid={`lab-tab-${item.id}`}
+                        onClick={() => {
+                          setTab(item.id);
+                          setError(null);
+                        }}
+                        className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[12.5px] transition-colors whitespace-nowrap cursor-pointer border ${
+                          active
+                            ? 'bg-[var(--clavion-surface)] border-[var(--clavion-border)] text-[var(--clavion-ink)] font-semibold'
+                            : 'border-transparent text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] font-medium'
+                        }`}
+                      >
+                        <span className={active ? 'text-[var(--clavion-accent-ink)]' : 'text-[var(--clavion-ink-subtle)]'}>
+                          {item.icon}
+                        </span>
+                        <span className="truncate">{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </aside>
+
+          <main className="flex-1 min-w-0 overflow-y-auto bg-[var(--clavion-bg)]">
+            <div className="max-w-6xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
+              {/* Crisp Studio Section Heading */}
+              <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1.5 pb-4 border-b border-[var(--clavion-border)]">
+                <div>
+                  <h3 className="text-lg font-semibold tracking-tight text-[var(--clavion-ink)]">
+                    {activeTabMeta.label}
+                  </h3>
+                  <p className="text-xs text-[var(--clavion-ink-muted)] mt-0.5">
+                    {activeTabMeta.subtitle}
+                  </p>
+                </div>
+              </div>
+
+              {error && (
+                <div className="rounded-xl border border-[var(--clavion-error-border)] bg-[var(--clavion-error-bg)] px-4 py-3 text-xs text-[var(--clavion-error-ink)]">
+                  {error}
+                </div>
+              )}
 
           {tab === 'frontier' && (
             <FrontierPanel
@@ -1285,277 +1416,375 @@ export function WorkbenchModal({
             />
           )}
 
-          {tab === 'tts' && (
-            <div className="space-y-3.5" data-testid="tts-studio-panel">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-medium text-[var(--clavion-ink)]">
-                  Clavion Voice &amp; Speech Generator
-                </span>
-                <span className="text-[11px] text-[var(--clavion-ink-muted)] tabular-nums">
-                  {voicesLoading
-                    ? 'Loading voice catalog…'
-                    : `${voices.length.toLocaleString()} voices available (${filteredVoices.length.toLocaleString()} shown)`}
-                </span>
-              </div>
+          {tab === 'tts' && (() => {
+            const wordCount = ttsText.trim() ? ttsText.trim().split(/\s+/).length : 0;
+            const estMinutes = Math.max(1, Math.round(wordCount / 145));
+            const hasActiveVoiceFilter =
+              ttsSearch.trim().length > 0 || ttsLangFilter !== 'all' || ttsGenderFilter !== 'all';
 
-              {/* Voice filters: Search + Language + Gender */}
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                <div className="relative sm:col-span-5">
-                  <Search className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={ttsSearch}
-                    onChange={(e) => setTtsSearch(e.target.value)}
-                    placeholder="Search voice, language (bn-IN, en-US)…"
-                    aria-label="Filter voices"
-                    className="w-full pl-8 pr-2.5 py-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
-                  />
-                </div>
-                <select
-                  value={ttsLangFilter}
-                  onChange={(e) => setTtsLangFilter(e.target.value)}
-                  aria-label="Filter by language"
-                  className="sm:col-span-4 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-2.5 py-2 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
-                >
-                  <option value="all">All Languages ({voices.length})</option>
-                  <option value="signature">Signature Studio (Best)</option>
-                  {voiceLanguages.map((lang) => (
-                    <option key={lang} value={lang}>
-                      {formatLangLabel(lang)}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={ttsGenderFilter}
-                  onChange={(e) => setTtsGenderFilter(e.target.value)}
-                  aria-label="Filter by gender"
-                  className="sm:col-span-3 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-2.5 py-2 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
-                >
-                  <option value="all">All Genders</option>
-                  <option value="female">Female</option>
-                  <option value="male">Male</option>
-                </select>
-              </div>
+            return (
+              <div
+                className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
+                data-testid="tts-studio-panel"
+              >
+                {/* Left Production Desk (Script + Live Progress + Audio Output) */}
+                <div className="lg:col-span-7 space-y-4">
+                  <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 sm:p-5 space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--clavion-ink-muted)] tabular-nums">
+                        <span className="font-semibold text-[var(--clavion-ink)]">Script</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{wordCount.toLocaleString()} words</span>
+                        {wordCount > 0 && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>~{estMinutes} min audio</span>
+                          </>
+                        )}
+                        <span aria-hidden="true">·</span>
+                        <span>{ttsText.length.toLocaleString()} chars</span>
+                      </div>
 
-              {/* Voice select + Delivery format */}
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-                <div className="sm:col-span-8 space-y-1">
-                  <label
-                    htmlFor="tts-voice-select"
-                    className="block text-[11px] font-medium text-[var(--clavion-ink-muted)]"
-                  >
-                    Voice Actor / Persona
-                  </label>
-                  <select
-                    id="tts-voice-select"
-                    value={ttsVoice}
-                    onChange={(e) => setTtsVoice(e.target.value)}
-                    className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
-                  >
-                    {filteredVoices.length === 0 ? (
-                      <option value={ttsVoice}>No matching voices — clear search</option>
-                    ) : (
-                      filteredVoices.slice(0, 600).map((v) => (
-                        <option key={v.id} value={v.id}>
-                          {v.display_name}
-                          {v.language_code ? ` · ${v.language_code}` : ''}
-                          {v.gender ? ` · ${v.gender}` : ''}
-                          {v.accent ? ` (${v.accent})` : ''}
-                        </option>
-                      ))
-                    )}
-                  </select>
-                </div>
-
-                <div className="sm:col-span-4 space-y-1">
-                  <label
-                    htmlFor="tts-format-select"
-                    className="block text-[11px] font-medium text-[var(--clavion-ink-muted)]"
-                  >
-                    Download Format
-                  </label>
-                  <select
-                    id="tts-format-select"
-                    value={ttsFormat}
-                    onChange={(e) => setTtsFormat(e.target.value as 'mp3' | 'wav')}
-                    className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
-                  >
-                    <option value="mp3">MP3 (192kbps Audio)</option>
-                    <option value="wav">WAV (Lossless 24kHz)</option>
-                  </select>
-                </div>
-              </div>
-
-              {selectedTtsVoiceObj && (
-                <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-rail)] px-3 py-2 text-[11.5px] text-[var(--clavion-ink-muted)] flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <span className="font-semibold text-[var(--clavion-ink)]">
-                      {selectedTtsVoiceObj.display_name}
-                    </span>
-                    {selectedTtsVoiceObj.persona ? ` · ${selectedTtsVoiceObj.persona}` : ''}
-                    {selectedTtsVoiceObj.description ? ` — ${selectedTtsVoiceObj.description}` : ''}
-                  </div>
-                  <span className="text-[10.5px] font-mono-code text-[var(--clavion-ink-subtle)] shrink-0">
-                    {selectedTtsVoiceObj.id}
-                  </span>
-                </div>
-              )}
-
-              {/* Tone / Style direction */}
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-                <div className="sm:col-span-5 space-y-1">
-                  <label className="block text-[11px] font-medium text-[var(--clavion-ink-muted)]">
-                    Voice Tone Preset
-                  </label>
-                  <select
-                    value={ttsStylePreset}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
-                      setTtsStylePreset(nextId);
-                      const found = TTS_STYLE_PRESETS.find((p) => p.id === nextId);
-                      if (found) setTtsStyle(found.style);
-                    }}
-                    className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
-                  >
-                    {TTS_STYLE_PRESETS.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="sm:col-span-7 space-y-1">
-                  <label className="block text-[11px] font-medium text-[var(--clavion-ink-muted)]">
-                    Delivery Direction
-                  </label>
-                  <input
-                    type="text"
-                    value={ttsStyle}
-                    onChange={(e) => setTtsStyle(e.target.value)}
-                    maxLength={200}
-                    placeholder="e.g. Deep cinematic narrator, warm friendly tone…"
-                    className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
-                  />
-                </div>
-              </div>
-
-              {/* Script input */}
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                  <span className="font-medium text-[var(--clavion-ink-muted)]">
-                    Speech Script ({(ttsText.trim() ? ttsText.trim().split(/\s+/).length : 0).toLocaleString()} words ·{' '}
-                    {ttsText.length.toLocaleString()} chars · Unlimited)
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setTtsText(
-                          'Welcome to Clavion AI — The Unknown. Where human curiosity meets supernatural intelligence.',
-                        )
-                      }
-                      className="text-[var(--clavion-accent-ink)] hover:underline cursor-pointer"
-                    >
-                      English sample
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTtsLangFilter('bn-IN');
-                        setTtsText(
-                          'স্বাগতম ক্লাভিওন এআই স্টুডিওতে। আপনার যেকোনো বাংলা বা ইংরেজি লেখা মুহূর্তেই বাস্তবসম্মত কণ্ঠে রূপান্তর করুন এবং এমপিথ্রি ডাউনলোড করুন।',
-                        );
-                      }}
-                      className="text-[var(--clavion-accent-ink)] hover:underline cursor-pointer"
-                    >
-                      বাংলা স্যাম্পল
-                    </button>
-                  </div>
-                </div>
-                <textarea
-                  value={ttsText}
-                  onChange={(e) => setTtsText(e.target.value)}
-                  rows={5}
-                  placeholder="Write or paste unlimited English, বাংলা, or multilingual text (10,000+ words supported with automatic seamless chunking) to convert into natural speech and download as MP3..."
-                  className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-3 text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
-                />
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                {ttsLoading && ttsProgress ? (
-                  <div className="flex-1 min-w-[200px] space-y-1">
-                    <div className="flex items-center justify-between text-[11px] text-[var(--clavion-ink-muted)]">
-                      <span className="truncate">{ttsProgress.stage}</span>
-                      <span className="font-mono shrink-0 ml-2">{ttsProgress.percent}%</span>
+                      <div className="flex items-center gap-3 text-xs">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setTtsText(
+                              'Welcome to Clavion Studio. Where human curiosity meets crisp, expressive studio narration.',
+                            )
+                          }
+                          className="text-[var(--clavion-accent-ink)] hover:underline cursor-pointer whitespace-nowrap"
+                        >
+                          English sample
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTtsLangFilter('bn-IN');
+                            setTtsText(
+                              'স্বাগতম ক্লাভিওন স্টুডিওতে। আপনার যেকোনো বাংলা বা ইংরেজি লেখা মুহূর্তেই বাস্তবসম্মত কণ্ঠে রূপান্তর করুন এবং এমপিথ্রি ডাউনলোড করুন।',
+                            );
+                          }}
+                          className="text-[var(--clavion-accent-ink)] hover:underline cursor-pointer whitespace-nowrap"
+                        >
+                          বাংলা স্যাম্পল
+                        </button>
+                        {ttsText.length > 0 && !ttsLoading && (
+                          <button
+                            type="button"
+                            onClick={() => setTtsText('')}
+                            className="text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] cursor-pointer whitespace-nowrap"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <div className="h-1.5 w-full rounded-full bg-[var(--clavion-surface-subtle)] overflow-hidden">
-                      <div
-                        className="h-full bg-[var(--clavion-accent)] transition-all duration-300"
-                        style={{ width: `${ttsProgress.percent}%` }}
+
+                    <textarea
+                      value={ttsText}
+                      onChange={(e) => setTtsText(e.target.value)}
+                      rows={11}
+                      placeholder="Write or paste any length script — English, বাংলা, or multilingual (10,000+ words supported with automatic chapter chunking and seamless MP3/WAV stitching)…"
+                      className="w-full min-h-[240px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] p-3.5 text-[13px] leading-relaxed text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)] resize-y"
+                    />
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                      {ttsLoading && ttsProgress ? (
+                        <div className="flex-1 min-w-[200px] space-y-1.5">
+                          <div className="flex items-center justify-between text-xs text-[var(--clavion-ink-muted)] tabular-nums">
+                            <span className="truncate">{ttsProgress.stage}</span>
+                            <span className="font-mono-code font-medium shrink-0 ml-2">
+                              {ttsProgress.percent}%
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full rounded-full bg-[var(--clavion-surface-subtle)] overflow-hidden">
+                            <div
+                              className="h-full bg-[var(--clavion-accent)] transition-all duration-300"
+                              style={{ width: `${ttsProgress.percent}%` }}
+                            />
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="text-[11px] text-[var(--clavion-ink-subtle)]">
+                          Unlimited length · Seamless multi-segment stitching
+                        </span>
+                      )}
+
+                      <div className="flex items-center gap-2 ml-auto">
+                        {ttsLoading && (
+                          <button
+                            type="button"
+                            onClick={cancelTextToSpeech}
+                            className="px-3.5 py-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] cursor-pointer whitespace-nowrap"
+                          >
+                            Cancel
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          data-testid="tts-generate-btn"
+                          disabled={ttsLoading || !ttsText.trim()}
+                          onClick={() => void runTextToSpeech()}
+                          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:opacity-50 text-[var(--clavion-accent-contrast)] text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors"
+                        >
+                          {ttsLoading ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Volume2 className="w-3.5 h-3.5" />
+                          )}
+                          <span>
+                            {ttsLoading
+                              ? ttsProgress && ttsProgress.total > 1
+                                ? `Part ${ttsProgress.completed}/${ttsProgress.total}…`
+                                : 'Synthesizing Speech…'
+                              : `Generate Speech (${ttsFormat.toUpperCase()})`}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {ttsResult && (
+                    <div
+                      data-testid="tts-result-card"
+                      className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 sm:p-5 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="text-xs font-semibold text-[var(--clavion-ink)] truncate">
+                            {ttsResult.voiceName}
+                          </div>
+                          <div className="text-[11px] text-[var(--clavion-ink-muted)] tabular-nums">
+                            Master Audio · {ttsResult.ext.toUpperCase()}
+                            {ttsResult.wordCount ? ` · ${ttsResult.wordCount.toLocaleString()} words` : ''}
+                          </div>
+                        </div>
+                        <a
+                          data-testid="tts-download-btn"
+                          href={ttsResult.src}
+                          download={`clavion-tts-${ttsResult.voiceName.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}.${ttsResult.ext}`}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--clavion-accent-soft)] text-xs font-semibold text-[var(--clavion-accent-ink)] hover:underline whitespace-nowrap shrink-0"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Download .{ttsResult.ext.toUpperCase()}</span>
+                        </a>
+                      </div>
+                      <audio controls src={ttsResult.src} className="w-full h-10" />
+                    </div>
+                  )}
+                </div>
+
+                {/* Right Casting & Delivery Panel */}
+                <div className="lg:col-span-5 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 sm:p-5 space-y-4">
+                  <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--clavion-border)]">
+                    <span className="text-xs font-semibold text-[var(--clavion-ink)]">
+                      Voice Casting &amp; Delivery
+                    </span>
+                    <span className="text-[11px] text-[var(--clavion-ink-muted)] tabular-nums">
+                      {voicesLoading
+                        ? 'Loading…'
+                        : `${filteredVoices.length.toLocaleString()} / ${voices.length.toLocaleString()} voices`}
+                    </span>
+                  </div>
+
+                  {/* Search + Clear */}
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={ttsSearch}
+                      onChange={(e) => setTtsSearch(e.target.value)}
+                      placeholder="Search voice actor or language (bn-IN, en-US)…"
+                      aria-label="Filter voices"
+                      className="w-full pl-8 pr-8 py-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                    />
+                    {ttsSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setTtsSearch('')}
+                        aria-label="Clear voice search"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Language + Gender Segmented Filter */}
+                  <div className="space-y-2.5">
+                    <select
+                      value={ttsLangFilter}
+                      onChange={(e) => setTtsLangFilter(e.target.value)}
+                      aria-label="Filter by language"
+                      className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] px-3 py-2 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                    >
+                      <option value="all">All Languages ({voices.length})</option>
+                      <option value="signature">Signature Studio (Best)</option>
+                      {voiceLanguages.map((lang) => (
+                        <option key={lang} value={lang}>
+                          {formatLangLabel(lang)}
+                        </option>
+                      ))}
+                    </select>
+
+                    <div
+                      role="group"
+                      aria-label="Filter by gender"
+                      className="grid grid-cols-3 gap-1 p-1 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)]"
+                    >
+                      {(
+                        [
+                          { id: 'all', label: 'All Voices' },
+                          { id: 'female', label: 'Female' },
+                          { id: 'male', label: 'Male' },
+                        ] as const
+                      ).map((g) => {
+                        const selected = ttsGenderFilter === g.id;
+                        return (
+                          <button
+                            key={g.id}
+                            type="button"
+                            onClick={() => setTtsGenderFilter(g.id)}
+                            className={`py-1.5 px-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                              selected
+                                ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)] font-semibold'
+                                : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)]'
+                            }`}
+                          >
+                            {g.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Voice Actor Select */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label
+                        htmlFor="tts-voice-select"
+                        className="text-[11px] font-medium text-[var(--clavion-ink-muted)]"
+                      >
+                        Voice Actor
+                      </label>
+                      {hasActiveVoiceFilter && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTtsSearch('');
+                            setTtsLangFilter('all');
+                            setTtsGenderFilter('all');
+                          }}
+                          className="text-[11px] text-[var(--clavion-accent-ink)] hover:underline cursor-pointer"
+                        >
+                          Reset filters
+                        </button>
+                      )}
+                    </div>
+                    <select
+                      id="tts-voice-select"
+                      value={ttsVoice}
+                      onChange={(e) => setTtsVoice(e.target.value)}
+                      className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] px-3 py-2 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                    >
+                      {filteredVoices.length === 0 ? (
+                        <option value={ttsVoice}>No matching voices — reset filters</option>
+                      ) : (
+                        filteredVoices.slice(0, 600).map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.display_name}
+                            {v.language_code ? ` · ${v.language_code}` : ''}
+                            {v.gender ? ` · ${v.gender}` : ''}
+                            {v.accent ? ` (${v.accent})` : ''}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  </div>
+
+                  {/* Selected Voice Persona Spotlight */}
+                  {selectedTtsVoiceObj && (
+                    <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-rail)] p-3 space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-[var(--clavion-ink)]">
+                          {selectedTtsVoiceObj.display_name}
+                        </span>
+                        <span className="text-[11px] font-mono-code text-[var(--clavion-ink-subtle)]">
+                          {selectedTtsVoiceObj.id}
+                        </span>
+                      </div>
+                      {(selectedTtsVoiceObj.persona || selectedTtsVoiceObj.description) && (
+                        <p className="text-[11.5px] leading-relaxed text-[var(--clavion-ink-muted)]">
+                          {selectedTtsVoiceObj.persona ? `${selectedTtsVoiceObj.persona} — ` : ''}
+                          {selectedTtsVoiceObj.description || ''}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Output Format + Tone Preset + Delivery Direction */}
+                  <div className="pt-2 border-t border-[var(--clavion-border)] space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="tts-format-select"
+                          className="block text-[11px] font-medium text-[var(--clavion-ink-muted)]"
+                        >
+                          Export Format
+                        </label>
+                        <select
+                          id="tts-format-select"
+                          value={ttsFormat}
+                          onChange={(e) => setTtsFormat(e.target.value as 'mp3' | 'wav')}
+                          className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] px-3 py-2 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                        >
+                          <option value="mp3">MP3 (192kbps Audio)</option>
+                          <option value="wav">WAV (Lossless 24kHz)</option>
+                        </select>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-medium text-[var(--clavion-ink-muted)]">
+                          Tone Preset
+                        </label>
+                        <select
+                          value={ttsStylePreset}
+                          onChange={(e) => {
+                            const nextId = e.target.value;
+                            setTtsStylePreset(nextId);
+                            const found = TTS_STYLE_PRESETS.find((p) => p.id === nextId);
+                            if (found) setTtsStyle(found.style);
+                          }}
+                          className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] px-3 py-2 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                        >
+                          {TTS_STYLE_PRESETS.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-[var(--clavion-ink-muted)]">
+                        Delivery Direction
+                      </label>
+                      <input
+                        type="text"
+                        value={ttsStyle}
+                        onChange={(e) => setTtsStyle(e.target.value)}
+                        maxLength={200}
+                        placeholder="e.g. Deep cinematic narrator, warm friendly tone…"
+                        className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] px-3 py-2 text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
                       />
                     </div>
                   </div>
-                ) : (
-                  <div />
-                )}
-
-                <div className="flex items-center gap-2">
-                  {ttsLoading && (
-                    <button
-                      type="button"
-                      onClick={cancelTextToSpeech}
-                      className="px-3 py-2 rounded-xl border border-[var(--clavion-border)] text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    data-testid="tts-generate-btn"
-                    disabled={ttsLoading || !ttsText.trim()}
-                    onClick={() => void runTextToSpeech()}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:opacity-50 text-[var(--clavion-accent-contrast)] text-xs font-medium cursor-pointer"
-                  >
-                    {ttsLoading ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Volume2 className="w-3.5 h-3.5" />
-                    )}
-                    <span>
-                      {ttsLoading
-                        ? ttsProgress && ttsProgress.total > 1
-                          ? `Part ${ttsProgress.completed}/${ttsProgress.total}…`
-                          : 'Synthesizing Speech…'
-                        : `Generate Speech (${ttsFormat.toUpperCase()})`}
-                    </span>
-                  </button>
                 </div>
               </div>
-
-              {ttsResult && (
-                <div
-                  data-testid="tts-result-card"
-                  className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-3"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-[var(--clavion-ink)]">
-                      Generated Audio · {ttsResult.voiceName} ({ttsResult.ext.toUpperCase()})
-                    </span>
-                    <a
-                      data-testid="tts-download-btn"
-                      href={ttsResult.src}
-                      download={`clavion-tts-${ttsResult.voiceName.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}.${ttsResult.ext}`}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--clavion-accent-soft)] text-xs font-semibold text-[var(--clavion-accent-ink)] hover:underline"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>Download .{ttsResult.ext.toUpperCase()}</span>
-                    </a>
-                  </div>
-                  <audio controls src={ttsResult.src} className="w-full h-10" />
-                </div>
-              )}
-            </div>
-          )}
+            );
+          })()}
 
           {tab === 'deep_research' && (
             <div className="space-y-3">
@@ -1972,239 +2201,278 @@ export function WorkbenchModal({
           )}
 
           {tab === 'structured' && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="text-xs font-medium text-[var(--clavion-ink-muted)]">
-                  Extraction Schema
-                </label>
-                <select
-                  value={structPreset}
-                  onChange={(e) => setStructPreset(e.target.value as StructuredPreset)}
-                  className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-1.5 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
-                >
-                  <option value="action_plan">Action Plan &amp; Risks</option>
-                  <option value="decision_matrix">Pros / Cons Decision Matrix</option>
-                  <option value="data_table">Structured Data Table</option>
-                  <option value="code_audit">Code Security &amp; Quality Audit</option>
-                </select>
-              </div>
-
-              <textarea
-                value={structInput}
-                onChange={(e) => setStructInput(e.target.value)}
-                rows={4}
-                placeholder="Paste raw notes, meeting transcript, code snippet, or include a webpage URL (https://...) to extract structured JSON..."
-                className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-3 text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
-              />
-
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  disabled={structLoading || !structInput.trim()}
-                  onClick={() => void runStructuredExtract()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:opacity-50 text-[var(--clavion-accent-contrast)] text-xs font-medium cursor-pointer"
-                >
-                  {structLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{structLoading ? 'Extracting…' : 'Extract Structured JSON'}</span>
-                </button>
-              </div>
-
-              {structResult && (
-                <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-rail)] overflow-hidden">
-                  <div className="flex items-center justify-between px-3.5 py-2 border-b border-[var(--clavion-border)] text-xs">
-                    <span className="font-medium text-[var(--clavion-ink)]">
-                      Structured Output ({structPreset})
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void navigator.clipboard.writeText(JSON.stringify(structResult, null, 2));
-                        setStructCopied(true);
-                        setTimeout(() => setStructCopied(false), 1600);
-                      }}
-                      className="inline-flex items-center gap-1 text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] cursor-pointer"
-                    >
-                      {structCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                      <span>{structCopied ? 'Copied JSON' : 'Copy JSON'}</span>
-                    </button>
-                  </div>
-                  <pre className="p-3.5 text-xs font-mono-code text-[var(--clavion-ink)] overflow-x-auto max-h-60">
-                    {JSON.stringify(structResult, null, 2)}
-                  </pre>
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <div className="lg:col-span-6 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 sm:p-5 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-[var(--clavion-ink)]">
+                    Extraction Schema
+                  </label>
+                  <select
+                    value={structPreset}
+                    onChange={(e) => setStructPreset(e.target.value as StructuredPreset)}
+                    className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] px-3 py-1.5 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                  >
+                    <option value="action_plan">Action Plan &amp; Risks</option>
+                    <option value="decision_matrix">Pros / Cons Decision Matrix</option>
+                    <option value="data_table">Structured Data Table</option>
+                    <option value="code_audit">Code Security &amp; Quality Audit</option>
+                  </select>
                 </div>
-              )}
+
+                <textarea
+                  value={structInput}
+                  onChange={(e) => setStructInput(e.target.value)}
+                  rows={10}
+                  placeholder="Paste raw notes, meeting transcript, code snippet, or include a webpage URL (https://...) to extract structured JSON…"
+                  className="w-full min-h-[220px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] p-3.5 text-xs leading-relaxed text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                />
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={structLoading || !structInput.trim()}
+                    onClick={() => void runStructuredExtract()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:opacity-50 text-[var(--clavion-accent-contrast)] text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    {structLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>{structLoading ? 'Extracting…' : 'Extract Structured JSON'}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="lg:col-span-6">
+                {structResult ? (
+                  <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] overflow-hidden">
+                    <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--clavion-border)] text-xs">
+                      <span className="font-semibold text-[var(--clavion-ink)]">
+                        Structured Output · {structPreset}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(JSON.stringify(structResult, null, 2));
+                          setStructCopied(true);
+                          setTimeout(() => setStructCopied(false), 1600);
+                        }}
+                        className="inline-flex items-center gap-1 text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] cursor-pointer"
+                      >
+                        {structCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{structCopied ? 'Copied JSON' : 'Copy JSON'}</span>
+                      </button>
+                    </div>
+                    <pre className="p-4 text-xs font-mono-code text-[var(--clavion-ink)] overflow-x-auto max-h-[420px]">
+                      {JSON.stringify(structResult, null, 2)}
+                    </pre>
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-dashed border-[var(--clavion-border-strong)] bg-[var(--clavion-surface)] p-8 text-center space-y-1.5">
+                    <div className="text-xs font-semibold text-[var(--clavion-ink)]">
+                      Structured JSON Inspector
+                    </div>
+                    <p className="text-xs text-[var(--clavion-ink-muted)] leading-relaxed">
+                      Schema-validated output will appear here once extracted.
+                    </p>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
           {tab === 'decision' && (
-            <div className="space-y-3">
-              <textarea
-                value={decInput}
-                onChange={(e) => setDecInput(e.target.value)}
-                rows={3}
-                placeholder="Paste context, proposal, policy text, or customer scenario to evaluate..."
-                className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-3 text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
-              />
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <input
-                  type="text"
-                  value={decQuestion}
-                  onChange={(e) => setDecQuestion(e.target.value)}
-                  placeholder="Evaluation question..."
-                  className="sm:col-span-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <div className="lg:col-span-6 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 sm:p-5 space-y-3.5">
+                <textarea
+                  value={decInput}
+                  onChange={(e) => setDecInput(e.target.value)}
+                  rows={7}
+                  placeholder="Paste context, proposal, policy text, or customer scenario to evaluate…"
+                  className="w-full min-h-[160px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] p-3.5 text-xs leading-relaxed text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
                 />
-                <select
-                  value={decType}
-                  onChange={(e) => setDecType(e.target.value as DecisionQuestionType)}
-                  className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
-                >
-                  <option value="noul">Yes / No Probability</option>
-                  <option value="choice">Pick Best Option</option>
-                  <option value="score">Ordered Rubric Score</option>
-                </select>
-              </div>
 
-              {decType === 'choice' && (
-                <input
-                  type="text"
-                  value={decOptionsRaw}
-                  onChange={(e) => setDecOptionsRaw(e.target.value)}
-                  placeholder="Comma-separated options (e.g. Approve, Escalate, Reject)"
-                  className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
-                />
-              )}
-
-              {decType === 'score' && (
-                <input
-                  type="text"
-                  value={decRubricRaw}
-                  onChange={(e) => setDecRubricRaw(e.target.value)}
-                  placeholder="Comma-separated rubric levels (lowest to highest)"
-                  className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
-                />
-              )}
-
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  disabled={decLoading || !decInput.trim() || !decQuestion.trim()}
-                  onClick={() => void runDecisionAnalysis()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:opacity-50 text-[var(--clavion-accent-contrast)] text-xs font-medium cursor-pointer"
-                >
-                  {decLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{decLoading ? 'Calibrating…' : 'Run Calibrated Evaluation'}</span>
-                </button>
-              </div>
-
-              {decResult && (
-                <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-2 text-xs">
-                  <div className="font-semibold text-[var(--clavion-ink)]">
-                    Calibrated Decision Output (gemini-decision-2)
-                  </div>
-                  <pre className="font-mono-code text-[var(--clavion-ink-muted)] overflow-x-auto">
-                    {JSON.stringify(decResult, null, 2)}
-                  </pre>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <input
+                    type="text"
+                    value={decQuestion}
+                    onChange={(e) => setDecQuestion(e.target.value)}
+                    placeholder="Evaluation question…"
+                    className="sm:col-span-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] px-3 py-2 text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                  />
+                  <select
+                    value={decType}
+                    onChange={(e) => setDecType(e.target.value as DecisionQuestionType)}
+                    className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] px-3 py-2 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                  >
+                    <option value="noul">Yes / No Probability</option>
+                    <option value="choice">Pick Best Option</option>
+                    <option value="score">Ordered Rubric Score</option>
+                  </select>
                 </div>
-              )}
+
+                {decType === 'choice' && (
+                  <input
+                    type="text"
+                    value={decOptionsRaw}
+                    onChange={(e) => setDecOptionsRaw(e.target.value)}
+                    placeholder="Comma-separated options (e.g. Approve, Escalate, Reject)"
+                    className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] px-3 py-2 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                  />
+                )}
+
+                {decType === 'score' && (
+                  <input
+                    type="text"
+                    value={decRubricRaw}
+                    onChange={(e) => setDecRubricRaw(e.target.value)}
+                    placeholder="Comma-separated rubric levels (lowest to highest)"
+                    className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] px-3 py-2 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                  />
+                )}
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={decLoading || !decInput.trim() || !decQuestion.trim()}
+                    onClick={() => void runDecisionAnalysis()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:opacity-50 text-[var(--clavion-accent-contrast)] text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    {decLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>{decLoading ? 'Calibrating…' : 'Run Calibrated Evaluation'}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="lg:col-span-6">
+                {decResult ? (
+                  <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 sm:p-5 space-y-2.5 text-xs">
+                    <div className="font-semibold text-[var(--clavion-ink)]">
+                      Calibrated Decision Output (gemini-decision-2)
+                    </div>
+                    <pre className="font-mono-code text-[var(--clavion-ink-muted)] overflow-x-auto max-h-[380px]">
+                      {JSON.stringify(decResult, null, 2)}
+                    </pre>
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-dashed border-[var(--clavion-border-strong)] bg-[var(--clavion-surface)] p-8 text-center space-y-1.5">
+                    <div className="text-xs font-semibold text-[var(--clavion-ink)]">
+                      Calibrated Decision Breakdown
+                    </div>
+                    <p className="text-xs text-[var(--clavion-ink-muted)] leading-relaxed">
+                      Probability weights and rubric scoring appear here once evaluated.
+                    </p>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
           {tab === 'podcast' && (
-            <div className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div className="space-y-1">
-                  <label className="text-[11.5px] font-medium text-[var(--clavion-ink-muted)]">
-                    Host Alex Voice ({voices.length})
-                  </label>
-                  <select
-                    value={podHostVoice}
-                    onChange={(e) => setPodHostVoice(e.target.value)}
-                    className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 text-xs text-[var(--clavion-ink)]"
-                  >
-                    {voices.slice(0, 300).map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.display_name}
-                        {v.language_code ? ` · ${v.language_code}` : ''}
-                        {v.gender ? ` · ${v.gender}` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[11.5px] font-medium text-[var(--clavion-ink-muted)]">
-                    Co-Host Sam Voice ({voices.length})
-                  </label>
-                  <select
-                    value={podCoHostVoice}
-                    onChange={(e) => setPodCoHostVoice(e.target.value)}
-                    className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 text-xs text-[var(--clavion-ink)]"
-                  >
-                    {voices.slice(0, 300).map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.display_name}
-                        {v.language_code ? ` · ${v.language_code}` : ''}
-                        {v.gender ? ` · ${v.gender}` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <textarea
-                value={podSource}
-                onChange={(e) => setPodSource(e.target.value)}
-                rows={4}
-                placeholder="Paste any article, research brief, or study notes to turn into a 2-speaker conversational podcast overview..."
-                className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-3 text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
-              />
-
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  disabled={podLoading || !podSource.trim()}
-                  onClick={() => void runPodcastOverview()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:opacity-50 text-[var(--clavion-accent-contrast)] text-xs font-medium cursor-pointer"
-                >
-                  {podLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{podLoading ? 'Synthesizing Hosts…' : 'Generate 2-Host Audio Overview (MP3)'}</span>
-                </button>
-              </div>
-
-              {podAudio && (
-                <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-[var(--clavion-ink)]">
-                      Audio Overview Ready ({podAudio.ext.toUpperCase()})
-                    </span>
-                    <a
-                      href={podAudio.src}
-                      download={`clavion-audio-overview.${podAudio.ext}`}
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[var(--clavion-accent-soft)] text-xs font-semibold text-[var(--clavion-accent-ink)] hover:underline"
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <div className="lg:col-span-7 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 sm:p-5 space-y-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium text-[var(--clavion-ink-muted)]">
+                      Host Alex Voice ({voices.length})
+                    </label>
+                    <select
+                      value={podHostVoice}
+                      onChange={(e) => setPodHostVoice(e.target.value)}
+                      className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] px-3 py-2 text-xs text-[var(--clavion-ink)]"
                     >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>Download .{podAudio.ext.toUpperCase()}</span>
-                    </a>
-                  </div>
-                  <audio
-                    controls
-                    src={podAudio.src}
-                    className="w-full h-9"
-                  />
-                  {podScript.length > 0 && (
-                    <div className="space-y-1.5 pt-2 border-t border-[var(--clavion-border)] max-h-40 overflow-y-auto">
-                      {podScript.map((turn, idx) => (
-                        <div key={idx} className="text-xs text-[var(--clavion-ink-muted)] leading-relaxed">
-                          <span className="font-semibold text-[var(--clavion-ink)] mr-1.5">
-                            {turn.speaker}:
-                          </span>
-                          <span>{turn.line}</span>
-                        </div>
+                      {voices.slice(0, 300).map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.display_name}
+                          {v.language_code ? ` · ${v.language_code}` : ''}
+                          {v.gender ? ` · ${v.gender}` : ''}
+                        </option>
                       ))}
-                    </div>
-                  )}
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium text-[var(--clavion-ink-muted)]">
+                      Co-Host Sam Voice ({voices.length})
+                    </label>
+                    <select
+                      value={podCoHostVoice}
+                      onChange={(e) => setPodCoHostVoice(e.target.value)}
+                      className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] px-3 py-2 text-xs text-[var(--clavion-ink)]"
+                    >
+                      {voices.slice(0, 300).map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.display_name}
+                          {v.language_code ? ` · ${v.language_code}` : ''}
+                          {v.gender ? ` · ${v.gender}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
-              )}
+
+                <textarea
+                  value={podSource}
+                  onChange={(e) => setPodSource(e.target.value)}
+                  rows={8}
+                  placeholder="Paste any article, research brief, or study notes to turn into a 2-speaker conversational podcast overview…"
+                  className="w-full min-h-[190px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] p-3.5 text-xs leading-relaxed text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                />
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={podLoading || !podSource.trim()}
+                    onClick={() => void runPodcastOverview()}
+                    className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:opacity-50 text-[var(--clavion-accent-contrast)] text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    {podLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>{podLoading ? 'Synthesizing Hosts…' : 'Generate 2-Host Audio Overview (MP3)'}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="lg:col-span-5">
+                {podAudio ? (
+                  <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 sm:p-5 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[var(--clavion-ink)]">
+                        Audio Overview Ready ({podAudio.ext.toUpperCase()})
+                      </span>
+                      <a
+                        href={podAudio.src}
+                        download={`clavion-audio-overview.${podAudio.ext}`}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--clavion-accent-soft)] text-xs font-semibold text-[var(--clavion-accent-ink)] hover:underline whitespace-nowrap"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Download .{podAudio.ext.toUpperCase()}</span>
+                      </a>
+                    </div>
+                    <audio
+                      controls
+                      src={podAudio.src}
+                      className="w-full h-10"
+                    />
+                    {podScript.length > 0 && (
+                      <div className="space-y-2 pt-3 border-t border-[var(--clavion-border)] max-h-64 overflow-y-auto">
+                        {podScript.map((turn, idx) => (
+                          <div key={idx} className="text-xs text-[var(--clavion-ink-muted)] leading-relaxed">
+                            <span className="font-semibold text-[var(--clavion-ink)] mr-1.5">
+                              {turn.speaker}:
+                            </span>
+                            <span>{turn.line}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-dashed border-[var(--clavion-border-strong)] bg-[var(--clavion-surface)] p-8 text-center space-y-1.5">
+                    <div className="text-xs font-semibold text-[var(--clavion-ink)]">
+                      Two-Host Broadcast Output
+                    </div>
+                    <p className="text-xs text-[var(--clavion-ink-muted)] leading-relaxed">
+                      Generated MP3 dialogue &amp; transcript between Alex and Sam will appear here.
+                    </p>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -2388,6 +2656,8 @@ export function WorkbenchModal({
               )}
             </div>
           )}
+            </div>
+          </main>
         </div>
       </div>
     </div>
