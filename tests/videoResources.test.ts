@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import JSZip from 'jszip';
 import { FFMPEG_RECIPES } from '../src/data/ffmpegRecipes.ts';
 import { FREE_VIDEO_RESOURCES, VIDEO_RESOURCE_CATEGORIES } from '../src/data/videoResources.ts';
 import {
@@ -8,6 +9,14 @@ import {
   formatTimecode,
   generateSubtitleCues,
 } from '../src/lib/subtitleTools.ts';
+import {
+  alignCuesToTotalDuration,
+  buildProductionBundleZip,
+  buildUnifiedFfmpegMasteringScript,
+  buildUnifiedTimeline,
+  resolveCanvasCssFilter,
+  resolveVideoDimensions,
+} from '../src/lib/videoRenderEngine.ts';
 
 describe('Video Editing Resources, FFmpeg Recipes & Subtitle Tools', () => {
   it('contains unique, verified HTTPS video editing resources across every category', () => {
@@ -79,5 +88,83 @@ describe('Video Editing Resources, FFmpeg Recipes & Subtitle Tools', () => {
     const vtt = formatAsVtt(cues);
     assert.ok(vtt.startsWith('WEBVTT\n\n'));
     assert.match(vtt, /\d{2}:\d{2}:\d{2}\.\d{3} --> \d{2}:\d{2}:\d{2}\.\d{3}/);
+  });
+
+  it('resolves unified video dimensions, LUT filters, synced audio timeline, FFmpeg script & full ZIP bundle', async () => {
+    assert.deepEqual(resolveVideoDimensions('9:16 (Shorts / Reels / TikTok)'), {
+      width: 720,
+      height: 1280,
+    });
+    assert.deepEqual(resolveVideoDimensions('1:1 (Square Post)'), { width: 1080, height: 1080 });
+    assert.deepEqual(resolveVideoDimensions('16:9 (YouTube)'), { width: 1280, height: 720 });
+    assert.ok(resolveCanvasCssFilter('mono-clean').includes('grayscale(1)'));
+
+    const project = {
+      projectTitle: 'Unified Blender Test',
+      totalEstimatedDuration: '00:10',
+      aspectRatio: '16:9 (YouTube)',
+      styleVibe: 'Cinematic Obsidian',
+      audioDuckingNote: 'Music ducked to -16dB',
+      scenes: [
+        {
+          sceneNumber: 1,
+          timecode: '00:00 - 00:05',
+          assetType: 'image' as const,
+          assetName: 's1.jpg',
+          scriptSnippet: 'First scene',
+          voiceoverCue: 'Narrate clearly',
+          selectedTransition: 'Zoom Punch',
+          selectedEffect: 'Ken Burns',
+          colorGrade: 'deep-contrast',
+          motionInstruction: 'Push in',
+        },
+        {
+          sceneNumber: 2,
+          timecode: '00:05 - 00:10',
+          assetType: 'image' as const,
+          assetName: 's2.jpg',
+          scriptSnippet: 'Second scene',
+          voiceoverCue: 'Wrap up',
+          selectedTransition: 'Light Leak',
+          selectedEffect: 'Vignette',
+          colorGrade: 'deep-contrast',
+          motionInstruction: 'Gentle pan',
+        },
+      ],
+      appliedFreeEffects: ['Deep Contrast'],
+      appliedTransitions: ['Zoom Punch'],
+      exportFormats: [],
+      renderedMarkdownScript: 'First scene. Second scene.',
+      generatedAtMs: Date.now(),
+    };
+
+    const timed = buildUnifiedTimeline(project, 20);
+    assert.equal(timed.scenes.length, 2);
+    assert.ok(Math.abs(timed.totalDurationSec - 20) < 0.2);
+
+    const aligned = alignCuesToTotalDuration(
+      [{ index: 1, startSec: 0, endSec: 15, text: 'Hello' }],
+      20,
+    );
+    assert.ok(aligned[0].endSec <= 20 && aligned[0].endSec > 15);
+
+    const masterSh = buildUnifiedFfmpegMasteringScript('final_video.webm', true, '9:16 (Shorts)');
+    assert.ok(masterSh.includes('1080:1920'));
+    assert.ok(masterSh.includes('captions.srt'));
+
+    const zipBlob = await buildProductionBundleZip({
+      project,
+      srtText: '1\n00:00:00,000 --> 00:00:02,000\nHello',
+      vttText: 'WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nHello',
+      hyperframesHtml: '<!doctype html><html></html>',
+      markdownEdl: '# Timeline',
+      ffmpegScript: masterSh,
+    });
+    const loadedZip = await JSZip.loadAsync(await zipBlob.arrayBuffer());
+    assert.ok(loadedZip.file('captions.srt'));
+    assert.ok(loadedZip.file('captions.vtt'));
+    assert.ok(loadedZip.file('hyperframes_film.html'));
+    assert.ok(loadedZip.file('master_with_ffmpeg.sh'));
+    assert.ok(loadedZip.file('project.json'));
   });
 });

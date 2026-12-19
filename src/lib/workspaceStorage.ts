@@ -45,6 +45,7 @@ export const MESSAGE_FEEDBACK_STORAGE_KEY = 'clavion_message_feedback_v1';
 
 export const ALLOWED_CLIENT_ENGINES = new Set<ClavionEngineId>([
   'auto',
+  'gemini-helium',
   'gemini-3.1-flash-lite',
   'gemini-3.5-flash-lite',
   'gemma-4-26b-a4b-it',

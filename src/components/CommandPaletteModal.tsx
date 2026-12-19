@@ -82,6 +82,7 @@ function renderHighlightedSnippet(text: string, query: string): ReactNode {
 
 const ENGINES: Array<{ id: ClavionEngineId; label: string; hint: string }> = [
   { id: 'auto', label: 'Clavion (Auto)', hint: 'Picks the best model for each message' },
+  { id: 'gemini-helium', label: 'Gemini Helium', hint: 'Fast Gemini 4 Flash with full thinking & tools' },
   { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite', hint: 'Fast, balanced thinking with tools' },
   { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', hint: 'Quick replies and summaries' },
   { id: 'gemma-4-26b-a4b-it', label: 'Gemma 4 26B', hint: 'Open-weights reasoning model' },

@@ -447,7 +447,7 @@ export async function cloneYouTubeChannelWithAi(
   let modelUsed: string = CLAVION_MODELS.primary;
 
   const response = await generateContentWithModelFallback(
-    CLAVION_FALLBACK_MODELS.primaryChain,
+    CLAVION_FALLBACK_MODELS.structuredChain,
     (model, attemptSignal) =>
       ai.models.generateContent({
         model,
@@ -672,7 +672,7 @@ export async function produceYouTubeVideoPackage(params: {
   let modelUsed: string = CLAVION_MODELS.primary;
 
   const response = await generateContentWithModelFallback(
-    CLAVION_FALLBACK_MODELS.primaryChain,
+    CLAVION_FALLBACK_MODELS.structuredChain,
     (model, attemptSignal) =>
       ai.models.generateContent({
         model,

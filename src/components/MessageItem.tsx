@@ -173,6 +173,12 @@ function MessageItemComponent({
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
+    if (!editing) {
+      setDraft(message.content);
+    }
+  }, [message.content, editing]);
+
+  useEffect(() => {
     if (!previewImage) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setPreviewImage(null);

@@ -23,6 +23,7 @@ import { authFetch } from '../lib/adminApi';
 import type {
   ArtifactItem,
   CitationItem,
+  ClavionEngineId,
   DecisionAuditResult,
   FrontierStreamEvent,
   FrontierThinkingDepth,
@@ -92,6 +93,14 @@ const THINKING_DEPTHS: Array<{ id: FrontierThinkingDepth; label: string }> = [
   { id: 'low', label: 'LOW' },
 ];
 
+const FRONTIER_ENGINES: Array<{ id: ClavionEngineId; label: string }> = [
+  { id: 'gemini-helium', label: 'Gemini Helium (Flash 4)' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
+  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite' },
+  { id: 'auto', label: 'Auto (Healthy First)' },
+];
+
 const FRONTIER_STARTERS: Array<{
   title: string;
   profile: FrontierToolProfile;
@@ -127,6 +136,7 @@ export function FrontierPanel({
   onSendPromptToChat,
 }: FrontierPanelProps) {
   const [prompt, setPrompt] = useState('');
+  const [selectedModel, setSelectedModel] = useState<ClavionEngineId>('gemini-helium');
   const [toolProfile, setToolProfile] = useState<FrontierToolProfile>('fusion');
   const [thinkingDepth, setThinkingDepth] = useState<FrontierThinkingDepth>('xhigh');
   const [turns, setTurns] = useState<FrontierTurn[]>([]);
@@ -183,6 +193,7 @@ export function FrontierPanel({
         signal: controller.signal,
         body: JSON.stringify({
           prompt: cleanPrompt,
+          preferredModel: selectedModel,
           previousInteractionId: activeInteractionId,
           toolProfile,
           thinkingDepth,
@@ -202,144 +213,154 @@ export function FrontierPanel({
       const decoder = new TextDecoder();
       let buffer = '';
 
+      const processLine = (rawLine: string) => {
+        const line = rawLine.trim();
+        if (!line.startsWith('data:')) return;
+        const jsonStr = line.slice(5).trim();
+        if (!jsonStr) return;
+
+        let evt: FrontierStreamEvent;
+        try {
+          evt = JSON.parse(jsonStr) as FrontierStreamEvent;
+        } catch {
+          return;
+        }
+
+        if (evt.type === 'round' && evt.round) {
+          setCurrentRound(evt.round);
+        } else if (evt.type === 'interaction_id' && evt.interactionId) {
+          setActiveInteractionId(evt.interactionId);
+          setTurns((prev) =>
+            prev.map((t) =>
+              t.id === turnId
+                ? {
+                    ...t,
+                    interactionId: evt.interactionId,
+                    modelUsed: evt.modelUsed || t.modelUsed,
+                  }
+                : t,
+            ),
+          );
+        } else if (evt.type === 'thought_delta' && evt.text) {
+          setTurns((prev) =>
+            prev.map((t) =>
+              t.id === turnId ? { ...t, thoughtSummary: t.thoughtSummary + evt.text } : t,
+            ),
+          );
+        } else if (evt.type === 'text_delta' && evt.text) {
+          setTurns((prev) =>
+            prev.map((t) => (t.id === turnId ? { ...t, answer: t.answer + evt.text } : t)),
+          );
+        } else if (evt.type === 'tool_call' && evt.name) {
+          const summary =
+            evt.summary ||
+            (evt.args ? JSON.stringify(evt.args).slice(0, 120) : 'Executing tool');
+          setTurns((prev) =>
+            prev.map((t) =>
+              t.id === turnId
+                ? { ...t, toolLogs: [...t.toolLogs, { name: evt.name!, summary }] }
+                : t,
+            ),
+          );
+        } else if (evt.type === 'tool_result' && evt.name) {
+          setTurns((prev) =>
+            prev.map((t) => {
+              if (t.id !== turnId) return t;
+              const logs = [...t.toolLogs];
+              const idx = logs.findLastIndex((l) => l.name === evt.name);
+              if (idx >= 0 && evt.summary) {
+                logs[idx] = { ...logs[idx], summary: evt.summary };
+              }
+              return { ...t, toolLogs: logs };
+            }),
+          );
+        } else if (evt.type === 'code_exec_call' && evt.code) {
+          setTurns((prev) =>
+            prev.map((t) => {
+              if (t.id !== turnId) return t;
+              const execs = [...t.codeExecs];
+              if (execs.length > 0 && !execs[execs.length - 1].output) {
+                execs[execs.length - 1] = {
+                  ...execs[execs.length - 1],
+                  language: evt.language || 'PYTHON',
+                  code: evt.code!,
+                };
+              } else {
+                execs.push({
+                  language: evt.language || 'PYTHON',
+                  code: evt.code!,
+                });
+              }
+              return { ...t, codeExecs: execs };
+            }),
+          );
+        } else if (evt.type === 'code_exec_result' && evt.text) {
+          setTurns((prev) =>
+            prev.map((t) => {
+              if (t.id !== turnId) return t;
+              const execs = [...t.codeExecs];
+              if (execs.length > 0) {
+                execs[execs.length - 1] = {
+                  ...execs[execs.length - 1],
+                  outcome: evt.outcome,
+                  output: evt.text,
+                };
+              } else {
+                execs.push({
+                  language: 'PYTHON',
+                  code: '',
+                  outcome: evt.outcome,
+                  output: evt.text,
+                });
+              }
+              return { ...t, codeExecs: execs };
+            }),
+          );
+        } else if (evt.type === 'citations' && evt.citations) {
+          setTurns((prev) =>
+            prev.map((t) => (t.id === turnId ? { ...t, citations: evt.citations! } : t)),
+          );
+        } else if (evt.type === 'usage' && evt.usage) {
+          setTurns((prev) =>
+            prev.map((t) => (t.id === turnId ? { ...t, usage: evt.usage } : t)),
+          );
+        } else if (evt.type === 'done') {
+          if (evt.interactionId) setActiveInteractionId(evt.interactionId);
+          setTurns((prev) =>
+            prev.map((t) =>
+              t.id === turnId
+                ? {
+                    ...t,
+                    interactionId: evt.interactionId || t.interactionId,
+                    modelUsed: evt.modelUsed || t.modelUsed,
+                    citations: evt.citations?.length ? evt.citations : t.citations,
+                    usage: evt.usage || t.usage,
+                  }
+                : t,
+            ),
+          );
+        } else if (evt.type === 'error' && evt.error) {
+          setTurns((prev) =>
+            prev.map((t) => (t.id === turnId ? { ...t, error: evt.error } : t)),
+          );
+        }
+      };
+
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split('\n');
         buffer = lines.pop() ?? '';
-
         for (const rawLine of lines) {
-          const line = rawLine.trim();
-          if (!line.startsWith('data:')) continue;
-          const jsonStr = line.slice(5).trim();
-          if (!jsonStr) continue;
-
-          let evt: FrontierStreamEvent;
-          try {
-            evt = JSON.parse(jsonStr) as FrontierStreamEvent;
-          } catch {
-            continue;
-          }
-
-          if (evt.type === 'round' && evt.round) {
-            setCurrentRound(evt.round);
-          } else if (evt.type === 'interaction_id' && evt.interactionId) {
-            setActiveInteractionId(evt.interactionId);
-            setTurns((prev) =>
-              prev.map((t) =>
-                t.id === turnId
-                  ? {
-                      ...t,
-                      interactionId: evt.interactionId,
-                      modelUsed: evt.modelUsed || t.modelUsed,
-                    }
-                  : t,
-              ),
-            );
-          } else if (evt.type === 'thought_delta' && evt.text) {
-            setTurns((prev) =>
-              prev.map((t) =>
-                t.id === turnId ? { ...t, thoughtSummary: t.thoughtSummary + evt.text } : t,
-              ),
-            );
-          } else if (evt.type === 'text_delta' && evt.text) {
-            setTurns((prev) =>
-              prev.map((t) => (t.id === turnId ? { ...t, answer: t.answer + evt.text } : t)),
-            );
-          } else if (evt.type === 'tool_call' && evt.name) {
-            const summary =
-              evt.summary ||
-              (evt.args ? JSON.stringify(evt.args).slice(0, 120) : 'Executing tool');
-            setTurns((prev) =>
-              prev.map((t) =>
-                t.id === turnId
-                  ? { ...t, toolLogs: [...t.toolLogs, { name: evt.name!, summary }] }
-                  : t,
-              ),
-            );
-          } else if (evt.type === 'tool_result' && evt.name) {
-            setTurns((prev) =>
-              prev.map((t) => {
-                if (t.id !== turnId) return t;
-                const logs = [...t.toolLogs];
-                const idx = logs.findLastIndex((l) => l.name === evt.name);
-                if (idx >= 0 && evt.summary) {
-                  logs[idx] = { ...logs[idx], summary: evt.summary };
-                }
-                return { ...t, toolLogs: logs };
-              }),
-            );
-          } else if (evt.type === 'code_exec_call' && evt.code) {
-            setTurns((prev) =>
-              prev.map((t) => {
-                if (t.id !== turnId) return t;
-                const execs = [...t.codeExecs];
-                if (execs.length > 0 && !execs[execs.length - 1].output) {
-                  execs[execs.length - 1] = {
-                    ...execs[execs.length - 1],
-                    language: evt.language || 'PYTHON',
-                    code: evt.code!,
-                  };
-                } else {
-                  execs.push({
-                    language: evt.language || 'PYTHON',
-                    code: evt.code!,
-                  });
-                }
-                return { ...t, codeExecs: execs };
-              }),
-            );
-          } else if (evt.type === 'code_exec_result' && evt.text) {
-            setTurns((prev) =>
-              prev.map((t) => {
-                if (t.id !== turnId) return t;
-                const execs = [...t.codeExecs];
-                if (execs.length > 0) {
-                  execs[execs.length - 1] = {
-                    ...execs[execs.length - 1],
-                    outcome: evt.outcome,
-                    output: evt.text,
-                  };
-                } else {
-                  execs.push({
-                    language: 'PYTHON',
-                    code: '',
-                    outcome: evt.outcome,
-                    output: evt.text,
-                  });
-                }
-                return { ...t, codeExecs: execs };
-              }),
-            );
-          } else if (evt.type === 'citations' && evt.citations) {
-            setTurns((prev) =>
-              prev.map((t) => (t.id === turnId ? { ...t, citations: evt.citations! } : t)),
-            );
-          } else if (evt.type === 'usage' && evt.usage) {
-            setTurns((prev) =>
-              prev.map((t) => (t.id === turnId ? { ...t, usage: evt.usage } : t)),
-            );
-          } else if (evt.type === 'done') {
-            if (evt.interactionId) setActiveInteractionId(evt.interactionId);
-            setTurns((prev) =>
-              prev.map((t) =>
-                t.id === turnId
-                  ? {
-                      ...t,
-                      interactionId: evt.interactionId || t.interactionId,
-                      modelUsed: evt.modelUsed || t.modelUsed,
-                      citations: evt.citations?.length ? evt.citations : t.citations,
-                      usage: evt.usage || t.usage,
-                    }
-                  : t,
-              ),
-            );
-          } else if (evt.type === 'error' && evt.error) {
-            setTurns((prev) =>
-              prev.map((t) => (t.id === turnId ? { ...t, error: evt.error } : t)),
-            );
-          }
+          processLine(rawLine);
+        }
+      }
+      const trailing = decoder.decode();
+      if (trailing) buffer += trailing;
+      if (buffer.trim()) {
+        for (const rawLine of buffer.split('\n')) {
+          processLine(rawLine);
         }
       }
     } catch (err) {
@@ -386,7 +407,7 @@ export function FrontierPanel({
   const handleDownloadMarkdown = (turn: FrontierTurn) => {
     const md = [
       `# Clavion Frontier Report`,
-      `Model: ${turn.modelUsed || 'gemini-3.1-flash-lite'} · Thinking: ${thinkingDepth.toUpperCase()}`,
+      `Model: ${turn.modelUsed || 'gemini-helium'} · Thinking: ${thinkingDepth.toUpperCase()}`,
       '',
       `## Prompt`,
       turn.prompt,
@@ -474,8 +495,22 @@ export function FrontierPanel({
         </div>
 
         <div className="lg:col-span-4 space-y-1.5">
-          <div className="text-[11px] font-medium uppercase tracking-wider text-[var(--clavion-ink-subtle)]">
-            Thinking Budget
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--clavion-ink-subtle)]">
+              Thinking Budget
+            </span>
+            <select
+              value={selectedModel}
+              onChange={(e) => setSelectedModel(e.target.value as ClavionEngineId)}
+              aria-label="Frontier Model"
+              className="rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)] cursor-pointer"
+            >
+              {FRONTIER_ENGINES.map((eng) => (
+                <option key={eng.id} value={eng.id}>
+                  {eng.label}
+                </option>
+              ))}
+            </select>
           </div>
           <div className="grid grid-cols-4 gap-1.5 p-1 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)]">
             {THINKING_DEPTHS.map((d) => {

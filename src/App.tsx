@@ -1046,12 +1046,15 @@ export default function App() {
       const processSseBlock = (block: string) => {
         const dataLine = block
           .split(/\r?\n/)
-          .find((line) => line.startsWith('data: '));
+          .find((line) => line.startsWith('data:'));
         if (!dataLine) return;
+
+        const payload = dataLine.slice(5).trim();
+        if (!payload) return;
 
         let event: StreamEvent;
         try {
-          event = JSON.parse(dataLine.slice(6)) as StreamEvent;
+          event = JSON.parse(payload) as StreamEvent;
         } catch {
           return;
         }

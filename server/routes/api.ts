@@ -634,7 +634,7 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
         .slice(0, 30)
     : undefined;
 
-  const exec = await prepareAiExecution(req, CLAVION_MODELS.primary, mode);
+  const exec = await prepareAiExecution(req, preferredModel || CLAVION_MODELS.primary, mode);
   if (!exec.allowed) {
     res.status(exec.statusCode).json({ error: exec.error });
     return;
@@ -741,7 +741,7 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
         userId: exec.userId,
         isGuest: exec.isGuest,
         endpoint: '/api/chat/stream',
-        model: CLAVION_MODELS.primary,
+        model: preferredModel || CLAVION_MODELS.primary,
         mode,
         toolPreset,
         status: clientClosed ? 'cancelled' : 'failed',
@@ -765,7 +765,7 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
         userId: exec.userId,
         isGuest: exec.isGuest,
         endpoint: '/api/chat/stream',
-        model: CLAVION_MODELS.primary,
+        model: preferredModel || CLAVION_MODELS.primary,
         mode,
         toolPreset,
         status: 'cancelled',
@@ -1262,7 +1262,7 @@ router.post('/structured', async (req: Request, res: Response) => {
   try {
     const ai = getAiClient();
     const response = await generateContentWithModelFallback(
-      CLAVION_FALLBACK_MODELS.primaryChain,
+      CLAVION_FALLBACK_MODELS.structuredChain,
       (model, attemptSignal) =>
         ai.models.generateContent({
           model,
@@ -3763,6 +3763,7 @@ router.post('/frontier/interact', async (req: Request, res: Response) => {
 
   const body = (req.body || {}) as {
     prompt?: unknown;
+    preferredModel?: unknown;
     previousInteractionId?: unknown;
     toolProfile?: unknown;
     thinkingDepth?: unknown;
@@ -3777,6 +3778,13 @@ router.post('/frontier/interact', async (req: Request, res: Response) => {
   }
 
   const prompt = body.prompt.trim().slice(0, 32000);
+  const preferredModel =
+    typeof body.preferredModel === 'string' &&
+    body.preferredModel !== 'auto' &&
+    supportsThinkingModel(body.preferredModel) &&
+    CLAVION_FALLBACK_MODELS.primaryChain.includes(body.preferredModel)
+      ? body.preferredModel
+      : undefined;
   const previousInteractionId =
     typeof body.previousInteractionId === 'string' && body.previousInteractionId.trim()
       ? body.previousInteractionId.trim().slice(0, 200)
@@ -3832,7 +3840,7 @@ router.post('/frontier/interact', async (req: Request, res: Response) => {
   const customInstructions =
     typeof body.customInstructions === 'string' ? body.customInstructions.slice(0, 2000) : '';
 
-  const exec = await prepareAiExecution(req, CLAVION_MODELS.primary, 'frontier_interact');
+  const exec = await prepareAiExecution(req, preferredModel || CLAVION_MODELS.helium, 'frontier_interact');
   if (!exec.allowed) {
     res.status(exec.statusCode).json({ error: exec.error });
     return;
@@ -3864,10 +3872,11 @@ router.post('/frontier/interact', async (req: Request, res: Response) => {
     res.write(`data: ${JSON.stringify(event)}\n\n`);
   };
 
-  let modelUsed: string = CLAVION_MODELS.primary;
+  let modelUsed: string = preferredModel || CLAVION_MODELS.helium;
   try {
     const result = await runFrontierInteractionStream({
       prompt,
+      preferredModel,
       previousInteractionId,
       toolProfile,
       thinkingDepth,

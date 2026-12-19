@@ -2,6 +2,7 @@ export type IntelligenceMode = 'auto' | 'deep_think' | 'research' | 'expert' | '
 
 export type ClavionEngineId =
   | 'auto'
+  | 'gemini-helium'
   | 'gemini-3.1-flash-lite'
   | 'gemini-3.5-flash-lite'
   | 'gemma-4-26b-a4b-it'

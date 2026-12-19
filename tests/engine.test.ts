@@ -765,5 +765,66 @@ describe('Clavion AI Intelligence Engine Helpers', () => {
     assert.match(sys, /spoken Bangladeshi Bangla/i);
     assert.match(sys, /everyday Banglish/i);
   });
+
+  it('integrates gemini-helium permanently across config, thinking clamping, stream plans, client engines, and DB plans', async () => {
+    const {
+      CLAVION_MODELS,
+      CLAVION_FALLBACK_MODELS,
+      supportsThinkingModel,
+      supportsFunctionCallingModel,
+      supportsBuiltInSearchModel,
+      supportsXhighThinkingModel,
+    } = await import('../server/ai/config.ts');
+    const { ALLOWED_CLIENT_ENGINES } = await import('../src/lib/workspaceStorage.ts');
+    const { setClavionDbPath, listSubscriptionPlans, checkUserAccessAndQuota } = await import(
+      '../server/store/biStore.ts'
+    );
+
+    assert.equal(CLAVION_MODELS.helium, 'gemini-helium');
+    assert.ok(CLAVION_FALLBACK_MODELS.primaryChain.includes('gemini-helium'));
+    assert.ok(CLAVION_FALLBACK_MODELS.fastChain.includes('gemini-helium'));
+    assert.ok(CLAVION_FALLBACK_MODELS.structuredChain.includes('gemini-helium'));
+    assert.equal(
+      CLAVION_FALLBACK_MODELS.structuredChain.some((m) => m.startsWith('gemma-')),
+      false,
+    );
+
+    assert.equal(supportsThinkingModel('gemini-helium'), true);
+    assert.equal(supportsFunctionCallingModel('gemini-helium'), true);
+    assert.equal(supportsBuiltInSearchModel('gemini-helium'), true);
+    assert.equal(supportsXhighThinkingModel('gemini-helium'), true);
+
+    assert.equal(clampThinkingLevelForModel('gemini-helium', ThinkingLevel.XHIGH), ThinkingLevel.XHIGH);
+    assert.equal(clampThinkingLevelForModel('gemini-helium', ThinkingLevel.MINIMAL), ThinkingLevel.MINIMAL);
+    assert.equal(clampThinkingLevelForModel('gemini-helium', ThinkingLevel.HIGH), ThinkingLevel.HIGH);
+    assert.equal(clampThinkingLevelForModel('gemini-4-argon', ThinkingLevel.XHIGH), ThinkingLevel.HIGH);
+    assert.equal(clampThinkingLevelForModel('gemini-4-carbon', ThinkingLevel.XHIGH), ThinkingLevel.HIGH);
+
+    const pinnedHeliumPlan = buildStreamAttemptPlan({
+      preferredModel: 'gemini-helium',
+      enableSearch: true,
+      hasUrls: false,
+      hasFunctions: true,
+      preferPreGroundedToolMode: true,
+    });
+    assert.equal(pinnedHeliumPlan[0]?.model, 'gemini-helium');
+    assert.equal(pinnedHeliumPlan[0]?.useThinking, true);
+    assert.equal(pinnedHeliumPlan[0]?.includeFunctions, true);
+    assert.equal(pinnedHeliumPlan[0]?.disableBuiltInSearch, false);
+
+    assert.equal(ALLOWED_CLIENT_ENGINES.has('gemini-helium'), true);
+
+    setClavionDbPath(':memory:');
+    const plans = listSubscriptionPlans();
+    const freePlan = plans.find((p) => p.planId === 'free');
+    assert.ok(freePlan);
+    assert.ok(freePlan.allowedModels.includes('gemini-helium'));
+
+    const quotaRes = checkUserAccessAndQuota({
+      uid: 'uid_regular_helium_test',
+      model: 'gemini-helium',
+    });
+    assert.equal(quotaRes.allowed, true);
+  });
 });
 

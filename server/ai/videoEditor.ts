@@ -54,7 +54,7 @@ Set exportFormats ONLY to formats Clavion directly exports: ["HyperFrames HTML5 
 Produce a precise, professional Video Editing Project JSON structure and markdown breakdown.`;
 
   const response = await generateContentWithModelFallback(
-    CLAVION_FALLBACK_MODELS.primaryChain,
+    CLAVION_FALLBACK_MODELS.structuredChain,
     (model, attemptSignal) =>
       ai.models.generateContent({
         model,

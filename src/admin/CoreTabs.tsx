@@ -793,7 +793,7 @@ export function ApiCostsTab({ range }: { range: string }) {
 
   const [pvForm, setPvForm] = useState({
     versionTag: 'v2026.12-custom',
-    model: 'gemini-4-hydrogen',
+    model: 'gemini-helium',
     inputPer1MUsd: '0.15',
     outputPer1MUsd: '0.60',
     cachedInputPer1MUsd: '0.0375',

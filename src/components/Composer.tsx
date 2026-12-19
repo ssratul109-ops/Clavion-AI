@@ -62,6 +62,13 @@ const ENGINE_OPTIONS: EngineOption[] = [
     hint: 'Picks the right model for each message automatically',
   },
   {
+    id: 'gemini-helium',
+    label: 'Gemini Helium',
+    shortLabel: 'Helium',
+    badge: 'Gemini 4 Flash',
+    hint: 'Fast next-gen engine with full XHIGH/MINIMAL thinking & live tools',
+  },
+  {
     id: 'gemini-3.1-flash-lite',
     label: 'Gemini 3.1 Flash-Lite',
     shortLabel: '3.1 Flash-Lite',

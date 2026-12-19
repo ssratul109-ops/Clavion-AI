@@ -385,11 +385,16 @@ function seedInitialConfiguration(db: DatabaseSync): void {
     `);
 
     const freeModels = JSON.stringify([
+      'gemini-helium',
       'gemini-4-hydrogen',
+      'gemini-3.8-flash',
+      'gemini-3.7-flash',
       'gemini-3.6-flash',
       'gemini-3.5-flash',
       'gemini-3.5-flash-lite',
       'gemini-3.1-flash-lite',
+      'gemma-4-26b-a4b-it',
+      'gemma-4-31b-it',
       'gemini-3.5-transcribe',
       'gemini-3.8-flash-lite-tts',
       'gemini-3.8-flash-tts',
@@ -452,11 +457,16 @@ function seedInitialConfiguration(db: DatabaseSync): void {
     const effective = '2026-01-01T00:00:00.000Z';
 
     const schedule: Array<[string, number, number, number, number]> = [
+      ['gemini-helium', 0.15, 0.6, 0.0375, 0.6],
       ['gemini-4-hydrogen', 0.15, 0.6, 0.0375, 0.6],
+      ['gemini-3.8-flash', 0.15, 0.6, 0.0375, 0.6],
+      ['gemini-3.7-flash', 0.15, 0.6, 0.0375, 0.6],
       ['gemini-3.6-flash', 0.15, 0.6, 0.0375, 0.6],
       ['gemini-3.5-flash', 0.15, 0.6, 0.0375, 0.6],
       ['gemini-3.5-flash-lite', 0.075, 0.3, 0.01875, 0.3],
       ['gemini-3.1-flash-lite', 0.075, 0.3, 0.01875, 0.3],
+      ['gemma-4-26b-a4b-it', 0.05, 0.15, 0, 0],
+      ['gemma-4-31b-it', 0.06, 0.2, 0, 0],
       ['gemini-3.5-transcribe', 0.1, 0.4, 0, 0],
       ['gemini-3.8-flash-lite-tts', 0.1, 0.6, 0, 0],
       ['gemini-3.8-flash-tts', 0.25, 1.2, 0, 0],
@@ -483,7 +493,15 @@ function seedInitialConfiguration(db: DatabaseSync): void {
     }
   }
 
-  // Idempotent forward migration for existing DBs so new free-tier models (e.g., gemini-decision-2) are permitted
+  // Idempotent forward migration for existing DBs so new free-tier models (e.g., gemini-helium, gemini-decision-2) are permitted
+  const requiredFreeModels = [
+    'gemini-helium',
+    'gemini-decision-2',
+    'gemini-3.8-flash',
+    'gemini-3.7-flash',
+    'gemma-4-26b-a4b-it',
+    'gemma-4-31b-it',
+  ];
   const existingPlans = db
     .prepare('SELECT plan_id, allowed_models_json FROM subscription_plans')
     .all() as Array<{ plan_id: string; allowed_models_json: string }>;
@@ -493,24 +511,44 @@ function seedInitialConfiguration(db: DatabaseSync): void {
   for (const plan of existingPlans) {
     try {
       const parsed = JSON.parse(plan.allowed_models_json || '[]') as string[];
-      if (Array.isArray(parsed) && parsed.length > 0 && !parsed.includes('gemini-decision-2')) {
-        parsed.push('gemini-decision-2');
-        updatePlanModels.run(JSON.stringify(parsed), now, plan.plan_id);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        let changed = false;
+        for (const reqModel of requiredFreeModels) {
+          if (!parsed.includes(reqModel)) {
+            parsed.push(reqModel);
+            changed = true;
+          }
+        }
+        if (changed) {
+          updatePlanModels.run(JSON.stringify(parsed), now, plan.plan_id);
+        }
       }
     } catch {
       // Ignore malformed JSON on custom plans
     }
   }
 
-  const decision2Pricing = db
-    .prepare("SELECT COUNT(*) as c FROM pricing_versions WHERE model = 'gemini-decision-2' AND active = 1")
-    .get() as { c: number };
-  if (decision2Pricing.c === 0) {
-    db.prepare(`
-      INSERT INTO pricing_versions
-      (id, version_tag, model, input_per_1m_usd, output_per_1m_usd, cached_input_per_1m_usd, thinking_per_1m_usd, currency, effective_from, effective_to, source_note, active, created_by, created_at)
-      VALUES (?, 'v2026.12-schedule', 'gemini-decision-2', 0.1, 0, 0, 0, 'USD', '2026-01-01T00:00:00.000Z', NULL, 'Clavion reference model rate schedule (Calculated Usage Cost — NOT verified provider billing)', 1, 'system_config', ?)
-    `).run(makeId('pv'), now);
+  const migratedPricingDefaults: Array<[string, number, number, number, number]> = [
+    ['gemini-decision-2', 0.1, 0, 0, 0],
+    ['gemini-helium', 0.15, 0.6, 0.0375, 0.6],
+    ['gemini-3.8-flash', 0.15, 0.6, 0.0375, 0.6],
+    ['gemini-3.7-flash', 0.15, 0.6, 0.0375, 0.6],
+    ['gemma-4-26b-a4b-it', 0.05, 0.15, 0, 0],
+    ['gemma-4-31b-it', 0.06, 0.2, 0, 0],
+  ];
+  const countPricingStmt = db.prepare(
+    'SELECT COUNT(*) as c FROM pricing_versions WHERE model = ? AND active = 1',
+  );
+  const insertMigratedPricing = db.prepare(`
+    INSERT INTO pricing_versions
+    (id, version_tag, model, input_per_1m_usd, output_per_1m_usd, cached_input_per_1m_usd, thinking_per_1m_usd, currency, effective_from, effective_to, source_note, active, created_by, created_at)
+    VALUES (?, 'v2026.12-schedule', ?, ?, ?, ?, ?, 'USD', '2026-01-01T00:00:00.000Z', NULL, 'Clavion reference model rate schedule (Calculated Usage Cost — NOT verified provider billing)', 1, 'system_config', ?)
+  `);
+  for (const [mName, inp, out, cached, think] of migratedPricingDefaults) {
+    const existingCount = countPricingStmt.get(mName) as { c: number };
+    if (existingCount.c === 0) {
+      insertMigratedPricing.run(makeId('pv'), mName, inp, out, cached, think, now);
+    }
   }
 
   const configDefaults: Array<[string, string]> = [

@@ -15,6 +15,7 @@ const LazyMarkdownRenderer = lazy(() =>
 );
 
 const COMPARE_MODELS: Array<{ id: ClavionEngineId; label: string; note: string }> = [
+  { id: 'gemini-helium', label: 'Gemini Helium', note: 'Gemini 4 Flash' },
   { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', note: 'Fast & sharp' },
   { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', note: 'Deep logic' },
   { id: 'gemma-4-31b-it', label: 'Gemma 4 31B', note: 'Open model' },
@@ -25,10 +26,11 @@ const COMPARE_MODELS: Array<{ id: ClavionEngineId; label: string; note: string }
 
 function pickAlternateModel(currentModel?: string): ClavionEngineId {
   const norm = (currentModel || '').toLowerCase();
-  if (norm.includes('3.5-flash-lite')) return 'gemma-4-31b-it';
-  if (norm.includes('gemma-4-31b')) return 'gemini-3.5-flash-lite';
-  if (norm.includes('hydrogen')) return 'gemini-3.8-flash';
-  return 'gemma-4-31b-it';
+  if (norm.includes('helium')) return 'gemini-4-hydrogen';
+  if (norm.includes('3.5-flash-lite')) return 'gemini-helium';
+  if (norm.includes('gemma-4-31b')) return 'gemini-helium';
+  if (norm.includes('hydrogen')) return 'gemini-helium';
+  return 'gemini-helium';
 }
 
 interface CompareAnswerPaneProps {
@@ -138,6 +140,8 @@ export function CompareAnswerPane({
           buffer = blocks.pop() || '';
           for (const b of blocks) parseBlock(b);
         }
+        const trailing = decoder.decode();
+        if (trailing) buffer += trailing;
         if (buffer.trim()) {
           for (const b of buffer.split(/\r?\n\r?\n/)) {
             if (b.trim()) parseBlock(b);

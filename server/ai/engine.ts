@@ -28,6 +28,8 @@ import {
   rankHealthyModels,
   recordModelFailure,
   recordModelSuccess,
+  supportsBuiltInSearchModel,
+  supportsThinkingModel,
 } from './config.ts';
 import {
   buildClavionFunctionDeclarations,
@@ -617,9 +619,9 @@ async function classifyIntent(
           contents: `Classify this user request for an AI assistant.\n\nHas attachments: ${hasAttachments}\nUser prompt: ${prompt.slice(0, 1500)}`,
           config: {
             abortSignal: signal,
-            ...(model === 'gemini-3.5-flash-lite'
-              ? {}
-              : { thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.LOW) } }),
+            ...(supportsThinkingModel(model)
+              ? { thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.LOW) } }
+              : {}),
             systemInstruction:
               'You are a strict web-first intent router. Set needsWebSearch=true for ANY factual, real-world, historical, political, religious, spiritual, book, entity, product, news, business, channel, or verification question so answers are always grounded in live web/book sources. Set needsWebSearch=false ONLY for pure software coding, pure creative fiction/poetry, pure abstract math equations, or casual greetings.',
             responseMimeType: 'application/json',
@@ -1297,9 +1299,7 @@ export function buildStreamAttemptPlan(options: {
     pinned === 'gemini-3.5-flash-lite' ||
     Boolean(options.preferPreGroundedToolMode && !pinned);
 
-  const nativeSearchPreferred = models.filter(
-    (m) => !m.startsWith('gemma-') && m !== 'gemini-3.5-flash-lite' && m !== 'gemini-3.1-flash-lite',
-  );
+  const nativeSearchPreferred = models.filter((m) => supportsBuiltInSearchModel(m));
   const nativeCandidates = (nativeSearchPreferred.length > 0 ? nativeSearchPreferred : models).slice(0, 3);
 
   const toolGroundedOrder = Array.from(
@@ -1760,50 +1760,85 @@ export async function runClavionStream(
   });
 
   // Filter & reorder through Self-Healing Circuit Breakers (skips currently open failing models)
+  const pinnedMapsModel =
+    hasPinnedEngine &&
+    request.preferredModel &&
+    CLAVION_FALLBACK_MODELS.primaryChain.includes(request.preferredModel)
+      ? request.preferredModel
+      : undefined;
+
   const rawAttempts = hasMaps
-    ? [
-        ...(mapsPreGrounded && mapsPreGrounded.places.length > 0
-          ? [
-              {
-                model: CLAVION_MODELS.primary,
-                useThinking: true,
-                includeFunctions: false,
-                disableBuiltInSearch: true,
-                backoffMs: 0,
-              },
-              {
-                model: 'gemini-3.5-flash-lite',
-                useThinking: false,
-                includeFunctions: false,
-                disableBuiltInSearch: true,
-                backoffMs: 100,
-              },
-            ]
-          : []),
-        {
-          model: 'gemini-3.1-flash-lite',
-          useThinking: true,
-          includeFunctions: false,
-          disableBuiltInSearch: true,
-          backoffMs: 0,
-        },
-        {
-          model: 'gemini-3.5-flash-lite',
-          useThinking: false,
-          includeFunctions: false,
-          disableBuiltInSearch: true,
-          backoffMs: 100,
-        },
-        {
-          model: 'gemini-4-hydrogen',
-          useThinking: true,
-          includeFunctions: false,
-          disableBuiltInSearch: false,
-          backoffMs: 120,
-        },
-      ]
+    ? (() => {
+        const mapsBase: StreamAttemptSpec[] = [
+          ...(pinnedMapsModel
+            ? [
+                {
+                  model: pinnedMapsModel,
+                  useThinking: supportsThinkingModel(pinnedMapsModel),
+                  includeFunctions: false,
+                  disableBuiltInSearch: !supportsBuiltInSearchModel(pinnedMapsModel),
+                  backoffMs: 0,
+                },
+              ]
+            : []),
+          ...(mapsPreGrounded && mapsPreGrounded.places.length > 0
+            ? [
+                {
+                  model: CLAVION_MODELS.primary,
+                  useThinking: supportsThinkingModel(CLAVION_MODELS.primary),
+                  includeFunctions: false,
+                  disableBuiltInSearch: true,
+                  backoffMs: 0,
+                },
+                {
+                  model: CLAVION_MODELS.helium,
+                  useThinking: true,
+                  includeFunctions: false,
+                  disableBuiltInSearch: true,
+                  backoffMs: 80,
+                },
+                {
+                  model: 'gemini-3.5-flash-lite',
+                  useThinking: false,
+                  includeFunctions: false,
+                  disableBuiltInSearch: true,
+                  backoffMs: 100,
+                },
+              ]
+            : []),
+          {
+            model: 'gemini-3.1-flash-lite',
+            useThinking: true,
+            includeFunctions: false,
+            disableBuiltInSearch: true,
+            backoffMs: 0,
+          },
+          {
+            model: CLAVION_MODELS.helium,
+            useThinking: true,
+            includeFunctions: false,
+            disableBuiltInSearch: false,
+            backoffMs: 80,
+          },
+          {
+            model: 'gemini-3.5-flash-lite',
+            useThinking: false,
+            includeFunctions: false,
+            disableBuiltInSearch: true,
+            backoffMs: 100,
+          },
+          {
+            model: 'gemini-4-hydrogen',
+            useThinking: true,
+            includeFunctions: false,
+            disableBuiltInSearch: false,
+            backoffMs: 120,
+          },
+        ];
+        return pinnedMapsModel ? mapsBase : rankHealthyModels(mapsBase);
+      })()
     : basePlan;
-  const attempts = hasPinnedEngine ? rawAttempts : rankHealthyModels(rawAttempts);
+  const attempts = hasPinnedEngine || hasMaps ? rawAttempts : rankHealthyModels(rawAttempts);
 
   let lastError: unknown;
   let completedStream = false;
@@ -2179,6 +2214,9 @@ export async function runClavionStream(
           rawErrMsg.includes('GOOGLE_SEARCH') ||
           rawErrMsg.includes('GOOGLE_MAPS') ||
           rawErrMsg.includes('THINKING LEVEL IS NOT SUPPORTED') ||
+          rawErrMsg.includes('INVALID_ARGUMENT') ||
+          rawErrMsg.includes('UNSUPPORTED') ||
+          rawErrMsg.includes('FUNCTION CALLING') ||
           rawErrMsg.includes('EMPTY_MODEL_RESPONSE');
         const hasEmittedAnswerText = fullAnswer.trim().length > 0 || Boolean(activeCodeBlock);
         const canRetryOrFallback =

@@ -1,9 +1,10 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import type { IntelligenceMode } from '../../src/types/clavion.ts';
 
-// Strictly FREE-TIER Google Gemini models only — verified live working fast models ordered first
+// Strictly FREE-TIER Google Gemini models only — verified live working fast models ordered cleanly
 export const CLAVION_MODELS = {
   primary: process.env.CLAVION_MODEL || 'gemini-3.1-flash-lite',
+  helium: 'gemini-helium',
   lite: process.env.CLAVION_LITE_MODEL || 'gemini-3.5-flash-lite',
   embedding: 'gemini-embedding-2',
   decision: 'gemini-decision-2',
@@ -19,6 +20,7 @@ export const CLAVION_FALLBACK_MODELS = {
   primaryChain: Array.from(
     new Set([
       CLAVION_MODELS.primary,
+      'gemini-helium',
       'gemini-3.1-flash-lite',
       'gemini-3.5-flash-lite',
       'gemma-4-26b-a4b-it',
@@ -33,9 +35,23 @@ export const CLAVION_FALLBACK_MODELS = {
   fastChain: Array.from(
     new Set([
       'gemini-3.1-flash-lite',
+      'gemini-helium',
       'gemini-3.5-flash-lite',
       'gemma-4-26b-a4b-it',
       CLAVION_MODELS.primary,
+    ]),
+  ),
+  structuredChain: Array.from(
+    new Set([
+      CLAVION_MODELS.primary,
+      'gemini-helium',
+      'gemini-3.1-flash-lite',
+      'gemini-4-hydrogen',
+      'gemini-3.8-flash',
+      'gemini-3.7-flash',
+      'gemini-3.6-flash',
+      'gemini-3.5-flash',
+      'gemini-3.5-flash-lite',
     ]),
   ),
   liteChain: Array.from(
@@ -43,11 +59,13 @@ export const CLAVION_FALLBACK_MODELS = {
       CLAVION_MODELS.lite,
       'gemini-3.5-flash-lite',
       'gemini-3.1-flash-lite',
+      'gemini-helium',
       'gemma-4-26b-a4b-it',
     ]),
   ),
   transcribeChain: [
     CLAVION_MODELS.transcribe,
+    'gemini-helium',
     'gemini-3.1-flash-lite',
     'gemini-3.5-flash',
   ],
@@ -61,15 +79,36 @@ export function supportsFunctionCallingModel(model: string): boolean {
   return !model.startsWith('gemma-') && model !== 'gemini-3.5-flash-lite';
 }
 
+export function supportsBuiltInSearchModel(model: string): boolean {
+  return (
+    !model.startsWith('gemma-') &&
+    model !== 'gemini-3.5-flash-lite' &&
+    model !== 'gemini-3.1-flash-lite'
+  );
+}
+
+const XHIGH_THINKING_SUPPORTED_MODELS = new Set([
+  'gemini-helium',
+  'gemini-4-hydrogen',
+  'gemini-4-neon',
+]);
+
+export function supportsXhighThinkingModel(model: string): boolean {
+  return (
+    XHIGH_THINKING_SUPPORTED_MODELS.has(model) ||
+    (model.startsWith('gemini-4-') && !model.includes('argon') && !model.includes('carbon'))
+  );
+}
+
 const MINIMAL_THINKING_SUPPORTED_MODELS = new Set([
+  'gemini-helium',
   'gemini-3.6-flash',
   'gemini-3.5-flash',
   'gemini-3.1-flash-lite',
 ]);
 
 export function clampThinkingLevelForModel(model: string, level: ThinkingLevel): ThinkingLevel {
-  const isGemini4 = model.startsWith('gemini-4-');
-  if (!isGemini4 && level === ThinkingLevel.XHIGH) {
+  if (!supportsXhighThinkingModel(model) && level === ThinkingLevel.XHIGH) {
     return ThinkingLevel.HIGH;
   }
   if (level === ThinkingLevel.MINIMAL && !MINIMAL_THINKING_SUPPORTED_MODELS.has(model)) {
@@ -239,7 +278,10 @@ export async function generateContentWithModelFallback<T>(
         isTransientGeminiError(error) ||
         rawUpper.includes('NOT_FOUND') ||
         rawUpper.includes('THINKING LEVEL IS NOT SUPPORTED') ||
-        rawUpper.includes('INVALID_ARGUMENT');
+        rawUpper.includes('INVALID_ARGUMENT') ||
+        rawUpper.includes('UNSUPPORTED') ||
+        rawUpper.includes('FUNCTION CALLING') ||
+        rawUpper.includes('EMPTY_MODEL_RESPONSE');
       if (i === orderedModels.length - 1 || !canFallback) {
         throw error;
       }

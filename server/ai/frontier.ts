@@ -13,7 +13,9 @@ import {
   rankHealthyModels,
   recordModelFailure,
   recordModelSuccess,
+  supportsBuiltInSearchModel,
   supportsThinkingModel,
+  supportsXhighThinkingModel,
 } from './config.ts';
 import {
   buildClavionFunctionDeclarations,
@@ -44,7 +46,7 @@ function clampFrontierThinking(
   model: string,
   depth: FrontierThinkingDepth,
 ): Interactions.ThinkingLevel {
-  if (!model.startsWith('gemini-4-') && depth === 'xhigh') {
+  if (!supportsXhighThinkingModel(model) && depth === 'xhigh') {
     return 'high';
   }
   return depth;
@@ -54,18 +56,14 @@ function buildFrontierTools(
   profile: FrontierToolProfile,
   userLocation?: { latitude: number; longitude: number },
   includeBuiltins = true,
-  activeModel = CLAVION_MODELS.primary,
+  activeModel: string = CLAVION_MODELS.helium,
 ): Interactions.Tool[] {
   if (profile === 'none') {
     return [];
   }
 
   const tools: Interactions.Tool[] = [];
-  const allowBuiltInSearch =
-    includeBuiltins &&
-    activeModel !== 'gemini-3.1-flash-lite' &&
-    activeModel !== 'gemini-3.5-flash-lite' &&
-    !activeModel.startsWith('gemma-');
+  const allowBuiltInSearch = includeBuiltins && supportsBuiltInSearchModel(activeModel);
 
   if (includeBuiltins) {
     if (profile === 'fusion' && allowBuiltInSearch) {
@@ -104,6 +102,7 @@ function buildFrontierTools(
 
 export interface RunFrontierInteractionParams {
   prompt: string;
+  preferredModel?: string;
   previousInteractionId?: string;
   toolProfile: FrontierToolProfile;
   thinkingDepth: FrontierThinkingDepth;
@@ -128,11 +127,27 @@ export async function runFrontierInteractionStream(
   const interactionsCompatible = CLAVION_FALLBACK_MODELS.primaryChain.filter((m) =>
     supportsThinkingModel(m),
   );
-  const candidates = rankHealthyModels(
-    (interactionsCompatible.length > 0 ? interactionsCompatible : [CLAVION_MODELS.primary]).map((m) => ({
+  const frontierOrdered = Array.from(
+    new Set([CLAVION_MODELS.helium, 'gemini-4-hydrogen', ...interactionsCompatible]),
+  ).filter((m) => supportsThinkingModel(m));
+
+  const pinned =
+    params.preferredModel &&
+    params.preferredModel !== 'auto' &&
+    supportsThinkingModel(params.preferredModel) &&
+    CLAVION_FALLBACK_MODELS.primaryChain.includes(params.preferredModel)
+      ? params.preferredModel
+      : undefined;
+
+  const healthyRanked = rankHealthyModels(
+    (frontierOrdered.length > 0 ? frontierOrdered : [CLAVION_MODELS.helium]).map((m) => ({
       model: m,
     })),
   ).map((x) => x.model);
+
+  const candidates = pinned
+    ? [pinned, ...healthyRanked.filter((m) => m !== pinned)]
+    : healthyRanked;
 
   const todayIso = new Date().toISOString().slice(0, 10);
   const makeSystemInstruction = (modelName: string) =>
@@ -224,7 +239,7 @@ export async function runFrontierInteractionStream(
     const roundAbort = new AbortController();
     const onOuterAbort = () => roundAbort.abort(params.signal?.reason);
     params.signal?.addEventListener('abort', onOuterAbort, { once: true });
-    const roundTimeoutMs = params.thinkingDepth === 'xhigh' || params.thinkingDepth === 'high' ? 18_000 : 12_000;
+    const roundTimeoutMs = params.thinkingDepth === 'xhigh' || params.thinkingDepth === 'high' ? 24_000 : 14_000;
     let roundTimer: ReturnType<typeof setTimeout> | undefined;
     const resetRoundTimer = () => {
       if (roundTimer) clearTimeout(roundTimer);

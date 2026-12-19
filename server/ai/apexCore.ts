@@ -423,7 +423,7 @@ export async function generateSyntheticDataset(params: {
   let modelUsed: string = CLAVION_MODELS.primary;
 
   const res = await generateContentWithModelFallback(
-    CLAVION_FALLBACK_MODELS.primaryChain,
+    CLAVION_FALLBACK_MODELS.structuredChain,
     (m, attemptSignal) =>
       ai.models.generateContent({
         model: m,
@@ -512,52 +512,54 @@ export async function predictNextUserNeeds(params: {
   if (isGeminiConfigured()) {
     try {
       const ai = getAiClient();
-      const chain = rankHealthyModels(
-        CLAVION_FALLBACK_MODELS.liteChain.map((m) => ({ model: m })),
-      ).map((x) => x.model);
-      const res = await Promise.race([
-        ai.models.generateContent({
-          model: chain[0] || CLAVION_MODELS.lite,
-          contents: [
-            'Predict the 3 most useful immediate next actions/prompts the user will want next based on this session context.',
-            params.activeYoutubeContext
-              ? `Cloned YouTube Channel: ${params.activeYoutubeContext.channelTitle} (${params.activeYoutubeContext.coreNiche})`
-              : '',
-            `Recent conversation:\n${recentSnippet}`,
-          ]
-            .filter(Boolean)
-            .join('\n\n'),
-          config: {
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                recommendedTool: {
-                  type: Type.STRING,
-                  enum: ['chat', 'video_editor', 'youtube', 'tts', 'deep_research'],
-                },
-                nextIntents: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      title: { type: Type.STRING },
-                      prompt: { type: Type.STRING },
-                      reason: { type: Type.STRING },
-                      confidence: { type: Type.NUMBER },
+      const jsonCompatibleChain = CLAVION_FALLBACK_MODELS.liteChain.filter(
+        (m) => !m.startsWith('gemma-'),
+      );
+      const res = await generateContentWithModelFallback(
+        jsonCompatibleChain.length > 0 ? jsonCompatibleChain : CLAVION_FALLBACK_MODELS.structuredChain,
+        (model, attemptSignal) =>
+          ai.models.generateContent({
+            model,
+            contents: [
+              'Predict the 3 most useful immediate next actions/prompts the user will want next based on this session context.',
+              params.activeYoutubeContext
+                ? `Cloned YouTube Channel: ${params.activeYoutubeContext.channelTitle} (${params.activeYoutubeContext.coreNiche})`
+                : '',
+              `Recent conversation:\n${recentSnippet}`,
+            ]
+              .filter(Boolean)
+              .join('\n\n'),
+            config: {
+              ...(attemptSignal ? { abortSignal: attemptSignal } : {}),
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  recommendedTool: {
+                    type: Type.STRING,
+                    enum: ['chat', 'video_editor', 'youtube', 'tts', 'deep_research'],
+                  },
+                  nextIntents: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        title: { type: Type.STRING },
+                        prompt: { type: Type.STRING },
+                        reason: { type: Type.STRING },
+                        confidence: { type: Type.NUMBER },
+                      },
+                      required: ['title', 'prompt', 'reason', 'confidence'],
                     },
-                    required: ['title', 'prompt', 'reason', 'confidence'],
                   },
                 },
+                required: ['recommendedTool', 'nextIntents'],
               },
-              required: ['recommendedTool', 'nextIntents'],
             },
-          },
-        }),
-        new Promise<never>((_r, reject) =>
-          setTimeout(() => reject(new Error('Prediction timeout')), 6500),
-        ),
-      ]);
+          }),
+        undefined,
+        6500,
+      );
       const parsed = JSON.parse(res.text || '{}') as Partial<ApexPredictionResult>;
       if (Array.isArray(parsed.nextIntents) && parsed.nextIntents.length > 0) {
         return {
@@ -618,40 +620,42 @@ export async function extractMetaLearningLesson(params: {
   if (isGeminiConfigured()) {
     try {
       const ai = getAiClient();
-      const chain = rankHealthyModels(
-        CLAVION_FALLBACK_MODELS.liteChain.map((m) => ({ model: m })),
-      ).map((x) => x.model);
-      const res = await Promise.race([
-        ai.models.generateContent({
-          model: chain[0] || CLAVION_MODELS.lite,
-          contents: [
-            'Distill ONE crisp, reusable behavioral heuristic ("lesson") that improves all future AI turns based on this interaction/feedback.',
-            `User Prompt: ${userPrompt}`,
-            params.previousAnswer ? `Previous Draft Excerpt: ${params.previousAnswer.slice(0, 400)}` : '',
-            `Feedback / Correction: ${feedback}`,
-          ]
-            .filter(Boolean)
-            .join('\n'),
-          config: {
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                lesson: { type: Type.STRING },
-                category: {
-                  type: Type.STRING,
-                  enum: ['reasoning', 'formatting', 'workflow', 'safety', 'personalization'],
+      const jsonCompatibleChain = CLAVION_FALLBACK_MODELS.liteChain.filter(
+        (m) => !m.startsWith('gemma-'),
+      );
+      const res = await generateContentWithModelFallback(
+        jsonCompatibleChain.length > 0 ? jsonCompatibleChain : CLAVION_FALLBACK_MODELS.structuredChain,
+        (model, attemptSignal) =>
+          ai.models.generateContent({
+            model,
+            contents: [
+              'Distill ONE crisp, reusable behavioral heuristic ("lesson") that improves all future AI turns based on this interaction/feedback.',
+              `User Prompt: ${userPrompt}`,
+              params.previousAnswer ? `Previous Draft Excerpt: ${params.previousAnswer.slice(0, 400)}` : '',
+              `Feedback / Correction: ${feedback}`,
+            ]
+              .filter(Boolean)
+              .join('\n'),
+            config: {
+              ...(attemptSignal ? { abortSignal: attemptSignal } : {}),
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  lesson: { type: Type.STRING },
+                  category: {
+                    type: Type.STRING,
+                    enum: ['reasoning', 'formatting', 'workflow', 'safety', 'personalization'],
+                  },
+                  confidence: { type: Type.NUMBER },
                 },
-                confidence: { type: Type.NUMBER },
+                required: ['lesson', 'category', 'confidence'],
               },
-              required: ['lesson', 'category', 'confidence'],
             },
-          },
-        }),
-        new Promise<never>((_r, reject) =>
-          setTimeout(() => reject(new Error('Meta-learning timeout')), 5500),
-        ),
-      ]);
+          }),
+        undefined,
+        5500,
+      );
       const parsed = JSON.parse(res.text || '{}') as {
         lesson?: string;
         category?: ApexMetaRule['category'];
