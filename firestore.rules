@@ -220,6 +220,95 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSharedTurn(item) {
+      return item is map
+        && item.keys().hasAll(['role', 'content'])
+        && item.keys().hasOnly(['role', 'content'])
+        && item.role is string
+        && item.role in ['user', 'assistant']
+        && item.content is string
+        && item.content.size() <= 32000;
+    }
+
+    function isValidSharedChat(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'turns', 'turnCount', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'title', 'turns', 'turnCount', 'createdAt'])
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && data.turns is list
+        && data.turns.size() >= 1
+        && data.turns.size() <= 60
+        && isValidSharedTurn(data.turns[0])
+        && data.turnCount is int
+        && data.turnCount >= 1
+        && data.turnCount <= 60
+        && data.turnCount == data.turns.size()
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPromptTemplate(data) {
+      return data.keys().hasAll(['userId', 'title', 'category', 'prompt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'title', 'category', 'prompt', 'createdAt', 'updatedAt'])
+        && data.userId == request.auth.uid
+        && isValidId(data.userId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.category is string
+        && data.category.size() >= 1
+        && data.category.size() <= 48
+        && data.prompt is string
+        && data.prompt.size() >= 1
+        && data.prompt.size() <= 8000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMessageFeedback(data) {
+      return data.keys().hasAll(['userId', 'conversationId', 'messageId', 'rating', 'modelUsed', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'conversationId', 'messageId', 'rating', 'modelUsed', 'createdAt', 'updatedAt'])
+        && data.userId == request.auth.uid
+        && isValidId(data.userId)
+        && isValidId(data.conversationId)
+        && isValidId(data.messageId)
+        && data.rating is string
+        && data.rating in ['up', 'down']
+        && data.modelUsed is string
+        && data.modelUsed.size() <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAnswerVersionEntry(item) {
+      return item is map
+        && item.keys().hasAll(['content', 'modelUsed'])
+        && item.keys().hasOnly(['content', 'modelUsed'])
+        && item.content is string
+        && item.content.size() <= 45000
+        && item.modelUsed is string
+        && item.modelUsed.size() <= 100;
+    }
+
+    function isValidAnswerVersionStack(data, routeMessageId) {
+      return data.keys().hasAll(['userId', 'messageId', 'activeIndex', 'versions', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'messageId', 'activeIndex', 'versions', 'updatedAt'])
+        && data.userId == request.auth.uid
+        && isValidId(data.userId)
+        && data.messageId == routeMessageId
+        && isValidId(data.messageId)
+        && data.versions is list
+        && data.versions.size() >= 1
+        && data.versions.size() <= 10
+        && isValidAnswerVersionEntry(data.versions[0])
+        && data.activeIndex is int
+        && data.activeIndex >= 0
+        && data.activeIndex < data.versions.size()
+        && data.updatedAt is timestamp;
+    }
+
     // Super Admin collection validators
     function isValidAdminRole(data) {
       return data.keys().hasAll(['uid', 'email', 'role', 'active', 'grantedBy', 'grantedAt', 'updatedAt'])
@@ -388,11 +477,43 @@ service cloud.firestore {
           'updatedAt'
         ]);
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+      // Private per-user answer version stacks synced across devices (Master Gate)
+      match /answer_versions/{messageId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(messageId)
+          && request.auth.uid == userId;
+        allow list: if isSignedIn()
+          && isValidId(userId)
+          && request.auth.uid == userId
+          && existing().userId == request.auth.uid;
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(messageId)
+          && request.auth.uid == userId
+          && isValidAnswerVersionStack(incoming(), messageId)
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidId(messageId)
+          && request.auth.uid == userId
+          && existing().userId == request.auth.uid
+          && isValidAnswerVersionStack(incoming(), messageId)
+          && incoming().userId == existing().userId
+          && incoming().messageId == existing().messageId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['versions', 'activeIndex', 'updatedAt']);
+        allow delete: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(messageId)
+          && request.auth.uid == userId;
+      }
     }
 
     // 2. Conversations
     match /conversations/{conversationId} {
-      allow get: if isSignedIn() && isValidId(conversationId) && existing().userId == request.auth.uid;
+      allow get: if isSignedIn() && isValidId(conversationId) && resource != null && existing().userId == request.auth.uid;
       allow list: if isSignedIn() && existing().userId == request.auth.uid;
       allow create: if isVerified()
         && isValidId(conversationId)
@@ -412,7 +533,7 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['messageCount', 'lastMessagePreview', 'mode', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['title', 'messageCount', 'lastMessagePreview', 'mode', 'updatedAt'])
         );
-      allow delete: if isSignedIn() && isValidId(conversationId) && existing().userId == request.auth.uid;
+      allow delete: if isSignedIn() && isValidId(conversationId) && resource != null && existing().userId == request.auth.uid;
 
       // 3. Messages subcollection (Master Gate checks parent conversation ownership)
       match /messages/{messageId} {
@@ -456,7 +577,7 @@ service cloud.firestore {
 
     // 4. User-approved long-term memories
     match /memories/{memoryId} {
-      allow get: if isSignedIn() && isValidId(memoryId) && existing().userId == request.auth.uid;
+      allow get: if isSignedIn() && isValidId(memoryId) && resource != null && existing().userId == request.auth.uid;
       allow list: if isSignedIn() && existing().userId == request.auth.uid;
       allow create: if isVerified()
         && isValidId(memoryId)
@@ -476,7 +597,69 @@ service cloud.firestore {
           'active',
           'updatedAt'
         ]);
-      allow delete: if isSignedIn() && isValidId(memoryId) && existing().userId == request.auth.uid;
+      allow delete: if isSignedIn() && isValidId(memoryId) && resource != null && existing().userId == request.auth.uid;
+    }
+
+    // 4b. Read-only shareable conversation snapshots (viewable strictly by exact shareId, never listable)
+    match /shared_chats/{shareId} {
+      allow get: if isValidId(shareId);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(shareId)
+        && isValidSharedChat(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSignedIn()
+        && isValidId(shareId)
+        && resource != null
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // 4c. Cloud-synced reusable prompt workflows
+    match /prompt_templates/{templateId} {
+      allow get: if isSignedIn() && isValidId(templateId) && resource != null && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(templateId)
+        && isValidPromptTemplate(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(templateId)
+        && isValidPromptTemplate(incoming())
+        && existing().userId == request.auth.uid
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'prompt', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(templateId) && resource != null && existing().userId == request.auth.uid;
+    }
+
+    // 4d. Per-user thumbs up/down feedback on assistant replies
+    match /message_feedback/{feedbackId} {
+      allow get: if isSignedIn()
+        && isValidId(feedbackId)
+        && (
+          (resource == null && feedbackId.matches('^' + request.auth.uid + '_[a-zA-Z0-9_\\-]+$')) ||
+          (resource != null && existing().userId == request.auth.uid)
+        );
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(feedbackId)
+        && isValidMessageFeedback(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(feedbackId)
+        && isValidMessageFeedback(incoming())
+        && existing().userId == request.auth.uid
+        && incoming().userId == existing().userId
+        && incoming().conversationId == existing().conversationId
+        && incoming().messageId == existing().messageId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'modelUsed', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(feedbackId) && existing().userId == request.auth.uid;
     }
 
     // 5. Super Admin & Business Intelligence collections (strictly isolated from normal users)

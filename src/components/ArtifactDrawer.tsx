@@ -6,6 +6,10 @@ import {
   Copy,
   Download,
   Eye,
+  GitCompareArrows,
+  History,
+  Maximize2,
+  Minimize2,
   Monitor,
   RotateCcw,
   Smartphone,
@@ -13,7 +17,7 @@ import {
   Tablet,
   X,
 } from 'lucide-react';
-import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { ArtifactItem, ArtifactKind } from '../types/clavion';
 import { buildHtmlPreviewDoc, CodeSandboxPanel } from './CodeSandbox';
 
@@ -22,7 +26,42 @@ const LazyMarkdownRenderer = lazy(() =>
 );
 
 type ViewportMode = 'desktop' | 'tablet' | 'mobile';
-type CanvasTab = 'preview' | 'edit';
+type CanvasTab = 'preview' | 'edit' | 'diff';
+
+interface DiffLine {
+  type: 'same' | 'add' | 'del';
+  text: string;
+}
+
+function computeSimpleLineDiff(before: string, after: string): { lines: DiffLine[]; added: number; removed: number } {
+  const a = before.split('\n');
+  const b = after.split('\n');
+  const maxLines = 400;
+  const lines: DiffLine[] = [];
+  let i = 0;
+  let j = 0;
+  let added = 0;
+  let removed = 0;
+
+  while ((i < a.length || j < b.length) && lines.length < maxLines) {
+    if (i < a.length && j < b.length && a[i] === b[j]) {
+      lines.push({ type: 'same', text: a[i] });
+      i += 1;
+      j += 1;
+    } else if (j < b.length && a.slice(i, i + 4).indexOf(b[j]) === -1) {
+      lines.push({ type: 'add', text: b[j] });
+      added += 1;
+      j += 1;
+    } else if (i < a.length) {
+      lines.push({ type: 'del', text: a[i] });
+      removed += 1;
+      i += 1;
+    } else {
+      break;
+    }
+  }
+  return { lines, added, removed };
+}
 
 interface ArtifactDrawerProps {
   artifact: ArtifactItem;
@@ -80,12 +119,60 @@ export function ArtifactDrawer({
   const [copied, setCopied] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [refineInput, setRefineInput] = useState('');
+  const [fullscreen, setFullscreen] = useState(false);
+  const [drawerWidthPct, setDrawerWidthPct] = useState(48);
+  const [versions, setVersions] = useState<Array<{ label: string; content: string }>>([
+    { label: 'v1', content: artifact.content },
+  ]);
+  const [activeVersionIdx, setActiveVersionIdx] = useState(0);
+  const lastArtifactIdRef = useRef(artifact.id);
 
   useEffect(() => {
     setContent(artifact.content);
     setTab(artifact.kind === 'code' ? 'edit' : 'preview');
     setPreviewError(null);
+    if (lastArtifactIdRef.current !== artifact.id) {
+      lastArtifactIdRef.current = artifact.id;
+      setVersions([{ label: 'v1', content: artifact.content }]);
+      setActiveVersionIdx(0);
+    } else {
+      setVersions((prev) => {
+        if (prev.length > 0 && prev[prev.length - 1].content === artifact.content) {
+          return prev;
+        }
+        const next = [...prev, { label: `v${prev.length + 1}`, content: artifact.content }].slice(-10);
+        setActiveVersionIdx(next.length - 1);
+        return next;
+      });
+    }
   }, [artifact.id, artifact.content, artifact.kind]);
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFullscreen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [fullscreen]);
+
+  const handleResizeStart = (startEvent: React.MouseEvent) => {
+    startEvent.preventDefault();
+    const startX = startEvent.clientX;
+    const startPct = drawerWidthPct;
+    const viewportW = window.innerWidth || 1440;
+    const onMove = (moveEvent: MouseEvent) => {
+      const deltaPct = ((startX - moveEvent.clientX) / viewportW) * 100;
+      const next = Math.max(32, Math.min(72, startPct + deltaPct));
+      setDrawerWidthPct(next);
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
 
   const previewId = useMemo(
     () => `${artifact.id}_${content.length}`,
@@ -165,11 +252,34 @@ export function ArtifactDrawer({
 
   const isDirty = content !== artifact.content;
 
+  const lineCount = useMemo(() => content.split('\n').length, [content]);
+
   return (
     <aside
       aria-label="Clavion Interactive Canvas"
-      className="fixed inset-0 z-40 lg:static lg:z-auto lg:w-[48%] lg:max-w-[720px] lg:min-w-[420px] flex flex-col border-l border-[var(--clavion-border)] bg-[var(--clavion-surface)] min-h-0"
+      style={
+        fullscreen
+          ? undefined
+          : { ['--canvas-width' as string]: `${drawerWidthPct}%` }
+      }
+      className={
+        fullscreen
+          ? 'fixed inset-0 z-50 flex flex-col bg-[var(--clavion-surface)] min-h-0'
+          : 'fixed inset-0 z-40 lg:relative lg:z-auto lg:w-[var(--canvas-width)] lg:min-w-[380px] lg:max-w-[74%] flex flex-col border-l border-[var(--clavion-border)] bg-[var(--clavion-surface)] min-h-0 shrink-0'
+      }
     >
+      {!fullscreen && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize Canvas pane"
+          onMouseDown={handleResizeStart}
+          title="Drag to resize"
+          className="hidden lg:block absolute left-[-4px] top-0 bottom-0 w-2 z-30 cursor-col-resize group"
+        >
+          <div className="mx-auto h-full w-[2px] bg-transparent group-hover:bg-[var(--clavion-accent)]/60 transition-colors" />
+        </div>
+      )}
       {/* Top Canvas Header */}
       <div className="h-[52px] shrink-0 px-4 flex items-center justify-between gap-2 border-b border-[var(--clavion-border)] bg-[var(--clavion-bg)]">
         <div className="min-w-0 flex items-center gap-2">
@@ -229,6 +339,16 @@ export function ArtifactDrawer({
 
           <button
             type="button"
+            onClick={() => setFullscreen((prev) => !prev)}
+            className="hidden sm:inline-flex p-1.5 rounded-lg text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] cursor-pointer"
+            aria-label={fullscreen ? 'Exit fullscreen' : 'Fullscreen preview'}
+            title={fullscreen ? 'Exit fullscreen (Esc)' : 'Expand fullscreen'}
+          >
+            {fullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+          </button>
+
+          <button
+            type="button"
             onClick={onClose}
             className="p-1.5 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] cursor-pointer"
             aria-label="Close canvas"
@@ -239,8 +359,8 @@ export function ArtifactDrawer({
       </div>
 
       {/* Mode Switcher + Responsive Viewport Bar */}
-      <div className="shrink-0 px-4 py-2 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)] flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1">
+      <div className="shrink-0 px-3 sm:px-4 py-2 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)] flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={() => setTab('preview')}
@@ -265,6 +385,48 @@ export function ArtifactDrawer({
             <Code2 className="w-3.5 h-3.5" />
             <span>Edit</span>
           </button>
+
+          {(versions.length > 1 || isDirty) && (
+            <button
+              type="button"
+              onClick={() => setTab('diff')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                tab === 'diff'
+                  ? 'bg-[var(--clavion-surface)] text-[var(--clavion-ink)] border border-[var(--clavion-border)]'
+                  : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)]'
+              }`}
+              title="See what changed from the previous version"
+            >
+              <GitCompareArrows className="w-3.5 h-3.5" />
+              <span>Diff</span>
+            </button>
+          )}
+
+          {versions.length > 1 && (
+            <div className="ml-2 inline-flex items-center gap-1 text-[11px] text-[var(--clavion-ink-subtle)]">
+              <History className="w-3 h-3 shrink-0" />
+              <select
+                value={activeVersionIdx}
+                onChange={(e) => {
+                  const idx = Number(e.target.value);
+                  const snap = versions[idx];
+                  if (snap) {
+                    setActiveVersionIdx(idx);
+                    setContent(snap.content);
+                    onChangeContent?.(snap.content);
+                  }
+                }}
+                aria-label="Canvas version history"
+                className="h-6 rounded-md border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-1.5 text-[11px] font-medium text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)] cursor-pointer"
+              >
+                {versions.map((v, i) => (
+                  <option key={v.label + i} value={i}>
+                    {v.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
 
         {tab === 'preview' && (artifact.kind === 'html' || artifact.kind === 'svg') && (
@@ -328,8 +490,55 @@ export function ArtifactDrawer({
 
       {/* Canvas Body */}
       <div className="flex-1 min-h-0 overflow-y-auto bg-[var(--clavion-bg)]">
-        {tab === 'edit' ? (
-          <div className="h-full p-4 flex flex-col">
+        {tab === 'diff' ? (() => {
+          const baseSnapshot =
+            isDirty
+              ? artifact.content
+              : versions.length > 1
+                ? versions[Math.max(0, activeVersionIdx - 1)].content
+                : artifact.content;
+          const diff = computeSimpleLineDiff(baseSnapshot, content);
+          return (
+            <div className="p-4 space-y-2.5">
+              <div className="flex items-center justify-between text-xs px-1">
+                <span className="font-medium text-[var(--clavion-ink)]">
+                  Comparing {isDirty ? 'saved version' : versions[Math.max(0, activeVersionIdx - 1)]?.label || 'previous'} → current
+                </span>
+                <span className="tabular-nums font-mono-code text-[11px]">
+                  <span className="text-emerald-600 dark:text-emerald-400">+{diff.added}</span>
+                  {' / '}
+                  <span className="text-rose-600 dark:text-rose-400">-{diff.removed}</span>
+                </span>
+              </div>
+              <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] overflow-x-auto font-mono-code text-[12px] leading-relaxed">
+                {diff.added === 0 && diff.removed === 0 ? (
+                  <div className="p-6 text-center text-xs text-[var(--clavion-ink-muted)] font-sans">
+                    No line changes yet.
+                  </div>
+                ) : (
+                  diff.lines.map((line, i) => (
+                    <div
+                      key={i}
+                      className={`px-3 py-0.5 whitespace-pre ${
+                        line.type === 'add'
+                          ? 'bg-emerald-500/12 text-emerald-800 dark:text-emerald-300'
+                          : line.type === 'del'
+                            ? 'bg-rose-500/12 text-rose-800 dark:text-rose-300 line-through decoration-rose-500/50'
+                            : 'text-[var(--clavion-ink-muted)]'
+                      }`}
+                    >
+                      <span className="inline-block w-4 select-none opacity-65">
+                        {line.type === 'add' ? '+' : line.type === 'del' ? '-' : ' '}
+                      </span>
+                      {line.text || ' '}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          );
+        })() : tab === 'edit' ? (
+          <div className="h-full p-4 flex flex-col gap-2">
             <textarea
               value={content}
               onChange={(e) => {
@@ -340,6 +549,10 @@ export function ArtifactDrawer({
               aria-label="Canvas editor"
               className="flex-1 w-full min-h-[360px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 text-[13px] leading-relaxed font-mono-code text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)] resize-none"
             />
+            <div className="flex items-center justify-between text-[11px] text-[var(--clavion-ink-subtle)] tabular-nums px-1">
+              <span>{lineCount} lines · {content.length.toLocaleString()} chars</span>
+              <span>{isDirty ? 'Unsaved local edit' : 'In sync'}</span>
+            </div>
           </div>
         ) : artifact.kind === 'html' || artifact.kind === 'svg' ? (
           <div className="h-full p-4 flex justify-center overflow-auto bg-[var(--clavion-rail)]">

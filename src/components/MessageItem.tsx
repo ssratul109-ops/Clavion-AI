@@ -2,28 +2,35 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
+  Columns2,
   Copy,
   Download,
   ExternalLink,
   FileText,
+  GitBranch,
   Globe,
   Headphones,
   Image as ImageIcon,
   MapPin,
+  MoreHorizontal,
   PanelRightOpen,
   Pencil,
   RotateCcw,
   ShieldCheck,
   Square,
   Terminal,
+  ThumbsDown,
+  ThumbsUp,
   Video,
   Volume2,
+  Wand2,
   Wrench,
   X,
   ZoomIn,
 } from 'lucide-react';
-import { lazy, memo, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useEffect, useRef, useState, type MouseEvent } from 'react';
 import type {
   ArtifactItem,
   ChatMessageRecord,
@@ -32,6 +39,7 @@ import type {
 } from '../types/clavion';
 import { ActivityTimeline, SupernaturalThinkingSigil } from './ActivityTimeline';
 import { ClavionLogo } from './ClavionLogo';
+import { CompareAnswerPane } from './CompareAnswerPane';
 import { authFetch } from '../lib/adminApi';
 
 const LazyMarkdownRenderer = lazy(() =>
@@ -46,6 +54,12 @@ const MODE_LABELS: Record<IntelligenceMode, string> = {
   creative: 'Creative',
 };
 
+function handleSpotlightMove(e: MouseEvent<HTMLElement>) {
+  const rect = e.currentTarget.getBoundingClientRect();
+  e.currentTarget.style.setProperty('--mx', `${e.clientX - rect.left}px`);
+  e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`);
+}
+
 function formatCitationDomain(url: string, title: string): string {
   try {
     const host = new URL(url).hostname.replace(/^www\./, '');
@@ -57,6 +71,35 @@ function formatCitationDomain(url: string, title: string): string {
     return url;
   }
 }
+
+const REFINE_ACTIONS: Array<{ id: string; label: string; buildPrompt: (content: string) => string }> = [
+  {
+    id: 'shorter',
+    label: 'Make shorter',
+    buildPrompt: () => 'Rewrite your previous answer to be much shorter and punchier—keep only the most useful points.',
+  },
+  {
+    id: 'simpler',
+    label: 'Explain simply',
+    buildPrompt: () => 'Explain your previous answer again in plain, everyday language with one simple real-life example.',
+  },
+  {
+    id: 'deeper',
+    label: 'Go deeper',
+    buildPrompt: () => 'Expand on your previous answer with deeper reasoning, real examples, edge cases, and clear trade-offs.',
+  },
+  {
+    id: 'bangla',
+    label: 'বাংলায় লিখো',
+    buildPrompt: () => 'আগের উত্তরটি সহজ, স্বাভাবিক ও সুন্দর বাংলায় অনুবাদ ও পরিষ্কারভাবে গুছিয়ে লিখে দাও।',
+  },
+  {
+    id: 'canvas_app',
+    label: 'Turn into interactive app',
+    buildPrompt: (c) =>
+      `Turn the ideas from your previous answer into a clean, polished, single-file interactive HTML/CSS/JS app that I can explore live right in Canvas:\n\n${c.slice(0, 2800)}`,
+  },
+];
 
 interface MessageItemProps {
   message: ChatMessageRecord;
@@ -70,6 +113,16 @@ interface MessageItemProps {
   onOpenArtifact?: (artifact: ArtifactItem) => void;
   followUps?: string[];
   onSelectFollowUp?: (prompt: string) => void;
+  comparePrompt?: string;
+  compareHistory?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  customInstructions?: string;
+  onAcceptCompareAnswer?: (messageId: string, content: string, modelUsed: string) => void;
+  onForkFromMessage?: (messageId: string) => void;
+  versionCount?: number;
+  activeVersionIdx?: number;
+  onSwitchVersion?: (messageId: string, nextIdx: number) => void;
+  feedback?: 'up' | 'down' | null;
+  onFeedback?: (messageId: string, next: 'up' | 'down' | null) => void;
 }
 
 function MessageItemComponent({
@@ -84,9 +137,24 @@ function MessageItemComponent({
   onOpenArtifact,
   followUps,
   onSelectFollowUp,
+  comparePrompt,
+  compareHistory,
+  customInstructions,
+  onAcceptCompareAnswer,
+  onForkFromMessage,
+  versionCount = 1,
+  activeVersionIdx = 0,
+  onSwitchVersion,
+  feedback = null,
+  onFeedback,
 }: MessageItemProps) {
   const [copied, setCopied] = useState(false);
   const [briefOpen, setBriefOpen] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [refineOpen, setRefineOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const refineRef = useRef<HTMLDivElement | null>(null);
+  const moreRef = useRef<HTMLDivElement | null>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.content);
   const [audioLoading, setAudioLoading] = useState(false);
@@ -112,6 +180,42 @@ function MessageItemComponent({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [previewImage]);
+
+  useEffect(() => {
+    if (!refineOpen) return;
+    const onPointerDown = (e: globalThis.MouseEvent) => {
+      if (refineRef.current && !refineRef.current.contains(e.target as Node)) {
+        setRefineOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setRefineOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [refineOpen]);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onPointerDown = (e: globalThis.MouseEvent) => {
+      if (moreRef.current && !moreRef.current.contains(e.target as Node)) {
+        setMoreOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [moreOpen]);
 
   useEffect(() => {
     const stopOwnAudio = () => {
@@ -349,8 +453,8 @@ function MessageItemComponent({
     const chipAttachments = message.attachments.filter((att) => !att.previewUrl);
 
     return (
-      <div className="group flex flex-col items-end">
-        <div className="clavion-glass-card max-w-[90%] sm:max-w-[78%] rounded-3xl bg-[var(--clavion-surface)] border border-[var(--clavion-border)] px-4.5 sm:px-5 py-3 text-[15px] leading-relaxed text-[var(--clavion-ink)] shadow-sm">
+      <div id={`turn-${message.id}`} data-turn-id={message.id} className="group flex flex-col items-end scroll-mt-6">
+        <div className="clavion-glass-card max-w-[90%] sm:max-w-[78%] rounded-2xl bg-[var(--clavion-surface-elevated)] border border-[var(--clavion-border-strong)] px-4.5 sm:px-5 py-3 text-[15px] leading-relaxed text-[var(--clavion-ink)] shadow-[inset_0_1px_0_0_var(--clavion-specular),var(--clavion-shadow)]">
           {previewableImages.length > 0 && (
             <div
               className={`grid gap-2 mb-2.5 ${
@@ -423,6 +527,16 @@ function MessageItemComponent({
               <textarea
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault();
+                    handleSaveEdit();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setEditing(false);
+                    setDraft(message.content);
+                  }
+                }}
                 rows={3}
                 aria-label="Edit user message"
                 className="w-full rounded-xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface)] p-3 text-sm text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
@@ -542,9 +656,24 @@ function MessageItemComponent({
 
   const placeUrls = new Set((message.places ?? []).map((p) => p.url));
   const webCitations = message.citations.filter((c) => !placeUrls.has(c.url));
+  const replyWordCount = message.content.trim()
+    ? message.content.trim().split(/\s+/).length
+    : 0;
+  const replyReadMinutes = Math.max(1, Math.round(replyWordCount / 210));
+
+  const handleCopyWithSources = () => {
+    const sourcesBlock =
+      webCitations.length > 0
+        ? `\n\nSources:\n${webCitations.map((c) => `- [${c.title}](${c.url})`).join('\n')}`
+        : '';
+    void navigator.clipboard.writeText(`${message.content}${sourcesBlock}`).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    }).catch(() => {});
+  };
 
   return (
-    <article className="group flex gap-3.5 sm:gap-5 items-start">
+    <article id={`turn-${message.id}`} className="group flex gap-3.5 sm:gap-5 items-start scroll-mt-6">
       <div className="mt-0.5 shrink-0">
         <ClavionLogo size={28} active={isStreaming} />
       </div>
@@ -580,7 +709,7 @@ function MessageItemComponent({
               <span>
                 {streamingStage && streamingStage !== 'Understanding request'
                   ? streamingStage
-                  : 'Channeling intelligence…'}
+                  : 'Thinking through it…'}
               </span>
             </div>
           ) : (
@@ -594,15 +723,15 @@ function MessageItemComponent({
         )}
 
         {message.toolSteps && message.toolSteps.length > 0 && (
-          <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3.5 py-2.5 space-y-1.5">
+          <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] divide-y divide-[var(--clavion-border)] overflow-hidden shadow-[inset_0_1px_0_0_var(--clavion-specular)]">
             {message.toolSteps.map((step, idx) => (
               <div
                 key={`${step.name}_${idx}`}
-                className="flex items-center gap-2 text-xs text-[var(--clavion-ink-muted)]"
+                className="flex items-center gap-2 px-3.5 py-2 text-xs text-[var(--clavion-ink-muted)]"
               >
                 <Wrench className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
-                <span className="font-mono-code text-[var(--clavion-ink)]">{step.name}</span>
-                <span aria-hidden="true">·</span>
+                <span className="font-mono-code font-medium text-[var(--clavion-ink)]">{step.name}</span>
+                <span className="text-[var(--clavion-ink-subtle)]" aria-hidden="true">·</span>
                 <span className="truncate">{step.summary}</span>
               </div>
             ))}
@@ -614,36 +743,36 @@ function MessageItemComponent({
             {message.codeExecutions.map((exec, idx) => (
               <div
                 key={idx}
-                className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] overflow-hidden"
+                className="rounded-xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface-elevated)] dark:bg-[#0B0C0F] overflow-hidden shadow-[inset_0_1px_0_0_var(--clavion-specular),var(--clavion-shadow)]"
               >
-                <div className="flex items-center justify-between px-3.5 py-2 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)] text-xs">
-                  <span className="inline-flex items-center gap-1.5 font-medium text-[var(--clavion-ink)]">
+                <div className="flex items-center justify-between h-9 px-3.5 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)] text-xs">
+                  <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--clavion-ink-muted)]">
                     <Terminal className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
-                    <span>Python Sandbox</span>
+                    <span>Code Runner</span>
                   </span>
                   {exec.outcome && (
                     <span
-                      className={`text-[11px] font-mono-code ${
+                      className={`text-[11px] font-medium ${
                         exec.outcome.includes('OK')
                           ? 'text-[var(--clavion-success)]'
                           : 'text-[var(--clavion-error-accent)]'
                       }`}
                     >
-                      {exec.outcome.replace('OUTCOME_', '')}
+                      {exec.outcome.includes('OK') ? 'Finished' : exec.outcome.replace('OUTCOME_', '')}
                     </span>
                   )}
                 </div>
                 {exec.code && (
-                  <pre className="p-3.5 text-xs font-mono-code text-[var(--clavion-ink)] overflow-x-auto leading-relaxed">
+                  <pre className="p-3.5 text-[12.5px] font-mono-code text-[var(--clavion-ink)] overflow-x-auto leading-[1.65]">
                     {exec.code}
                   </pre>
                 )}
                 {exec.output && (
-                  <div className="px-3.5 py-2.5 border-t border-[var(--clavion-border)] bg-[var(--clavion-bg)]">
-                    <div className="text-[10.5px] uppercase tracking-wider text-[var(--clavion-ink-subtle)] mb-1">
-                      Execution Output
+                  <div className="px-3.5 py-2.5 border-t border-[var(--clavion-border)] bg-[var(--clavion-rail)]/70">
+                    <div className="text-[11px] font-medium text-[var(--clavion-ink-subtle)] mb-1">
+                      Result
                     </div>
-                    <pre className="text-xs font-mono-code text-[var(--clavion-ink-muted)] whitespace-pre-wrap break-words">
+                    <pre className="text-xs font-mono-code text-[var(--clavion-ink-muted)] whitespace-pre-wrap break-words leading-relaxed">
                       {exec.output}
                     </pre>
                   </div>
@@ -654,13 +783,13 @@ function MessageItemComponent({
         )}
 
         {message.reasoningSummary && (
-          <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)]">
+          <div className="rounded-xl border border-[var(--clavion-border)] hover:border-[var(--clavion-border-strong)] bg-[var(--clavion-surface)] transition-colors shadow-[inset_0_1px_0_0_var(--clavion-specular)] overflow-hidden">
             <button
               type="button"
               onClick={() => setBriefOpen((prev) => !prev)}
-              className="w-full flex items-center justify-between px-4 py-2.5 text-left text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] transition-colors cursor-pointer"
+              className="w-full flex items-center justify-between px-3.5 py-2.5 text-left text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] transition-colors cursor-pointer"
             >
-              <span>Analysis brief &amp; assumptions</span>
+              <span>How I thought about this</span>
               {briefOpen ? (
                 <ChevronDown className="w-3.5 h-3.5 shrink-0" />
               ) : (
@@ -668,7 +797,7 @@ function MessageItemComponent({
               )}
             </button>
             {briefOpen && (
-              <div className="px-4 pb-3.5 pt-2 border-t border-[var(--clavion-border)] text-[13.5px] leading-relaxed text-[var(--clavion-ink-muted)]">
+              <div className="px-4 pb-3.5 pt-2.5 border-t border-[var(--clavion-border)] text-[13.5px] leading-relaxed text-[var(--clavion-ink-muted)]">
                 <Suspense fallback={<div className="whitespace-pre-wrap">{message.reasoningSummary}</div>}>
                   <LazyMarkdownRenderer content={message.reasoningSummary} />
                 </Suspense>
@@ -679,9 +808,9 @@ function MessageItemComponent({
 
         {webCitations.length > 0 && (
           <div className="space-y-1.5">
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--clavion-ink-muted)] tabular-nums">
+            <div className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--clavion-ink-muted)] tabular-nums">
               <Globe className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
-              <span>Verified Sources ({webCitations.length})</span>
+              <span>Sources ({webCitations.length})</span>
             </div>
             <div className="flex items-stretch gap-2 overflow-x-auto no-scrollbar pb-0.5">
               {webCitations.slice(0, 4).map((cit, idx) => {
@@ -692,13 +821,14 @@ function MessageItemComponent({
                     href={cit.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="min-w-[155px] max-w-[205px] shrink-0 flex flex-col justify-between gap-1 px-2.5 py-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] hover:bg-[var(--clavion-surface-elevated)] transition-colors text-xs"
+                    onMouseMove={handleSpotlightMove}
+                    className="clavion-spotlight-card min-w-[160px] max-w-[215px] shrink-0 flex flex-col justify-between gap-1.5 px-3 py-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-border-strong)] hover:bg-[var(--clavion-surface-elevated)] shadow-[inset_0_1px_0_0_var(--clavion-specular)] transition-colors text-xs"
                   >
-                    <div className="text-[11.5px] font-medium text-[var(--clavion-ink)] line-clamp-2 leading-snug">
+                    <div className="relative z-10 text-[11.5px] font-medium text-[var(--clavion-ink)] line-clamp-2 leading-snug">
                       {cit.title}
                     </div>
-                    <div className="text-[10.5px] text-[var(--clavion-ink-subtle)] truncate tabular-nums">
-                      {idx + 1} · {host}
+                    <div className="relative z-10 text-[10.5px] text-[var(--clavion-ink-subtle)] truncate tabular-nums">
+                      {host}
                     </div>
                   </a>
                 );
@@ -723,9 +853,9 @@ function MessageItemComponent({
 
         {message.places && message.places.length > 0 && (
           <div className="pt-3 border-t border-[var(--clavion-border)]">
-            <div className="text-xs font-medium text-[var(--clavion-ink-muted)] mb-2.5 tabular-nums flex items-center gap-1.5">
+            <div className="text-[12px] font-medium text-[var(--clavion-ink-muted)] mb-2.5 tabular-nums flex items-center gap-1.5">
               <MapPin className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
-              <span>Google Maps Places ({message.places.length})</span>
+              <span>Nearby Places ({message.places.length})</span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {message.places.map((place, idx) => (
@@ -734,16 +864,17 @@ function MessageItemComponent({
                   href={place.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex flex-col justify-between gap-1.5 px-3.5 py-2.5 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] hover:bg-[var(--clavion-surface-elevated)] transition-colors text-xs"
+                  onMouseMove={handleSpotlightMove}
+                  className="clavion-spotlight-card group/card flex flex-col justify-between gap-1.5 px-3.5 py-2.5 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-border-strong)] hover:bg-[var(--clavion-surface-elevated)] shadow-[inset_0_1px_0_0_var(--clavion-specular)] transition-colors text-xs"
                 >
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="relative z-10 flex items-start justify-between gap-2">
                     <span className="font-medium text-[var(--clavion-ink)] truncate">
                       {place.title}
                     </span>
-                    <ExternalLink className="w-3.5 h-3.5 shrink-0 text-[var(--clavion-ink-subtle)] mt-0.5" />
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0 text-[var(--clavion-ink-subtle)] group-hover/card:text-[var(--clavion-ink)] transition-colors mt-0.5" />
                   </div>
                   {place.snippets[0] && (
-                    <p className="text-[11.5px] text-[var(--clavion-ink-muted)] line-clamp-2 leading-relaxed">
+                    <p className="relative z-10 text-[11.5px] text-[var(--clavion-ink-muted)] line-clamp-2 leading-relaxed">
                       “{place.snippets[0]}”
                     </p>
                   )}
@@ -755,8 +886,8 @@ function MessageItemComponent({
 
         {webCitations.length > 0 && (
           <div className="pt-3 border-t border-[var(--clavion-border)]">
-            <div className="text-xs font-medium text-[var(--clavion-ink-muted)] mb-2.5 tabular-nums">
-              Sources ({webCitations.length})
+            <div className="text-[12px] font-medium text-[var(--clavion-ink-muted)] mb-2.5 tabular-nums">
+              More sources ({webCitations.length})
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {webCitations.map((cit, idx) => {
@@ -767,17 +898,18 @@ function MessageItemComponent({
                     href={cit.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex items-start justify-between gap-2.5 px-3.5 py-2.5 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] hover:bg-[var(--clavion-surface-elevated)] transition-colors text-xs"
+                    onMouseMove={handleSpotlightMove}
+                    className="clavion-spotlight-card group/card flex items-start justify-between gap-2.5 px-3.5 py-2.5 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-border-strong)] hover:bg-[var(--clavion-surface-elevated)] shadow-[inset_0_1px_0_0_var(--clavion-specular)] transition-colors text-xs"
                   >
-                    <div className="min-w-0">
+                    <div className="relative z-10 min-w-0">
                       <div className="font-medium text-[var(--clavion-ink)] truncate">
                         {cit.title}
                       </div>
-                      <div className="text-[var(--clavion-ink-subtle)] truncate mt-0.5">
+                      <div className="text-[11px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
                         {host}
                       </div>
                     </div>
-                    <ExternalLink className="w-3.5 h-3.5 shrink-0 text-[var(--clavion-ink-subtle)] mt-0.5" />
+                    <ExternalLink className="relative z-10 w-3.5 h-3.5 shrink-0 text-[var(--clavion-ink-subtle)] group-hover/card:text-[var(--clavion-ink)] transition-colors mt-0.5" />
                   </a>
                 );
               })}
@@ -786,28 +918,28 @@ function MessageItemComponent({
         )}
 
         {auditResult && (
-          <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-3.5 text-xs space-y-2">
-            <div className="flex items-center justify-between">
+          <div className="rounded-xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface)] overflow-hidden shadow-[inset_0_1px_0_0_var(--clavion-specular)] text-xs">
+            <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)]">
               <span className="font-semibold text-[var(--clavion-ink)] flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
-                <span>Calibrated Quality Rubric</span>
+                <span>Quick fact check</span>
               </span>
               <span className="text-[11px] text-[var(--clavion-ink-subtle)] tabular-nums">
-                Groundedness {(auditResult.groundedness.probability * 100).toFixed(0)}%
+                Source match {(auditResult.groundedness.probability * 100).toFixed(0)}%
               </span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11.5px] text-[var(--clavion-ink-muted)]">
-              <div className="rounded-lg bg-[var(--clavion-rail)] px-3 py-2">
-                <div className="font-medium text-[var(--clavion-ink)]">
-                  Factuality: {(auditResult.factuality.normalized * 100).toFixed(0)}% (conf{' '}
-                  {(auditResult.factuality.confidence * 100).toFixed(0)}%)
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-px bg-[var(--clavion-border)] text-[11.5px] text-[var(--clavion-ink-muted)]">
+              <div className="bg-[var(--clavion-surface)] px-3.5 py-2.5">
+                <div className="font-medium text-[var(--clavion-ink)] tabular-nums">
+                  Accuracy {(auditResult.factuality.normalized * 100).toFixed(0)}% · confidence{' '}
+                  {(auditResult.factuality.confidence * 100).toFixed(0)}%
                 </div>
                 <div className="mt-0.5 truncate">{auditResult.factuality.label}</div>
               </div>
-              <div className="rounded-lg bg-[var(--clavion-rail)] px-3 py-2">
-                <div className="font-medium text-[var(--clavion-ink)]">
-                  Completeness: {(auditResult.completeness.normalized * 100).toFixed(0)}% (conf{' '}
-                  {(auditResult.completeness.confidence * 100).toFixed(0)}%)
+              <div className="bg-[var(--clavion-surface)] px-3.5 py-2.5">
+                <div className="font-medium text-[var(--clavion-ink)] tabular-nums">
+                  Coverage {(auditResult.completeness.normalized * 100).toFixed(0)}% · confidence{' '}
+                  {(auditResult.completeness.confidence * 100).toFixed(0)}%
                 </div>
                 <div className="mt-0.5 truncate">{auditResult.completeness.label}</div>
               </div>
@@ -816,16 +948,16 @@ function MessageItemComponent({
         )}
 
         {!isStreaming && message.content && (
-          <div className="pt-2.5 border-t border-[var(--clavion-border)]/50 flex flex-wrap items-center gap-1.5 text-xs text-[var(--clavion-ink-subtle)]">
+          <div className="pt-2.5 flex flex-wrap items-center gap-x-1 gap-y-1 text-[12px] text-[var(--clavion-ink-subtle)]">
             <button
               type="button"
               onClick={handleCopy}
-              className="inline-flex items-center gap-1.5 px-2.5 min-h-[36px] rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2 min-h-[30px] rounded-md hover:bg-[var(--clavion-surface-hover)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
             >
               {copied ? (
                 <>
                   <Check className="w-3.5 h-3.5 text-[var(--clavion-success)]" />
-                  <span>Copied</span>
+                  <span className="text-[var(--clavion-ink)]">Copied</span>
                 </>
               ) : (
                 <>
@@ -835,96 +967,282 @@ function MessageItemComponent({
               )}
             </button>
 
-            <button
-              type="button"
-              onClick={handleToggleSpeak}
-              disabled={audioLoading || podcastLoading}
-              className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
-            >
-              {audioPlaying ? (
-                <>
-                  <Square className="w-3.5 h-3.5" />
-                  <span>Stop audio</span>
-                </>
-              ) : (
-                <>
-                  <Volume2 className="w-3.5 h-3.5" />
-                  <span>{audioLoading ? 'Generating voice…' : 'Listen'}</span>
-                </>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleTogglePodcast}
-              disabled={podcastLoading || audioLoading}
-              className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
-              title="Generate a 2-speaker conversational audio overview"
-            >
-              {podcastPlaying ? (
-                <>
-                  <Square className="w-3.5 h-3.5" />
-                  <span>Stop overview</span>
-                </>
-              ) : (
-                <>
-                  <Headphones className="w-3.5 h-3.5" />
-                  <span>{podcastLoading ? 'Creating overview…' : 'Audio overview'}</span>
-                </>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void handleRunAudit()}
-              disabled={auditLoading}
-              className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
-              title="Run calibrated factuality & completeness check"
-            >
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>{auditLoading ? 'Auditing…' : auditResult ? 'Hide verify' : 'Verify'}</span>
-            </button>
-
-            {onOpenArtifact && (
-              <button
-                type="button"
-                onClick={() =>
-                  onOpenArtifact({
-                    id: `doc_${message.id}`,
-                    title: 'Writing & Document Canvas',
-                    kind: 'markdown',
-                    content: message.content,
-                    language: 'markdown',
-                  })
-                }
-                className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
-                title="Open full response in interactive Canvas to edit or download"
-              >
-                <PanelRightOpen className="w-3.5 h-3.5" />
-                <span>Canvas</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={handleExportMarkdown}
-              className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
-              title="Download answer and citations as Markdown (.md)"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Export .md</span>
-            </button>
-
             {onRegenerateAssistant && (
               <button
                 type="button"
                 onClick={() => onRegenerateAssistant(message.id)}
-                className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-lg hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2 min-h-[30px] rounded-md hover:bg-[var(--clavion-surface-hover)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>Regenerate</span>
+                <span>Try again</span>
               </button>
             )}
+
+            {onSelectFollowUp && (
+              <div className="relative" ref={refineRef}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    setRefineOpen((prev) => !prev);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-2 min-h-[30px] rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                    refineOpen
+                      ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                      : 'hover:bg-[var(--clavion-surface-hover)] hover:text-[var(--clavion-ink)]'
+                  }`}
+                  title="Rewrite, translate, or turn this answer into an interactive app"
+                  aria-haspopup="menu"
+                  aria-expanded={refineOpen}
+                >
+                  <Wand2 className="w-3.5 h-3.5" />
+                  <span>Refine</span>
+                </button>
+                {refineOpen && (
+                  <div
+                    role="menu"
+                    style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
+                    className="absolute left-0 bottom-full mb-1.5 w-52 max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface-elevated)] p-1 z-40 space-y-0.5"
+                  >
+                    {REFINE_ACTIONS.map((act) => (
+                      <button
+                        key={act.id}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setRefineOpen(false);
+                          onSelectFollowUp(act.buildPrompt(message.content));
+                        }}
+                        className="w-full text-left px-2.5 py-2 rounded-lg text-[12px] font-medium text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
+                      >
+                        {act.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {versionCount > 1 && onSwitchVersion && (
+              <div
+                className="inline-flex items-center gap-0.5 px-1 min-h-[30px] rounded-md border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-[11.5px] font-medium text-[var(--clavion-ink-muted)] tabular-nums"
+                aria-label="Answer version switcher"
+              >
+                <button
+                  type="button"
+                  disabled={activeVersionIdx <= 0}
+                  onClick={() => onSwitchVersion(message.id, activeVersionIdx - 1)}
+                  className="p-0.5 rounded hover:bg-[var(--clavion-surface-hover)] disabled:opacity-35 cursor-pointer disabled:cursor-default"
+                  aria-label="Previous version"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <span className="px-1">
+                  {activeVersionIdx + 1}/{versionCount}
+                </span>
+                <button
+                  type="button"
+                  disabled={activeVersionIdx >= versionCount - 1}
+                  onClick={() => onSwitchVersion(message.id, activeVersionIdx + 1)}
+                  className="p-0.5 rounded hover:bg-[var(--clavion-surface-hover)] disabled:opacity-35 cursor-pointer disabled:cursor-default"
+                  aria-label="Next version"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {onFeedback && (
+              <div className="inline-flex items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => onFeedback(message.id, feedback === 'up' ? null : 'up')}
+                  aria-label="Helpful reply"
+                  aria-pressed={feedback === 'up'}
+                  title="Good answer"
+                  className={`p-1.5 min-h-[30px] min-w-[30px] inline-flex items-center justify-center rounded-md transition-colors cursor-pointer ${
+                    feedback === 'up'
+                      ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                      : 'hover:bg-[var(--clavion-surface-hover)] hover:text-[var(--clavion-ink)]'
+                  }`}
+                >
+                  <ThumbsUp className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onFeedback(message.id, feedback === 'down' ? null : 'down')}
+                  aria-label="Needs improvement"
+                  aria-pressed={feedback === 'down'}
+                  title="Could be better"
+                  className={`p-1.5 min-h-[30px] min-w-[30px] inline-flex items-center justify-center rounded-md transition-colors cursor-pointer ${
+                    feedback === 'down'
+                      ? 'bg-[var(--clavion-error-bg)] text-[var(--clavion-error-accent)]'
+                      : 'hover:bg-[var(--clavion-surface-hover)] hover:text-[var(--clavion-ink)]'
+                  }`}
+                >
+                  <ThumbsDown className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {/* Progressive-disclosure More menu for secondary power actions */}
+            <div className="relative" ref={moreRef}>
+              <button
+                type="button"
+                onClick={() => {
+                  setRefineOpen(false);
+                  setMoreOpen((prev) => !prev);
+                }}
+                aria-label="More actions"
+                aria-haspopup="menu"
+                aria-expanded={moreOpen}
+                title="More actions"
+                className={`inline-flex items-center gap-1 px-1.5 min-h-[30px] min-w-[30px] justify-center rounded-md transition-colors cursor-pointer ${
+                  moreOpen || compareOpen || audioPlaying || podcastPlaying
+                    ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                    : 'hover:bg-[var(--clavion-surface-hover)] hover:text-[var(--clavion-ink)]'
+                }`}
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </button>
+
+              {moreOpen && (
+                <div
+                  role="menu"
+                  style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
+                  className="absolute left-0 sm:left-auto sm:right-0 bottom-full mb-1.5 w-52 max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface-elevated)] p-1 z-40 space-y-0.5 text-[12px]"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={audioLoading || podcastLoading}
+                    onClick={() => {
+                      setMoreOpen(false);
+                      void handleToggleSpeak();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left font-medium text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] disabled:opacity-50 cursor-pointer"
+                  >
+                    {audioPlaying ? <Square className="w-3.5 h-3.5 shrink-0" /> : <Volume2 className="w-3.5 h-3.5 shrink-0" />}
+                    <span>{audioPlaying ? 'Stop audio' : audioLoading ? 'Preparing voice…' : 'Read aloud'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={podcastLoading || audioLoading}
+                    onClick={() => {
+                      setMoreOpen(false);
+                      void handleTogglePodcast();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left font-medium text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] disabled:opacity-50 cursor-pointer"
+                  >
+                    {podcastPlaying ? <Square className="w-3.5 h-3.5 shrink-0" /> : <Headphones className="w-3.5 h-3.5 shrink-0" />}
+                    <span>{podcastPlaying ? 'Stop podcast' : podcastLoading ? 'Making podcast…' : 'Podcast summary'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={auditLoading}
+                    onClick={() => {
+                      setMoreOpen(false);
+                      void handleRunAudit();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left font-medium text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] disabled:opacity-50 cursor-pointer"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span>{auditLoading ? 'Checking…' : auditResult ? 'Hide fact check' : 'Fact check'}</span>
+                  </button>
+
+                  <div className="my-1 border-t border-[var(--clavion-border)]" />
+
+                  {onOpenArtifact && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        onOpenArtifact({
+                          id: `doc_${message.id}`,
+                          title: 'Writing & Document Canvas',
+                          kind: 'markdown',
+                          content: message.content,
+                          language: 'markdown',
+                        });
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left font-medium text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] cursor-pointer"
+                    >
+                      <PanelRightOpen className="w-3.5 h-3.5 shrink-0" />
+                      <span>Open in Canvas</span>
+                    </button>
+                  )}
+
+                  {comparePrompt && onAcceptCompareAnswer && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        setCompareOpen((prev) => !prev);
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left font-medium text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] cursor-pointer"
+                    >
+                      <Columns2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>{compareOpen ? 'Hide compare' : 'Compare models'}</span>
+                    </button>
+                  )}
+
+                  {onForkFromMessage && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        onForkFromMessage(message.id);
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left font-medium text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] cursor-pointer"
+                    >
+                      <GitBranch className="w-3.5 h-3.5 shrink-0" />
+                      <span>Branch chat</span>
+                    </button>
+                  )}
+
+                  {webCitations.length > 0 && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        handleCopyWithSources();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left font-medium text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5 shrink-0" />
+                      <span>Copy with sources</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      handleExportMarkdown();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left font-medium text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 shrink-0" />
+                    <span>Save note (.md)</span>
+                  </button>
+
+                  {replyWordCount >= 180 && (
+                    <div className="mt-1 pt-1.5 px-2.5 pb-1 border-t border-[var(--clavion-border)] text-[11px] text-[var(--clavion-ink-subtle)] tabular-nums">
+                      {replyWordCount} words · ~{replyReadMinutes} min read
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
 
             {audioError && (
               <span className="text-[var(--clavion-error-accent)] px-2">{audioError}</span>
@@ -932,10 +1250,25 @@ function MessageItemComponent({
           </div>
         )}
 
+        {!isStreaming && compareOpen && comparePrompt && onAcceptCompareAnswer && (
+          <CompareAnswerPane
+            prompt={comparePrompt}
+            history={compareHistory || []}
+            mode={message.mode}
+            currentModel={message.modelUsed}
+            customInstructions={customInstructions}
+            onUseAnswer={(nextContent, nextModel) => {
+              onAcceptCompareAnswer(message.id, nextContent, nextModel);
+              setCompareOpen(false);
+            }}
+            onClose={() => setCompareOpen(false)}
+          />
+        )}
+
         {!isStreaming && generatedAudio && (
           <div
             data-testid="message-audio-player"
-            className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3.5 py-2.5 space-y-2"
+            className="rounded-xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface)] shadow-[inset_0_1px_0_0_var(--clavion-specular)] px-3.5 py-2.5 space-y-2"
           >
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="font-medium text-[var(--clavion-ink)] flex items-center gap-1.5">
@@ -1006,20 +1339,21 @@ function MessageItemComponent({
         )}
 
         {!isStreaming && followUps && followUps.length > 0 && onSelectFollowUp && (
-          <div className="pt-2 border-t border-[var(--clavion-border)] space-y-1">
-            <div className="text-[11px] font-medium text-[var(--clavion-ink-subtle)]">
-              Suggested next steps
+          <div className="pt-2.5 space-y-2">
+            <div className="text-[12px] font-medium text-[var(--clavion-ink-subtle)]">
+              Keep going
             </div>
-            <div className="divide-y divide-[var(--clavion-border)] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] overflow-hidden">
+            <div className="divide-y divide-[var(--clavion-border)] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] overflow-hidden shadow-[inset_0_1px_0_0_var(--clavion-specular)]">
               {followUps.map((q, idx) => (
                 <button
                   key={idx}
                   type="button"
+                  onMouseMove={handleSpotlightMove}
                   onClick={() => onSelectFollowUp(q)}
-                  className="w-full flex items-center justify-between gap-2.5 px-3.5 py-2 text-left text-xs text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] transition-colors cursor-pointer"
+                  className="clavion-spotlight-card group/next w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 text-left text-[12.5px] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/70 transition-colors cursor-pointer"
                 >
-                  <span className="truncate">{q}</span>
-                  <ArrowRight className="w-3.5 h-3.5 shrink-0 text-[var(--clavion-ink-subtle)]" />
+                  <span className="relative z-10 truncate">{q}</span>
+                  <ArrowRight className="relative z-10 w-3.5 h-3.5 shrink-0 text-[var(--clavion-ink-subtle)] group-hover/next:text-[var(--clavion-accent-ink)] group-hover/next:translate-x-0.5 transition-all duration-150" />
                 </button>
               ))}
             </div>
@@ -1059,6 +1393,14 @@ export const MessageItem = memo(MessageItemComponent, (prev, next) => {
     prev.onEditUserMessage === next.onEditUserMessage &&
     prev.onRegenerateAssistant === next.onRegenerateAssistant &&
     prev.onOpenArtifact === next.onOpenArtifact &&
-    prev.onSelectFollowUp === next.onSelectFollowUp
+    prev.onSelectFollowUp === next.onSelectFollowUp &&
+    prev.comparePrompt === next.comparePrompt &&
+    prev.versionCount === next.versionCount &&
+    prev.activeVersionIdx === next.activeVersionIdx &&
+    prev.onSwitchVersion === next.onSwitchVersion &&
+    prev.onAcceptCompareAnswer === next.onAcceptCompareAnswer &&
+    prev.onForkFromMessage === next.onForkFromMessage &&
+    prev.feedback === next.feedback &&
+    prev.onFeedback === next.onFeedback
   );
 });

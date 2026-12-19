@@ -24,7 +24,7 @@ import {
   X,
   Youtube,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { authFetch } from '../lib/adminApi';
 import type {
   ArtifactItem,
@@ -36,11 +36,22 @@ import type {
   MemoryItemRecord,
 } from '../types/clavion';
 import { CodeSandboxPanel } from './CodeSandbox';
-import { YouTubeClonerPanel } from './YouTubeClonerPanel';
-import { VideoEditorPanel } from './VideoEditorPanel';
-import { ApexCorePanel } from './ApexCorePanel';
-import { PluginsPanel } from './PluginsPanel';
-import { FrontierPanel } from './FrontierPanel';
+
+const YouTubeClonerPanel = lazy(() =>
+  import('./YouTubeClonerPanel').then((m) => ({ default: m.YouTubeClonerPanel })),
+);
+const VideoEditorPanel = lazy(() =>
+  import('./VideoEditorPanel').then((m) => ({ default: m.VideoEditorPanel })),
+);
+const ApexCorePanel = lazy(() =>
+  import('./ApexCorePanel').then((m) => ({ default: m.ApexCorePanel })),
+);
+const PluginsPanel = lazy(() =>
+  import('./PluginsPanel').then((m) => ({ default: m.PluginsPanel })),
+);
+const FrontierPanel = lazy(() =>
+  import('./FrontierPanel').then((m) => ({ default: m.FrontierPanel })),
+);
 
 export type LabTab =
   | 'frontier'
@@ -64,64 +75,64 @@ const LAB_GROUPS: Array<{
   label: string;
   tabs: LabTab[];
 }> = [
-  { id: 'intelligence', label: 'Frontier & Intel', tabs: ['frontier', 'deep_research', 'agents', 'decision'] },
-  { id: 'creative', label: 'Creative & Video', tabs: ['youtube', 'video_editor', 'visual_studio', 'vision_ui'] },
+  { id: 'intelligence', label: 'Assistant & Research', tabs: ['frontier', 'deep_research', 'agents', 'decision'] },
+  { id: 'creative', label: 'Video & Design', tabs: ['youtube', 'video_editor', 'visual_studio', 'vision_ui'] },
   { id: 'voice', label: 'Voice & Audio', tabs: ['tts', 'podcast'] },
-  { id: 'core', label: 'Core & Extract', tabs: ['plugins', 'apex_core', 'structured'] },
+  { id: 'core', label: 'Tools & Helpers', tabs: ['plugins', 'apex_core', 'structured'] },
 ];
 
 const STUDIO_TAB_META: Record<LabTab, { label: string; subtitle: string }> = {
   frontier: {
-    label: 'Frontier Chain',
-    subtitle: 'Stateful reasoning, Search grounding, URL inspection, Python execution & Maps.',
+    label: 'Smart Assistant',
+    subtitle: 'Have a deeper conversation with live web search, code checks, and maps.',
   },
   deep_research: {
     label: 'Deep Research',
-    subtitle: 'Multi-wave parallel investigation pipeline with verified source synthesis.',
+    subtitle: 'Dig into any topic across multiple sources and get a clear summary.',
   },
   agents: {
-    label: 'Multi-Agent Team',
-    subtitle: 'Researcher, Architect, Reviewer & Synthesizer autonomous orchestration.',
+    label: 'Team Review',
+    subtitle: 'Get research, planning, review, and a final draft all in one go.',
   },
   decision: {
-    label: 'Decision Calibrator',
-    subtitle: 'Structured probability, option ranking & ordered rubric evaluation.',
+    label: 'Decision Helper',
+    subtitle: 'Weigh pros, cons, and options clearly before you choose.',
   },
   youtube: {
-    label: 'YouTube Cloner',
-    subtitle: 'Channel DNA extraction, viral topic discovery, scripts & SEO packs.',
+    label: 'YouTube Helper',
+    subtitle: 'Find video ideas, write scripts, and craft titles that click.',
   },
   video_editor: {
-    label: 'AI Video Editor',
-    subtitle: 'HyperFrames multi-track composition, color grading & visual effects.',
+    label: 'Video Editor',
+    subtitle: 'Combine clips, images, voiceover, color looks, and smooth cuts.',
   },
   visual_studio: {
     label: 'Visual Studio',
-    subtitle: 'Vector graphics generation, photo color tuning & background removal.',
+    subtitle: 'Create clean illustrations, tune photo colors, or remove backgrounds.',
   },
   vision_ui: {
-    label: 'UI-to-Code Vision',
-    subtitle: 'Convert interface screenshots & wireframes into responsive HTML5 previews.',
+    label: 'Screenshot to Code',
+    subtitle: 'Turn any UI screenshot or sketch into a working web layout.',
   },
   tts: {
-    label: 'Text to Speech',
-    subtitle: 'Unlimited-length multilingual voiceover studio with live segment stitching & MP3/WAV export.',
+    label: 'Voice Studio',
+    subtitle: 'Turn long or short scripts into warm, natural voices and save MP3 or WAV.',
   },
   podcast: {
-    label: 'Audio Overview',
-    subtitle: 'Turn articles or notes into a natural two-host conversational broadcast.',
+    label: 'Podcast Summary',
+    subtitle: 'Turn any article or set of notes into a natural two-person chat.',
   },
   plugins: {
-    label: 'Free Plugins',
-    subtitle: 'Manage built-in search, compute, creative & productivity extensions.',
+    label: 'Free Tools',
+    subtitle: 'Switch built-in helpers for search, writing, media, and documents.',
   },
   apex_core: {
-    label: '8-Pillar Core',
-    subtitle: 'Speculative solver, edge compute, vector memory, safety audit & circuit health.',
+    label: 'Advanced Lab',
+    subtitle: 'Extra workspace tools for memory, safety checks, and fast helpers.',
   },
   structured: {
-    label: 'Structured Extractor',
-    subtitle: 'Extract validated action plans, decision matrices & data tables into JSON.',
+    label: 'Notes to Table',
+    subtitle: 'Turn messy notes or transcripts into clean checklists, tables, or JSON.',
   },
 };
 
@@ -143,7 +154,7 @@ const FALLBACK_STUDIO_VOICES: VoiceCatalogItem[] = [
 
 const TTS_STYLE_PRESETS: Array<{ id: string; label: string; style: string }> = [
   { id: 'studio', label: 'Natural Studio', style: 'Clear, warm, articulate studio narration' },
-  { id: 'supernatural', label: 'The Unknown (Cinematic)', style: 'Haunting, atmospheric, mysterious cinematic narrator' },
+  { id: 'supernatural', label: 'Cinematic Mystery', style: 'Haunting, atmospheric, mysterious cinematic narrator' },
   { id: 'storyteller', label: 'Audiobook Storyteller', style: 'Expressive, immersive, nuanced storytelling voice' },
   { id: 'news', label: 'News & Documentary', style: 'Authoritative, crisp, balanced broadcast anchor' },
   { id: 'calm', label: 'Calm & Meditative', style: 'Soft, slow, tranquil, soothing voice' },
@@ -221,6 +232,7 @@ export function WorkbenchModal({
     ? youtubeAssistantActive
     : localAssistantActive;
   const [tab, setTab] = useState<LabTab>(initialTab);
+  const [railFilter, setRailFilter] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(true);
 
   // Deep Research Report Pipeline state
@@ -1125,19 +1137,19 @@ export function WorkbenchModal({
   };
 
   const studioItems = [
-    { id: 'frontier', label: 'Frontier Chain', icon: <Sparkles className="w-4 h-4 shrink-0" /> },
+    { id: 'frontier', label: 'Smart Assistant', icon: <Sparkles className="w-4 h-4 shrink-0" /> },
     { id: 'deep_research', label: 'Deep Research', icon: <Compass className="w-4 h-4 shrink-0" /> },
-    { id: 'agents', label: 'Multi-Agent Team', icon: <Bot className="w-4 h-4 shrink-0" /> },
-    { id: 'decision', label: 'Decision Calibrator', icon: <Scale className="w-4 h-4 shrink-0" /> },
-    { id: 'youtube', label: 'YouTube Cloner', icon: <Youtube className="w-4 h-4 shrink-0" /> },
-    { id: 'video_editor', label: 'AI Video Editor', icon: <Film className="w-4 h-4 shrink-0" /> },
+    { id: 'agents', label: 'Team Review', icon: <Bot className="w-4 h-4 shrink-0" /> },
+    { id: 'decision', label: 'Decision Helper', icon: <Scale className="w-4 h-4 shrink-0" /> },
+    { id: 'youtube', label: 'YouTube Helper', icon: <Youtube className="w-4 h-4 shrink-0" /> },
+    { id: 'video_editor', label: 'Video Editor', icon: <Film className="w-4 h-4 shrink-0" /> },
     { id: 'visual_studio', label: 'Visual Studio', icon: <Palette className="w-4 h-4 shrink-0" /> },
-    { id: 'vision_ui', label: 'UI-to-Code Vision', icon: <ImageIcon className="w-4 h-4 shrink-0" /> },
-    { id: 'tts', label: 'Text to Speech', icon: <Volume2 className="w-4 h-4 shrink-0" /> },
-    { id: 'podcast', label: 'Audio Overview', icon: <Headphones className="w-4 h-4 shrink-0" /> },
-    { id: 'plugins', label: 'Free Plugins', icon: <Plug className="w-4 h-4 shrink-0" /> },
-    { id: 'apex_core', label: '8-Pillar Core', icon: <Cpu className="w-4 h-4 shrink-0" /> },
-    { id: 'structured', label: 'Structured Extractor', icon: <Table2 className="w-4 h-4 shrink-0" /> },
+    { id: 'vision_ui', label: 'Screenshot to Code', icon: <ImageIcon className="w-4 h-4 shrink-0" /> },
+    { id: 'tts', label: 'Voice Studio', icon: <Volume2 className="w-4 h-4 shrink-0" /> },
+    { id: 'podcast', label: 'Podcast Summary', icon: <Headphones className="w-4 h-4 shrink-0" /> },
+    { id: 'plugins', label: 'Free Tools', icon: <Plug className="w-4 h-4 shrink-0" /> },
+    { id: 'apex_core', label: 'Advanced Lab', icon: <Cpu className="w-4 h-4 shrink-0" /> },
+    { id: 'structured', label: 'Notes to Table', icon: <Table2 className="w-4 h-4 shrink-0" /> },
   ] as const;
 
   const activeTabMeta = STUDIO_TAB_META[tab];
@@ -1145,7 +1157,7 @@ export function WorkbenchModal({
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex ${
+      className={`fixed inset-0 z-50 flex backdrop-blur-md ${
         isFullscreen ? 'items-stretch justify-stretch sm:p-2.5 lg:p-3' : 'items-end sm:items-center justify-center sm:p-5'
       }`}
       style={{ backgroundColor: 'var(--clavion-overlay)' }}
@@ -1156,33 +1168,33 @@ export function WorkbenchModal({
     >
       <div
         style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
-        className={`w-full border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] overflow-hidden flex flex-col ${
+        className={`w-full border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface-elevated)] overflow-hidden flex flex-col shadow-[inset_0_1px_0_0_var(--clavion-specular)] ${
           isFullscreen
             ? 'h-full sm:rounded-2xl'
             : 'max-w-6xl rounded-t-3xl sm:rounded-2xl h-[92vh] sm:h-[88vh]'
         }`}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Single-Row Top Studio Header Bar (3 clean zones) */}
-        <header className="flex items-center justify-between gap-4 px-4 sm:px-6 h-14 border-b border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] shrink-0">
+        {/* Single-Row Top Studio Header Bar (Linear × Raycast frosted chrome) */}
+        <header className="flex items-center justify-between gap-4 px-4 sm:px-6 h-14 border-b border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)]/90 backdrop-blur-xl shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-[var(--clavion-accent-soft)] flex items-center justify-center shrink-0">
-              <FlaskConical className="w-4 h-4 text-[var(--clavion-accent-ink)]" />
+            <div className="w-7 h-7 rounded-lg border border-[var(--clavion-border-strong)] bg-[var(--clavion-accent-soft)] flex items-center justify-center shrink-0 shadow-[inset_0_1px_0_0_var(--clavion-specular)]">
+              <FlaskConical className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
             </div>
-            <div className="flex items-center gap-2 min-w-0 text-sm">
+            <div className="flex items-center gap-2 min-w-0 text-[13px]">
               <h2
                 id="workbench-title"
-                className="font-semibold tracking-tight text-[var(--clavion-ink)] whitespace-nowrap shrink-0"
+                className="font-semibold tracking-[-0.015em] text-[var(--clavion-ink)] whitespace-nowrap shrink-0"
               >
                 Clavion Studio
               </h2>
-              <span className="hidden sm:inline text-[var(--clavion-ink-subtle)] shrink-0" aria-hidden="true">
+              <span className="hidden sm:inline text-[var(--clavion-ink-subtle)]/70 shrink-0" aria-hidden="true">
                 /
               </span>
               <span className="hidden md:inline text-xs font-medium text-[var(--clavion-ink-muted)] whitespace-nowrap shrink-0">
                 {activeGroupObj?.label}
               </span>
-              <span className="hidden md:inline text-[var(--clavion-ink-subtle)] shrink-0" aria-hidden="true">
+              <span className="hidden md:inline text-[var(--clavion-ink-subtle)]/70 shrink-0" aria-hidden="true">
                 /
               </span>
               <span className="hidden sm:inline text-xs font-semibold text-[var(--clavion-ink)] truncate">
@@ -1195,7 +1207,7 @@ export function WorkbenchModal({
             <button
               type="button"
               onClick={() => setIsFullscreen((prev) => !prev)}
-              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:border-[var(--clavion-border-strong)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:border-[var(--clavion-border-strong)] shadow-[inset_0_1px_0_0_var(--clavion-specular)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               aria-label={isFullscreen ? 'Switch to windowed view' : 'Expand to full screen'}
               title={isFullscreen ? 'Compact window' : 'Full screen workspace'}
             >
@@ -1205,11 +1217,12 @@ export function WorkbenchModal({
             <button
               type="button"
               onClick={onClose}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-2 px-2.5 h-8 rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:border-[var(--clavion-border-strong)] hover:bg-[var(--clavion-surface-hover)] shadow-[inset_0_1px_0_0_var(--clavion-specular)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               aria-label="Close intelligence lab"
             >
-              <X className="w-4 h-4" />
+              <X className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Close</span>
+              <kbd className="clavion-kbd hidden sm:inline-flex">ESC</kbd>
             </button>
           </div>
         </header>
@@ -1229,11 +1242,13 @@ export function WorkbenchModal({
                   }}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     active
-                      ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)] font-semibold'
-                      : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]'
+                      ? 'bg-[var(--clavion-surface)] border border-[var(--clavion-border-strong)] text-[var(--clavion-ink)] font-semibold shadow-[inset_0_1px_0_0_var(--clavion-specular)]'
+                      : 'border border-transparent text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]'
                   }`}
                 >
-                  {item.icon}
+                  <span className={active ? 'text-[var(--clavion-accent-ink)]' : 'text-[var(--clavion-ink-subtle)]'}>
+                    {item.icon}
+                  </span>
                   <span>{item.label}</span>
                 </button>
               );
@@ -1245,65 +1260,103 @@ export function WorkbenchModal({
         <div className="flex flex-1 min-h-0 overflow-hidden">
           <aside
             aria-label="Studio tools navigation"
-            className="hidden lg:flex w-60 shrink-0 flex-col border-r border-[var(--clavion-border)] bg-[var(--clavion-rail)] overflow-y-auto p-3.5 space-y-5"
+            className="hidden lg:flex w-60 shrink-0 flex-col border-r border-[var(--clavion-border)] bg-[var(--clavion-rail)] overflow-y-auto p-3.5 space-y-4"
           >
-            {LAB_GROUPS.map((grp) => (
-              <div key={grp.id} className="space-y-1">
-                <div className="px-2.5 pb-1 text-[11px] font-semibold text-[var(--clavion-ink-subtle)]">
-                  {grp.label}
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={railFilter}
+                onChange={(e) => setRailFilter(e.target.value)}
+                placeholder="Find a tool…"
+                aria-label="Filter studio tools"
+                className="w-full h-8 pl-8 pr-2.5 rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
+              />
+            </div>
+
+            {LAB_GROUPS.map((grp) => {
+              const q = railFilter.trim().toLowerCase();
+              const visibleTabs = grp.tabs.filter((tabId) => {
+                if (!q) return true;
+                const item = studioItems.find((s) => s.id === tabId);
+                return Boolean(item && (item.label.toLowerCase().includes(q) || STUDIO_TAB_META[tabId].subtitle.toLowerCase().includes(q)));
+              });
+              if (visibleTabs.length === 0) return null;
+              return (
+                <div key={grp.id} className="space-y-1">
+                  <div className="px-2.5 pb-1 text-[11.5px] font-medium text-[var(--clavion-ink-subtle)]">
+                    {grp.label}
+                  </div>
+                  <div className="space-y-0.5">
+                    {visibleTabs.map((tabId) => {
+                      const item = studioItems.find((s) => s.id === tabId);
+                      if (!item) return null;
+                      const active = tab === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          data-testid={`lab-tab-${item.id}`}
+                          onClick={() => {
+                            setTab(item.id);
+                            setError(null);
+                          }}
+                          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[12.5px] transition-all duration-150 whitespace-nowrap cursor-pointer border ${
+                            active
+                              ? 'bg-[var(--clavion-surface)] border-[var(--clavion-border-strong)] text-[var(--clavion-ink)] font-semibold shadow-[inset_0_1px_0_0_var(--clavion-specular)]'
+                              : 'border-transparent text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] font-medium'
+                          }`}
+                        >
+                          <span className={active ? 'text-[var(--clavion-accent-ink)]' : 'text-[var(--clavion-ink-subtle)]'}>
+                            {item.icon}
+                          </span>
+                          <span className="truncate">{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-                <div className="space-y-0.5">
-                  {grp.tabs.map((tabId) => {
-                    const item = studioItems.find((s) => s.id === tabId);
-                    if (!item) return null;
-                    const active = tab === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        data-testid={`lab-tab-${item.id}`}
-                        onClick={() => {
-                          setTab(item.id);
-                          setError(null);
-                        }}
-                        className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[12.5px] transition-colors whitespace-nowrap cursor-pointer border ${
-                          active
-                            ? 'bg-[var(--clavion-surface)] border-[var(--clavion-border)] text-[var(--clavion-ink)] font-semibold'
-                            : 'border-transparent text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] font-medium'
-                        }`}
-                      >
-                        <span className={active ? 'text-[var(--clavion-accent-ink)]' : 'text-[var(--clavion-ink-subtle)]'}>
-                          {item.icon}
-                        </span>
-                        <span className="truncate">{item.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </aside>
 
-          <main className="flex-1 min-w-0 overflow-y-auto bg-[var(--clavion-bg)]">
-            <div className="max-w-6xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
-              {/* Crisp Studio Section Heading */}
-              <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1.5 pb-4 border-b border-[var(--clavion-border)]">
-                <div>
-                  <h3 className="text-lg font-semibold tracking-tight text-[var(--clavion-ink)]">
+          <main className="relative flex-1 min-w-0 overflow-y-auto bg-[var(--clavion-bg)]">
+            {/* Subtle Vercel Hairline Coordinate Header Band */}
+            <div className="relative overflow-hidden border-b border-[var(--clavion-border)]">
+              <div
+                className="clavion-vercel-grid pointer-events-none absolute inset-0 opacity-65"
+                aria-hidden="true"
+              />
+              <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+                <div className="space-y-1">
+                  <div className="text-[11.5px] font-medium text-[var(--clavion-ink-subtle)]">
+                    {activeGroupObj?.label}
+                  </div>
+                  <h3 className="text-xl font-semibold tracking-[-0.02em] text-[var(--clavion-ink)]">
                     {activeTabMeta.label}
                   </h3>
-                  <p className="text-xs text-[var(--clavion-ink-muted)] mt-0.5">
+                  <p className="text-[12.5px] text-[var(--clavion-ink-muted)]">
                     {activeTabMeta.subtitle}
                   </p>
                 </div>
               </div>
+            </div>
 
+            <div className="max-w-6xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
               {error && (
                 <div className="rounded-xl border border-[var(--clavion-error-border)] bg-[var(--clavion-error-bg)] px-4 py-3 text-xs text-[var(--clavion-error-ink)]">
                   {error}
                 </div>
               )}
 
+          <Suspense
+            fallback={
+              <div className="py-20 flex items-center justify-center gap-2 text-xs text-[var(--clavion-ink-muted)]">
+                <Loader2 className="w-4 h-4 animate-spin text-[var(--clavion-accent-ink)]" />
+                <span>Loading tool…</span>
+              </div>
+            }
+          >
           {tab === 'frontier' && (
             <FrontierPanel
               memories={memories}
@@ -1415,6 +1468,7 @@ export function WorkbenchModal({
               onError={setError}
             />
           )}
+          </Suspense>
 
           {tab === 'tts' && (() => {
             const wordCount = ttsText.trim() ? ttsText.trim().split(/\s+/).length : 0;
@@ -1814,8 +1868,8 @@ export function WorkbenchModal({
 
               {researchPlan.length > 0 && (
                 <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-3.5 space-y-2">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--clavion-ink-subtle)]">
-                    Planned Investigation Tracks
+                  <div className="text-[11px] font-medium text-[var(--clavion-ink-subtle)]">
+                    Research Plan
                   </div>
                   <div className="space-y-1.5">
                     {researchPlan.map((item, idx) => (
@@ -1850,7 +1904,7 @@ export function WorkbenchModal({
                 <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-[var(--clavion-ink)]">
-                      Synthesized Research Report
+                      Research Summary
                     </span>
                     <div className="flex items-center gap-2">
                       <button
@@ -2205,7 +2259,7 @@ export function WorkbenchModal({
               <div className="lg:col-span-6 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 sm:p-5 space-y-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="text-xs font-semibold text-[var(--clavion-ink)]">
-                    Extraction Schema
+                    What to pull out
                   </label>
                   <select
                     value={structPreset}
@@ -2213,7 +2267,7 @@ export function WorkbenchModal({
                     className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] px-3 py-1.5 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
                   >
                     <option value="action_plan">Action Plan &amp; Risks</option>
-                    <option value="decision_matrix">Pros / Cons Decision Matrix</option>
+                    <option value="decision_matrix">Pros &amp; Cons List</option>
                     <option value="data_table">Structured Data Table</option>
                     <option value="code_audit">Code Security &amp; Quality Audit</option>
                   </select>
@@ -2336,7 +2390,7 @@ export function WorkbenchModal({
                     className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:opacity-50 text-[var(--clavion-accent-contrast)] text-xs font-semibold cursor-pointer whitespace-nowrap"
                   >
                     {decLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    <span>{decLoading ? 'Calibrating…' : 'Run Calibrated Evaluation'}</span>
+                    <span>{decLoading ? 'Scoring…' : 'Score this option'}</span>
                   </button>
                 </div>
               </div>
@@ -2345,7 +2399,7 @@ export function WorkbenchModal({
                 {decResult ? (
                   <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 sm:p-5 space-y-2.5 text-xs">
                     <div className="font-semibold text-[var(--clavion-ink)]">
-                      Calibrated Decision Output (gemini-decision-2)
+                      Decision Summary
                     </div>
                     <pre className="font-mono-code text-[var(--clavion-ink-muted)] overflow-x-auto max-h-[380px]">
                       {JSON.stringify(decResult, null, 2)}
@@ -2354,10 +2408,10 @@ export function WorkbenchModal({
                 ) : (
                   <div className="rounded-xl border border-dashed border-[var(--clavion-border-strong)] bg-[var(--clavion-surface)] p-8 text-center space-y-1.5">
                     <div className="text-xs font-semibold text-[var(--clavion-ink)]">
-                      Calibrated Decision Breakdown
+                      Your Score Breakdown
                     </div>
                     <p className="text-xs text-[var(--clavion-ink-muted)] leading-relaxed">
-                      Probability weights and rubric scoring appear here once evaluated.
+                      Scores and clear pros and cons appear here once evaluated.
                     </p>
                   </div>
                 )}
@@ -2504,7 +2558,7 @@ export function WorkbenchModal({
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:opacity-50 text-[var(--clavion-accent-contrast)] text-xs font-medium cursor-pointer"
                 >
                   {agentRunning && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{agentRunning ? activeAgentStage || 'Running Pipeline…' : 'Run 4-Agent Pipeline'}</span>
+                  <span>{agentRunning ? activeAgentStage || 'Reviewing…' : 'Start Team Review'}</span>
                 </button>
               </div>
 

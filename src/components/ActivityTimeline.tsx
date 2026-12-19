@@ -78,7 +78,7 @@ export function ActivityTimeline({
         <div className="flex items-center gap-2 text-[var(--clavion-ink)] font-medium min-w-0">
           <SupernaturalThinkingSigil size={16} />
           <span className="truncate">
-            {hasStreamingText ? 'Channeling response' : activeStage || 'Channeling intelligence…'}
+            {hasStreamingText ? 'Writing reply…' : activeStage || 'Thinking through it…'}
           </span>
         </div>
         <span className="text-[11.5px] font-mono-code text-[var(--clavion-ink-subtle)] tabular-nums shrink-0">

@@ -526,18 +526,18 @@ export function fastClassifyIntent(prompt: string, hasAttachments: boolean): Int
     );
 
   const deepCue =
-    /\b(prove|derive|multi-tenant|distributed architecture|trade-?offs?|system design|full[- ]stack|production[- ]ready|end[- ]to[- ]end|root[- ]cause|security audit|threat model|refactor|benchmark|optimize)\b/i.test(
+    /\b(prove|derive|multi-tenant|distributed architecture|trade-?offs?|system design|full[- ]stack|production[- ]ready|end[- ]to[- ]end|root[- ]cause|security audit|threat model|refactor|benchmark|optimize|tulona\s*koro|parthokko|bisleshon|bujhiye\s*bolo|plan\s*dao|strategy\s*dao|roadmap\s*dao|step\s*by\s*step|code\s*review)\b/i.test(
       lower,
     ) ||
-    /(তুলনা করো|পার্থক্য|ব্যাখ্যা করো|সমাধান দাও|আর্কিটেকচার|বিশ্লেষণ|সম্পূর্ণ|প্রোডাকশন|অডিট)/.test(trimmed) ||
+    /(তুলনা করো|পার্থক্য|ব্যাখ্যা করো|বুঝিয়ে বলো|বুঝিয়ে বলো|সমাধান দাও|আর্কিটেকচার|বিশ্লেষণ|সম্পূর্ণ|প্রোডাকশন|অডিট|প্ল্যান দাও|স্ট্র্যাটেজি)/.test(trimmed) ||
     (trimmed.length > 140 &&
       /\b(compare|architecture|design|analyze|evaluate|strategy|critique|audit|build|implement|debug)\b/i.test(lower));
 
   const codeCue =
-    /\b(typescript|javascript|python|sql|react|next\.?js|vite|express|fastapi|rust|golang|c\+\+|java|function|regex|code|bug|error|fix|debug|api|database|postgres|sqlite|firestore|docker|kubernetes|css|tailwind|html|svg|three\.?js|webgl|chart\.?js|node|app|website|dashboard|game|3d|auth|oauth|jwt|webhook|schema|algorithm|component)\b/i.test(
+    /\b(typescript|javascript|python|sql|react|next\.?js|vite|express|fastapi|rust|golang|c\+\+|java|function|regex|code|bug|error|fix|debug|api|database|postgres|sqlite|firestore|docker|kubernetes|css|tailwind|html|svg|three\.?js|webgl|chart\.?js|node|app|website|dashboard|game|3d|auth|oauth|jwt|webhook|schema|algorithm|component|banaw|baniye\s*dao|fix\s*koro|thik\s*koro|debug\s*koro|error\s*asche|kaj\s*korche\s*na)\b/i.test(
       lower,
     ) ||
-    /(কোড|বাগ|অ্যাপ|ওয়েবসাইট|ওয়েবসাইট|ড্যাশবোর্ড|গেম|ডাটাবেস|সিকিউরিটি|বানাও|তৈরি\s*করো|ঠিক\s*করো)/.test(trimmed);
+    /(কোড|বাগ|এরর|অ্যাপ|ওয়েবসাইট|ওয়েবসাইট|ড্যাশবোর্ড|গেম|ডাটাবেস|সিকিউরিটি|বানাও|তৈরি\s*করো|ঠিক\s*করো|কাজ\s*করছে\s*না)/.test(trimmed);
 
   if (deepCue && !isBookOrScholarlyPrompt(trimmed) && !isGrowthAssistantPrompt(trimmed, urls)) {
     return {
@@ -575,7 +575,11 @@ export function fastClassifyIntent(prompt: string, hasAttachments: boolean): Int
     };
   }
 
-  const creativeCue = /\b(write|draft|essay|story|poem|email|memo|blog|script|rewrite)\b/i.test(lower);
+  const creativeCue =
+    /\b(write|draft|essay|story|poem|email|memo|blog|script|rewrite|caption|hook|headline|likhe\s*dao|likho|golpo|kobita|script\s*dao|caption\s*dao|email\s*likh|article\s*likh|post\s*likh)\b/i.test(
+      lower,
+    ) ||
+    /(লিখে দাও|লিখো|গল্প|কবিতা|ইমেইল|স্ক্রিপ্ট|ব্লগ|আর্টিকেল|ক্যাপশন|রচনা|পোস্ট লিখে)/.test(trimmed);
   if (creativeCue) {
     return {
       intent: 'writing',
@@ -716,7 +720,7 @@ export function buildSystemInstruction(params: {
     'Craft & Response Standards:',
     '- Start directly with the substance — never open with empty filler ("Certainly!", "Great question!", "As an AI..."). Put the direct bottom-line answer first, then structured supporting detail.',
     depthRule,
-    '- Language fluency: Match the user’s language effortlessly (English, natural Bengali বাংলা, or Banglish) with crisp, modern phrasing.',
+    '- Language fluency: Match the user’s exact language and script effortlessly. If they write in Bengali (বাংলা), reply in warm, natural, modern spoken Bangladeshi Bangla (never stiff dictionary translations). If they write in Banglish, reply in crisp, friendly everyday Banglish keeping technical terms in clear English. If English, reply in sharp, clear modern English.',
     '- Complete code only: Whenever writing code, provide complete, self-contained, runnable implementations without "// TODO" or truncated placeholders.',
     '- Visual structure: Use scannable headings, crisp comparison tables, bold key takeaways, and fenced code blocks with language tags.',
     '- ZERO-HALLUCINATION & VERIFIED-TRUTH MANDATE: Never invent, guess, or fabricate statistics, subscriber counts, video titles, book quotes, page/verse numbers, dates, URLs, citations, or claims. If a live tool or pre-grounded payload did not verify a figure, explicitly label it "Unverified / Not publicly visible" rather than guessing.',

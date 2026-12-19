@@ -1,5 +1,6 @@
 import {
   ArrowUp,
+  Bookmark,
   Check,
   ChevronDown,
   Cpu,
@@ -55,38 +56,38 @@ interface EngineOption {
 const ENGINE_OPTIONS: EngineOption[] = [
   {
     id: 'auto',
-    label: 'Clavion Brain (Auto)',
-    shortLabel: 'Brain',
-    badge: 'Smart Router',
-    hint: 'Routes each task via fast Gemini 3.1 Flash-Lite with auto-failover',
+    label: 'Clavion (Auto)',
+    shortLabel: 'Auto',
+    badge: 'Best pick',
+    hint: 'Picks the right model for each message automatically',
   },
   {
     id: 'gemini-3.1-flash-lite',
     label: 'Gemini 3.1 Flash-Lite',
     shortLabel: '3.1 Flash-Lite',
-    badge: 'Flagship',
-    hint: 'Verified ultra-fast thinking, JSON, functions & Python execution',
+    badge: 'Balanced',
+    hint: 'Fast, thoughtful replies with web search and code',
   },
   {
     id: 'gemini-3.5-flash-lite',
     label: 'Gemini 3.5 Flash-Lite',
     shortLabel: '3.5 Lite',
-    badge: 'Ultra-Fast',
-    hint: 'Sub-second responses for crisp synthesis & translations',
+    badge: 'Fast',
+    hint: 'Quick answers, summaries, and natural translations',
   },
   {
     id: 'gemma-4-26b-a4b-it',
-    label: 'Gemma 4 26B (Open)',
+    label: 'Gemma 4 26B',
     shortLabel: 'Gemma 26B',
-    badge: 'Open-Source',
-    hint: 'Open-weights Gemma 4 26B reasoning model via tool grounding',
+    badge: 'Open model',
+    hint: 'Open-weights reasoning model for coding and ideas',
   },
   {
     id: 'gemini-4-hydrogen',
     label: 'Gemini 4 Hydrogen',
     shortLabel: 'Hydrogen',
     badge: 'Preview',
-    hint: 'Deep preview engine (auto-falls back cleanly if congested)',
+    hint: 'Experimental deep model (switches smoothly if busy)',
   },
 ];
 
@@ -97,11 +98,11 @@ interface ModeOption {
 }
 
 const MODE_OPTIONS: ModeOption[] = [
-  { id: 'auto', label: 'Auto', hint: 'Adaptive routing & depth' },
-  { id: 'deep_think', label: 'Deep Think', hint: 'Extended multi-step reasoning' },
-  { id: 'research', label: 'Research', hint: 'Live web search & citations' },
-  { id: 'expert', label: 'Expert', hint: 'Senior technical precision' },
-  { id: 'creative', label: 'Creative', hint: 'Editorial & divergent craft' },
+  { id: 'auto', label: 'Auto', hint: 'Automatically fits your question' },
+  { id: 'deep_think', label: 'Deep Think', hint: 'Takes extra time to think step by step' },
+  { id: 'research', label: 'Research', hint: 'Searches the web and shares sources' },
+  { id: 'expert', label: 'Expert', hint: 'Detailed help for tricky topics' },
+  { id: 'creative', label: 'Creative', hint: 'Warm, natural, human-sounding writing' },
 ];
 
 const TOOL_OPTIONS: Array<{
@@ -113,9 +114,9 @@ const TOOL_OPTIONS: Array<{
 }> = [
   {
     id: 'auto',
-    label: 'Auto routing',
+    label: 'Auto',
     shortLabel: 'Tools',
-    hint: 'Choose tools automatically per prompt',
+    hint: 'Pick helpful tools only when needed',
     icon: SlidersHorizontal,
   },
   {
@@ -127,9 +128,9 @@ const TOOL_OPTIONS: Array<{
   },
   {
     id: 'python',
-    label: 'Python Sandbox',
+    label: 'Code Runner',
     shortLabel: 'Python',
-    hint: 'Compute and verify with live Python',
+    hint: 'Run quick Python math or code checks',
     icon: Terminal,
   },
   {
@@ -153,14 +154,14 @@ interface SlashCommandOption {
 const SLASH_COMMANDS: SlashCommandOption[] = [
   {
     cmd: '/frontier',
-    label: 'Frontier Chain Studio',
-    hint: 'Open stateful Gemini Interactions chain (Search, Python & live thought trace)',
+    label: 'Smart Assistant',
+    hint: 'Open step-by-step chat with web search, code checks, and notes',
     template: '__OPEN_FRONTIER__',
   },
   {
     cmd: '/audit',
-    label: 'Principal Security & Code Audit',
-    hint: 'Run deterministic security check + architectural failure-mode stress-test',
+    label: 'Code & Security Review',
+    hint: 'Check your code for bugs, security risks, and weak spots',
     mode: 'expert',
     template: 'Perform a principal-engineer code, security, and failure-mode audit on:\n\n',
   },
@@ -173,64 +174,64 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
   },
   {
     cmd: '/3d',
-    label: '3D WebGL Scene',
-    hint: 'Build an interactive 3D Three.js scene with OrbitControls',
+    label: '3D Scene',
+    hint: 'Create an interactive 3D scene you can rotate and zoom',
     mode: 'expert',
     template:
       'Build an interactive 3D WebGL scene using Three.js (import * as THREE from "three" and OrbitControls from "three/addons/controls/OrbitControls.js") in one HTML file for: ',
   },
   {
     cmd: '/deep',
-    label: 'Deep Think',
-    hint: 'Switch to extended multi-step reasoning',
+    label: 'Think Deeper',
+    hint: 'Take extra time to reason through a tricky question',
     mode: 'deep_think',
     template: '',
   },
   {
     cmd: '/research',
     label: 'Web Research',
-    hint: 'Switch to Research with live Google Search citations',
+    hint: 'Look up fresh facts online with linked sources',
     mode: 'research',
     tool: 'search',
     template: '',
   },
   {
     cmd: '/python',
-    label: 'Python Sandbox',
-    hint: 'Enable live Python compute & verification',
+    label: 'Code Runner',
+    hint: 'Run Python to calculate, test, or double-check results',
     mode: 'auto',
     tool: 'python',
     template: '',
   },
   {
     cmd: '/write',
-    label: 'Editorial Writing',
-    hint: 'Switch to Creative mode without AI clichés',
+    label: 'Natural Writing',
+    hint: 'Write warmly and clearly without stiff clichés',
     mode: 'creative',
     template: '',
   },
   {
     cmd: '/youtube',
-    label: 'YouTube Channel Cloner',
-    hint: 'Clone a YouTube channel, find viral topics, scripts, prompts & SEO',
+    label: 'YouTube Helper',
+    hint: 'Study a channel, brainstorm video ideas, scripts, and titles',
     template: '__OPEN_YOUTUBE__',
   },
   {
     cmd: '/video',
-    label: 'AI Video Editor',
-    hint: 'Edit videos with matching images, video clips, voiceover & transitions',
+    label: 'Video Editor',
+    hint: 'Put together clips, images, voiceover, and smooth transitions',
     template: '__OPEN_VIDEO_EDITOR__',
   },
   {
     cmd: '/plugins',
-    label: 'Free Plugins Hub',
-    hint: 'Toggle 27 free plugins: HyperFrames, Books, Python, Three.js, Maps & 50-File Reader',
+    label: 'Free Tools',
+    hint: 'Turn on built-in helpers for video, books, code, 3D, voice, maps & files',
     template: '__OPEN_PLUGINS__',
   },
   {
     cmd: '/tts',
-    label: 'Text to Speech (MP3)',
-    hint: 'Open Voice Studio with 2,000+ voices and MP3 download',
+    label: 'Voice Studio (MP3)',
+    hint: 'Turn any script into natural speech with 2,000+ voices',
     template: '__OPEN_TTS__',
   },
   {
@@ -243,21 +244,21 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
   {
     cmd: '/hack',
     label: 'Ethical Hacking Lab',
-    hint: 'Learn ethical hacking visually with interactive Kali terminal & network simulators',
+    hint: 'Learn ethical hacking visually with interactive terminal & network demos',
     mode: 'expert',
     template: 'আমাকে ভিজ্যুয়াল ও ইন্টারেক্টিভ সিমুলেটরসহ এথিক্যাল হ্যাকিং শেখাও: ',
   },
   {
     cmd: '/cyber',
-    label: 'Cybersecurity Visual Academy',
-    hint: 'Visual deep-dive into OWASP Top 10, penetration testing & defensive blueprints',
+    label: 'Cybersecurity Guide',
+    hint: 'Visual walkthrough of common security risks and how to stay safe',
     mode: 'expert',
     template: 'Teach me cybersecurity & penetration testing visually with interactive Canvas lab: ',
   },
   {
     cmd: '/intellect',
-    label: 'Autonomous Intellect & Creative Agency',
-    hint: 'Execute any task autonomously with innate intellect, first-principles logic & creativity',
+    label: 'Creative Help',
+    hint: 'Tackle any goal thoughtfully from scratch with fresh ideas',
     mode: 'expert',
     template: 'তোমার নিজস্ব মেধা ও ক্রিয়েটিভিটি কাজে লাগিয়ে এই কাজটি সম্পূর্ণ নিখুঁতভাবে করে দাও: ',
   },
@@ -416,6 +417,7 @@ interface ComposerProps {
   onLocationResolved?: (loc: { latitude: number; longitude: number } | undefined) => void;
   onOpenLiveStudio: () => void;
   onOpenWorkbench: (tab?: LabTab) => void;
+  onOpenPrompts?: () => void;
   externalAppendText?: { id: number; text: string } | null;
   externalDropFiles?: { id: number; files: File[] } | null;
   isStreaming: boolean;
@@ -508,6 +510,7 @@ export function Composer({
   onLocationResolved,
   onOpenLiveStudio,
   onOpenWorkbench,
+  onOpenPrompts,
   externalAppendText,
   externalDropFiles,
   isStreaming,
@@ -949,36 +952,31 @@ export function Composer({
 
   return (
     <div className="relative z-10 shrink-0 px-4 sm:px-10 pb-4 sm:pb-6 pt-3 bg-transparent">
-      <div className="max-w-[880px] mx-auto space-y-2.5">
-        <div className="relative group rounded-[20px] p-[1.5px] google-animated-border shadow-[0_10px_36px_rgba(66,133,244,0.16)] transition-all duration-300 hover:shadow-[0_14px_44px_rgba(66,133,244,0.24)] focus-within:shadow-[0_16px_52px_rgba(66,133,244,0.3)]">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -inset-[1px] -z-10 rounded-[21px] google-animated-glow blur-md opacity-30 transition-opacity duration-300 group-hover:opacity-50 group-focus-within:opacity-70"
-          />
-          <div
-            onDragEnter={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              setDragging(true);
-            }}
-            onDragOver={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              setDragging(true);
-            }}
-            onDragLeave={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                setDragging(false);
-              }
-            }}
-            onDrop={handleDrop}
-            onPaste={handlePaste}
-            className="clavion-glass-card relative rounded-[18.5px] border-0 transition-all duration-300 bg-[var(--clavion-surface)]"
-          >
+      <div className="max-w-[920px] mx-auto space-y-2">
+        <div
+          onDragEnter={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setDragging(true);
+          }}
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setDragging(true);
+          }}
+          onDragLeave={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+              setDragging(false);
+            }
+          }}
+          onDrop={handleDrop}
+          onPaste={handlePaste}
+          className="clavion-composer-shell"
+        >
           {dragging && (
-            <div className="absolute inset-0 z-10 rounded-[18.5px] flex items-center justify-center gap-2 bg-[var(--clavion-surface-elevated)] text-sm font-medium text-[var(--clavion-accent-ink)] pointer-events-none border-2 border-dashed border-[var(--clavion-accent)]">
+            <div className="absolute inset-0 z-10 rounded-[15px] flex items-center justify-center gap-2 bg-[var(--clavion-surface-elevated)]/95 text-sm font-medium text-[var(--clavion-accent-ink)] pointer-events-none border border-dashed border-[var(--clavion-accent)]">
               <Upload className="w-4 h-4" />
               <span>Drop images or files here (also supports Ctrl+V paste)</span>
             </div>
@@ -1130,12 +1128,12 @@ export function Composer({
               onKeyDown={handleKeyDown}
               placeholder={
                 transcribing
-                  ? 'Transcribing voice input…'
+                  ? 'Turning your voice into text…'
                   : toolPreset === 'python'
-                    ? 'Ask Clavion to compute or verify with Python…'
+                    ? 'Ask a math, code, or data question…'
                     : toolPreset === 'maps'
-                      ? 'Ask about places, routes, or local spots…'
-                      : 'Ask Clavion anything, paste (Ctrl+V) or drop images, or type /…'
+                      ? 'Ask about places, cafes, or routes…'
+                      : 'Write a message, drop a file, or paste an image…'
               }
               rows={1}
               disabled={transcribing}
@@ -1146,7 +1144,7 @@ export function Composer({
 
           <div
             data-testid="composer-toolbar"
-            className="flex items-center justify-between gap-2 px-4 sm:px-5 pb-3.5 pt-1.5"
+            className="flex items-center justify-between gap-2 px-3.5 sm:px-4 py-2 border-t border-[var(--clavion-border)]/70"
           >
             {/* Left controls: Attach + Brain Engine + Mode selector + Tools selector */}
             <div className="flex items-center gap-1 min-w-0">
@@ -1201,8 +1199,8 @@ export function Composer({
                       style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
                       className="absolute left-0 bottom-full mb-2 w-72 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] p-1.5 z-40 space-y-0.5"
                     >
-                      <div className="px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--clavion-ink-subtle)]">
-                        Clavion Brain · Multi-Engine Router
+                      <div className="px-2.5 py-1.5 text-[11px] font-medium text-[var(--clavion-ink-subtle)]">
+                        Choose a model
                       </div>
                       {ENGINE_OPTIONS.map((option) => {
                         const active = preferredModel === option.id;
@@ -1397,9 +1395,9 @@ export function Composer({
                     >
                       <Youtube className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
                       <div className="min-w-0">
-                        <div className="text-xs font-medium leading-tight">YouTube Cloner</div>
+                        <div className="text-xs font-medium leading-tight">YouTube Helper</div>
                         <div className="text-[11px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
-                          Clone channel DNA, scripts, prompts &amp; SEO
+                          Video ideas, scripts, titles &amp; descriptions
                         </div>
                       </div>
                     </button>
@@ -1416,9 +1414,9 @@ export function Composer({
                     >
                       <Video className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
                       <div className="min-w-0">
-                        <div className="text-xs font-medium leading-tight">AI Video Editor</div>
+                        <div className="text-xs font-medium leading-tight">Video Editor</div>
                         <div className="text-[11px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
-                          Match clips, images, voiceover &amp; free transitions
+                          Clips, images, voiceover &amp; smooth cuts
                         </div>
                       </div>
                     </button>
@@ -1435,9 +1433,9 @@ export function Composer({
                     >
                       <Volume2 className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
                       <div className="min-w-0">
-                        <div className="text-xs font-medium leading-tight">Text to Speech (MP3)</div>
+                        <div className="text-xs font-medium leading-tight">Voice Studio</div>
                         <div className="text-[11px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
-                          2,000+ studio voices &amp; MP3 export
+                          Natural voices with MP3 download
                         </div>
                       </div>
                     </button>
@@ -1454,9 +1452,9 @@ export function Composer({
                     >
                       <Plug className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
                       <div className="min-w-0">
-                        <div className="text-xs font-medium leading-tight">Free Plugins Hub</div>
+                        <div className="text-xs font-medium leading-tight">Free Tools</div>
                         <div className="text-[11px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
-                          27 free tools: HyperFrames, Books, 3D &amp; Docs
+                          Built-in helpers for docs, books &amp; media
                         </div>
                       </div>
                     </button>
@@ -1473,15 +1471,28 @@ export function Composer({
                     >
                       <FlaskConical className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
                       <div className="min-w-0">
-                        <div className="text-xs font-medium leading-tight">Intelligence Lab</div>
+                        <div className="text-xs font-medium leading-tight">Tools Lab</div>
                         <div className="text-[11px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
-                          JSON extractor, scoring &amp; audio overview
+                          Research, summaries &amp; podcast maker
                         </div>
                       </div>
                     </button>
                   </div>
                 )}
               </div>
+
+              {onOpenPrompts && (
+                <button
+                  type="button"
+                  onClick={onOpenPrompts}
+                  aria-label="Open saved prompts library"
+                  title="Saved Prompts & Workflows"
+                  className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 min-h-[34px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                >
+                  <Bookmark className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">Prompts</span>
+                </button>
+              )}
             </div>
 
             {/* Right controls: Enhance + Live Studio + Voice Dictation + Send */}
@@ -1577,13 +1588,29 @@ export function Composer({
             </div>
           </div>
         </div>
-      </div>
 
-        <div className="px-1.5 text-center text-[11px] text-[var(--clavion-ink-subtle)]">
+        <div className="px-1.5 flex items-center justify-center gap-4 text-[11px] text-[var(--clavion-ink-subtle)]">
           {attachError ? (
             <span className="text-[var(--clavion-error-accent)]">{attachError}</span>
           ) : (
-            <span className="hidden sm:inline">Enter to send · Shift+Enter for new line · Paste (Ctrl+V) or drop images</span>
+            <div className="hidden sm:flex items-center gap-4">
+              <span className="inline-flex items-center gap-1.5">
+                <kbd className="clavion-kbd">↵</kbd>
+                <span>Send</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <kbd className="clavion-kbd">⇧↵</kbd>
+                <span>New line</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <kbd className="clavion-kbd">/</kbd>
+                <span>Shortcuts</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <kbd className="clavion-kbd">⌃V</kbd>
+                <span>Paste image</span>
+              </span>
+            </div>
           )}
         </div>
       </div>

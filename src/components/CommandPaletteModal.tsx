@@ -1,4 +1,5 @@
 import {
+  Bookmark,
   Brain,
   Check,
   Cpu,
@@ -14,6 +15,7 @@ import {
   Radio,
   Search,
   Settings,
+  Share2,
   Smartphone,
   Sparkles,
   Volume2,
@@ -22,6 +24,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
+  ChatMessageRecord,
   ClavionEngineId,
   ConversationRecord,
   ThemePreference,
@@ -42,12 +45,16 @@ interface CommandPaletteModalProps {
   open: boolean;
   onClose: () => void;
   conversations: ConversationRecord[];
+  messagesByConv?: Record<string, ChatMessageRecord[]>;
   activeConversationId: string | null;
   preferredModel: ClavionEngineId;
   themePref: ThemePreference;
   onNewChat: () => void;
   onStartTemporaryChat: () => void;
   onSelectConversation: (id: string) => void;
+  onSelectMessageMatch?: (convId: string, messageId: string) => void;
+  onOpenPrompts?: () => void;
+  onOpenShare?: () => void;
   onOpenWorkbench: (tab: LabTab) => void;
   onOpenLiveStudio: () => void;
   onOpenProjects: () => void;
@@ -57,31 +64,51 @@ interface CommandPaletteModalProps {
   onSelectTheme: (theme: ThemePreference) => void;
 }
 
+function renderHighlightedSnippet(text: string, query: string): ReactNode {
+  const q = query.trim();
+  if (q.length < 2) return text;
+  const idx = text.toLowerCase().indexOf(q.toLowerCase());
+  if (idx === -1) return text;
+  return (
+    <>
+      {text.slice(0, idx)}
+      <mark className="bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)] rounded-[3px] px-0.5">
+        {text.slice(idx, idx + q.length)}
+      </mark>
+      {text.slice(idx + q.length)}
+    </>
+  );
+}
+
 const ENGINES: Array<{ id: ClavionEngineId; label: string; hint: string }> = [
-  { id: 'auto', label: 'Clavion Brain (Auto)', hint: 'Smart multi-engine router' },
-  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite', hint: 'Flagship fast thinking & tool engine' },
-  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', hint: 'Sub-second lightweight synthesis' },
-  { id: 'gemma-4-26b-a4b-it', label: 'Gemma 4 26B (Open)', hint: 'Open-weights reasoning model' },
-  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', hint: 'Preview engine with auto-failover' },
+  { id: 'auto', label: 'Clavion (Auto)', hint: 'Picks the best model for each message' },
+  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite', hint: 'Fast, balanced thinking with tools' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', hint: 'Quick replies and summaries' },
+  { id: 'gemma-4-26b-a4b-it', label: 'Gemma 4 26B', hint: 'Open-weights reasoning model' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', hint: 'Experimental deep model' },
 ];
 
 const THEMES: Array<{ id: ThemePreference; label: string; hint: string }> = [
-  { id: 'dark', label: 'Midnight Obsidian (Dark)', hint: 'High-contrast obsidian workspace' },
-  { id: 'light', label: 'Classic Ivory (Light)', hint: 'Clean daylight editorial canvas' },
-  { id: 'golden', label: 'Golden Parchment', hint: 'Warm amber light studio' },
-  { id: 'system', label: 'Match System Theme', hint: 'Follow OS light or dark mode' },
+  { id: 'dark', label: 'Warm Dark', hint: 'Calm charcoal night look' },
+  { id: 'light', label: 'Warm Paper', hint: 'Soft daylight reading look' },
+  { id: 'golden', label: 'Golden Parchment', hint: 'Cozy warm amber look' },
+  { id: 'system', label: 'Match Device', hint: 'Follow your system light or dark mode' },
 ];
 
 export function CommandPaletteModal({
   open,
   onClose,
   conversations,
+  messagesByConv = {},
   activeConversationId,
   preferredModel,
   themePref,
   onNewChat,
   onStartTemporaryChat,
   onSelectConversation,
+  onSelectMessageMatch,
+  onOpenPrompts,
+  onOpenShare,
   onOpenWorkbench,
   onOpenLiveStudio,
   onOpenProjects,
@@ -93,6 +120,7 @@ export function CommandPaletteModal({
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
     if (open) {
@@ -120,91 +148,115 @@ export function CommandPaletteModal({
         icon: <EyeOff className="w-4 h-4 text-[var(--clavion-ink-muted)]" />,
         onExecute: onStartTemporaryChat,
       },
+      ...(onOpenPrompts
+        ? [
+            {
+              id: 'act_prompts',
+              section: 'Quick Actions',
+              label: 'Saved Prompts & Workflows',
+              hint: 'One-click reusable templates in English & বাংলা',
+              icon: <Bookmark className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
+              onExecute: onOpenPrompts,
+            },
+          ]
+        : []),
+      ...(onOpenShare
+        ? [
+            {
+              id: 'act_share',
+              section: 'Quick Actions',
+              label: 'Share or Export Current Chat',
+              hint: 'Create a read-only link, PDF, Markdown, or rich copy',
+              icon: <Share2 className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
+              onExecute: onOpenShare,
+            },
+          ]
+        : []),
       {
         id: 'studio_frontier',
         section: 'Studios & Tools',
-        label: 'Open Frontier Stateful Chain',
-        hint: 'Gemini Interactions API with live thinking trace, deterministic tools & Python',
+        label: 'Open Smart Assistant',
+        hint: 'Back-and-forth thinking with web search, code & maps',
         icon: <Sparkles className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
         onExecute: () => onOpenWorkbench('frontier'),
       },
       {
         id: 'studio_plugins',
         section: 'Studios & Tools',
-        label: 'Open Free Plugins Hub',
-        hint: 'Toggle 27 free plugins: HyperFrames, Books, Python, Three.js, Maps & 50-File Reader',
+        label: 'Open Free Tools',
+        hint: 'Browse built-in helpers for docs, books, maps & video',
         icon: <Plug className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
         onExecute: () => onOpenWorkbench('plugins'),
       },
       {
         id: 'studio_video',
         section: 'Studios & Tools',
-        label: 'Open AI Video Editor (HyperFrames)',
-        hint: 'Match clips, images, voiceovers & free LUT/VFX transitions',
+        label: 'Open Video Editor',
+        hint: 'Put together clips, images, voiceover & smooth cuts',
         icon: <Film className="w-4 h-4 text-purple-600 dark:text-purple-400" />,
         onExecute: () => onOpenWorkbench('video_editor'),
       },
       {
         id: 'studio_youtube',
         section: 'Studios & Tools',
-        label: 'Open YouTube Channel Cloner',
-        hint: 'Clone channel DNA, find viral niches & write scripts',
+        label: 'Open YouTube Helper',
+        hint: 'Brainstorm channel ideas, scripts & titles',
         icon: <Youtube className="w-4 h-4 text-rose-600 dark:text-rose-400" />,
         onExecute: () => onOpenWorkbench('youtube'),
       },
       {
         id: 'studio_tts',
         section: 'Studios & Tools',
-        label: 'Open Voice Studio (MP3)',
-        hint: '2,000+ realistic voices with MP3 export',
+        label: 'Open Voice Studio',
+        hint: 'Natural voices with easy MP3 download',
         icon: <Volume2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />,
         onExecute: () => onOpenWorkbench('tts'),
       },
       {
         id: 'studio_live',
         section: 'Studios & Tools',
-        label: 'Open Live Vision & Voice Studio',
-        hint: 'Real-time voice conversation & camera sharing',
+        label: 'Open Live Voice & Cam',
+        hint: 'Talk naturally in real time with voice & camera',
         icon: <Radio className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />,
         onExecute: onOpenLiveStudio,
       },
       {
         id: 'studio_apex_core',
         section: 'Studios & Tools',
-        label: 'Open 8-Pillar Apex Core',
-        hint: 'Parallel DAG, Synthetic/Edge, Vector Memory & Self-Healing',
+        label: 'Open Advanced Lab',
+        hint: 'Extra tools for memory, checks, and faster workflows',
         icon: <Cpu className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
         onExecute: () => onOpenWorkbench('apex_core'),
       },
       {
         id: 'studio_research',
         section: 'Studios & Tools',
-        label: 'Open Intelligence Lab',
-        hint: 'Deep research, structured extraction & quality audits',
+        label: 'Open Tools Lab',
+        hint: 'Deep research, note tables & podcast summaries',
         icon: <FlaskConical className="w-4 h-4 text-amber-600 dark:text-amber-400" />,
         onExecute: () => onOpenWorkbench('deep_research'),
       },
       {
         id: 'ws_projects',
         section: 'Workspace',
-        label: 'Manage Project Workspaces',
-        hint: 'Group chats with custom instructions',
+        label: 'Folders & Projects',
+        hint: 'Keep related chats organized together',
         icon: <FolderKanban className="w-4 h-4 text-[var(--clavion-ink-muted)]" />,
         onExecute: onOpenProjects,
       },
       {
         id: 'ws_memory',
         section: 'Workspace',
-        label: 'View Persistent Memory',
-        hint: 'Inspect or edit saved facts and preferences',
+        label: 'Saved Notes & Preferences',
+        hint: 'Review or edit what Clavion remembers about you',
         icon: <Brain className="w-4 h-4 text-[var(--clavion-ink-muted)]" />,
         onExecute: onOpenMemory,
       },
       {
         id: 'ws_settings',
         section: 'Workspace',
-        label: 'Install App / Download Android APK',
-        hint: 'Install PWA or export signed Android APK build kit & Settings',
+        label: 'Settings & App Download',
+        hint: 'Preferences, voice choice, install app or Android APK',
         icon: <Smartphone className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
         onExecute: onOpenSettings,
       },
@@ -214,8 +266,8 @@ export function CommandPaletteModal({
       items.push({
         id: `conv_${conv.id}`,
         section: 'Conversations',
-        label: conv.title || 'Untitled conversation',
-        hint: conv.lastMessagePreview || 'Open conversation thread',
+        label: conv.title || 'Untitled chat',
+        hint: conv.lastMessagePreview || 'Open chat',
         active: conv.id === activeConversationId,
         icon: <MessageSquare className="w-4 h-4 text-[var(--clavion-ink-subtle)]" />,
         onExecute: () => onSelectConversation(conv.id),
@@ -225,7 +277,7 @@ export function CommandPaletteModal({
     for (const eng of ENGINES) {
       items.push({
         id: `eng_${eng.id}`,
-        section: 'Switch AI Engine',
+        section: 'Change model',
         label: eng.label,
         hint: eng.hint,
         active: preferredModel === eng.id,
@@ -237,7 +289,7 @@ export function CommandPaletteModal({
     for (const th of THEMES) {
       items.push({
         id: `theme_${th.id}`,
-        section: 'Switch Theme',
+        section: 'Change look',
         label: th.label,
         hint: th.hint,
         active: themePref === th.id,
@@ -260,6 +312,8 @@ export function CommandPaletteModal({
     onNewChat,
     onStartTemporaryChat,
     onSelectConversation,
+    onOpenPrompts,
+    onOpenShare,
     onOpenWorkbench,
     onOpenLiveStudio,
     onOpenProjects,
@@ -268,6 +322,40 @@ export function CommandPaletteModal({
     onSelectEngine,
     onSelectTheme,
   ]);
+
+  const messageMatches = useMemo<CommandActionItem[]>(() => {
+    const q = query.trim().toLowerCase();
+    if (q.length < 2) return [];
+    const results: CommandActionItem[] = [];
+    const titleByConv = new Map(conversations.map((c) => [c.id, c.title || 'Untitled chat']));
+    for (const [convId, msgs] of Object.entries(messagesByConv)) {
+      if (results.length >= 10) break;
+      for (const m of msgs) {
+        if (!m.content) continue;
+        const pos = m.content.toLowerCase().indexOf(q);
+        if (pos === -1) continue;
+        const start = Math.max(0, pos - 28);
+        const end = Math.min(m.content.length, pos + q.length + 64);
+        const snippet = `${start > 0 ? '…' : ''}${m.content.slice(start, end).replace(/\s+/g, ' ').trim()}${end < m.content.length ? '…' : ''}`;
+        results.push({
+          id: `msg_${convId}_${m.id}`,
+          section: 'Inside your chats',
+          label: `${titleByConv.get(convId) || 'Saved chat'} · ${m.role === 'user' ? 'You' : 'Clavion'}`,
+          hint: snippet,
+          icon: <MessageSquare className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
+          onExecute: () => {
+            if (onSelectMessageMatch) {
+              onSelectMessageMatch(convId, m.id);
+            } else {
+              onSelectConversation(convId);
+            }
+          },
+        });
+        if (results.length >= 10) break;
+      }
+    }
+    return results;
+  }, [query, messagesByConv, conversations, onSelectMessageMatch, onSelectConversation]);
 
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -279,17 +367,23 @@ export function CommandPaletteModal({
           item.section === 'Conversations',
       );
     }
-    return allItems.filter(
+    const baseMatches = allItems.filter(
       (item) =>
         item.label.toLowerCase().includes(q) ||
         (item.hint && item.hint.toLowerCase().includes(q)) ||
         item.section.toLowerCase().includes(q),
     );
-  }, [allItems, query]);
+    return [...messageMatches, ...baseMatches];
+  }, [allItems, messageMatches, query]);
 
   useEffect(() => {
     setSelectedIndex(0);
   }, [query]);
+
+  useEffect(() => {
+    if (!open) return;
+    itemRefs.current[selectedIndex]?.scrollIntoView({ block: 'nearest' });
+  }, [open, selectedIndex, query]);
 
   if (!open) return null;
 
@@ -307,7 +401,7 @@ export function CommandPaletteModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[10vh] sm:pt-[12vh] px-3 sm:px-4"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-[10vh] sm:pt-[12vh] px-3 sm:px-4 backdrop-blur-sm"
       style={{ backgroundColor: 'var(--clavion-overlay)' }}
       role="dialog"
       aria-modal="true"
@@ -316,7 +410,7 @@ export function CommandPaletteModal({
     >
       <div
         style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
-        className="w-full max-w-xl rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] overflow-hidden flex flex-col max-h-[74vh]"
+        className="clavion-reveal w-full max-w-xl rounded-xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface-elevated)]/95 backdrop-blur-2xl overflow-hidden flex flex-col max-h-[74vh]"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
@@ -336,20 +430,18 @@ export function CommandPaletteModal({
           }
         }}
       >
-        <div className="flex items-center gap-3 px-4 py-3 border-b border-[var(--clavion-border)]">
-          <Search className="w-4 h-4 text-[var(--clavion-accent-ink)] shrink-0" />
+        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-[var(--clavion-border)]">
+          <Search className="w-4 h-4 text-[var(--clavion-ink-subtle)] shrink-0" />
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search chats, studios, AI engines, themes, or actions…"
+            placeholder="Search chats, tools, or settings…"
             aria-label="Command palette search"
             className="flex-1 bg-transparent text-sm text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none"
           />
-          <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono-code rounded border border-[var(--clavion-border)] text-[var(--clavion-ink-subtle)]">
-            ESC
-          </kbd>
+          <kbd className="clavion-kbd hidden sm:inline-flex">ESC</kbd>
           <button
             type="button"
             onClick={onClose}
@@ -368,7 +460,7 @@ export function CommandPaletteModal({
           ) : (
             Array.from(grouped.entries()).map(([section, entries]) => (
               <div key={section} className="space-y-1">
-                <div className="px-2.5 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--clavion-ink-subtle)]">
+                <div className="px-2.5 text-[11px] font-medium text-[var(--clavion-ink-subtle)]">
                   {section}
                 </div>
                 <div className="space-y-0.5">
@@ -377,6 +469,9 @@ export function CommandPaletteModal({
                     return (
                       <button
                         key={item.id}
+                        ref={(el) => {
+                          itemRefs.current[index] = el;
+                        }}
                         type="button"
                         onMouseEnter={() => setSelectedIndex(index)}
                         onClick={() => handleTrigger(item)}
@@ -389,10 +484,12 @@ export function CommandPaletteModal({
                         <div className="flex items-center gap-3 min-w-0">
                           <span className="shrink-0">{item.icon}</span>
                           <div className="min-w-0">
-                            <div className="text-xs font-medium truncate">{item.label}</div>
+                            <div className="text-xs font-medium truncate">
+                              {renderHighlightedSnippet(item.label, query)}
+                            </div>
                             {item.hint && (
                               <div className="text-[11px] text-[var(--clavion-ink-subtle)] truncate">
-                                {item.hint}
+                                {renderHighlightedSnippet(item.hint, query)}
                               </div>
                             )}
                           </div>
@@ -410,8 +507,17 @@ export function CommandPaletteModal({
         </div>
 
         <div className="hidden sm:flex items-center justify-between px-4 py-2 border-t border-[var(--clavion-border)] bg-[var(--clavion-rail)] text-[11px] text-[var(--clavion-ink-subtle)]">
-          <span>Use ↑↓ to navigate · Enter to run</span>
-          <span>Type engine, theme, video, or chat title</span>
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center gap-1.5">
+              <kbd className="clavion-kbd">↑↓</kbd>
+              <span>Navigate</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <kbd className="clavion-kbd">↵</kbd>
+              <span>Open</span>
+            </span>
+          </div>
+          <span>Quick jump</span>
         </div>
       </div>
     </div>

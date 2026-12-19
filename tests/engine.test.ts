@@ -726,4 +726,44 @@ describe('Clavion AI Intelligence Engine Helpers', () => {
     assert.match(infoOut.replyMarkdown, /Honest Note/);
     assert.equal(infoOut.replyMarkdown.includes('Gemma 4 31B-IT'), false);
   });
+
+  it('routes Bengali and Banglish coding, deep analysis, and writing prompts accurately', () => {
+    const banglishWrite = fastClassifyIntent('amar jonno ekta YouTube script dao', false);
+    assert.equal(banglishWrite?.recommendedMode, 'creative');
+
+    const banglaWrite = fastClassifyIntent('একটি সুন্দর গল্প লিখে দাও', false);
+    assert.equal(banglaWrite?.recommendedMode, 'creative');
+
+    const banglishCode = fastClassifyIntent('amar site e error asche fix koro', false);
+    assert.equal(banglishCode?.intent, 'coding');
+
+    const banglishEngDeep = fastClassifyIntent('React vs Next.js er parthokko bujhiye bolo', false);
+    assert.equal(banglishEngDeep?.complexity, 'high');
+    assert.equal(banglishEngDeep?.recommendedMode, 'expert');
+
+    const banglishDeep = fastClassifyIntent('freelancing ar job er parthokko bujhiye bolo', false);
+    assert.equal(banglishDeep?.complexity, 'high');
+    assert.equal(banglishDeep?.recommendedMode, 'deep_think');
+
+    const sys = buildSystemInstruction({
+      resolvedMode: 'auto',
+      intent: 'general',
+      complexity: 'low',
+      includeBrief: false,
+      memories: [],
+      pastThreads: [],
+      customInstructions: '',
+      hasSearch: false,
+      hasUrls: false,
+      hasMaps: false,
+      hasPython: false,
+      isBookQuery: false,
+      isGrowthQuery: false,
+      isCreatorQuery: false,
+      allowMemoryTag: false,
+    });
+    assert.match(sys, /spoken Bangladeshi Bangla/i);
+    assert.match(sys, /everyday Banglish/i);
+  });
 });
+

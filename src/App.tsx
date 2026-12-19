@@ -38,6 +38,30 @@ import {
 } from './lib/edgeCompute';
 import { getActivePluginDirectives } from './lib/pluginStore';
 import { supernaturalAudio } from './lib/supernaturalAudio';
+import { TurnJumpRail } from './components/TurnJumpRail';
+import {
+  ACTIVE_PROJECT_STORAGE_KEY,
+  ANSWER_VERSION_IDX_STORAGE_KEY,
+  ANSWER_VERSIONS_STORAGE_KEY,
+  CONV_PROJECT_MAP_STORAGE_KEY,
+  extractPrimaryCanvasArtifact,
+  formatUserFacingError,
+  GUEST_CONVS_STORAGE_KEY,
+  GUEST_MEMS_STORAGE_KEY,
+  GUEST_MSGS_STORAGE_KEY,
+  HAUNTED_DEFAULT_MIGRATED_KEY,
+  loadInitialPrefs,
+  MESSAGE_FEEDBACK_STORAGE_KEY,
+  MODE_LABELS,
+  PROJECTS_STORAGE_KEY,
+  readJsonStorage,
+  saveLocalPrefs,
+  THEME_EXPLICIT_STORAGE_KEY,
+  THEME_MENU_OPTIONS,
+  writeJsonStorage,
+  YOUTUBE_CLONE_STORAGE_KEY,
+  type RetryContext,
+} from './lib/workspaceStorage';
 import {
   createChatMessage,
   createConversation,
@@ -45,8 +69,13 @@ import {
   deleteChatMessage,
   deleteConversation,
   deleteMemoryItem,
+  deleteMessageFeedbackCloud,
+  fetchAnswerVersionsCloud,
+  fetchMessageFeedbackMap,
   generateRecordId,
   renameOrPinConversation,
+  saveAnswerVersionStackCloud,
+  saveMessageFeedbackCloud,
   subscribeConversations,
   subscribeMemories,
   subscribeMessages,
@@ -98,194 +127,17 @@ const LazyProjectModal = lazy(() =>
 const LazyShareModal = lazy(() =>
   import('./components/ShareModal').then((mod) => ({ default: mod.ShareModal })),
 );
+const LazyPromptLibraryModal = lazy(() =>
+  import('./components/PromptLibraryModal').then((mod) => ({ default: mod.PromptLibraryModal })),
+);
+const LazySharedChatView = lazy(() =>
+  import('./components/SharedChatView').then((mod) => ({ default: mod.SharedChatView })),
+);
 const LazyAdminDashboard = lazy(() =>
   import('./admin/AdminDashboard').then((mod) => ({ default: mod.AdminDashboard })),
 );
 
-interface RetryContext {
-  convId: string;
-  userPrompt: string;
-  historyBeforeTurn: ChatMessageRecord[];
-  attachments: AttachmentPayload[];
-  selectedMode: IntelligenceMode;
-  existingAssistantId?: string;
-  isNewConversation: boolean;
-  currentMessageCount: number;
-  isTemporary?: boolean;
-  preSyncPromise?: Promise<void>;
-}
 
-function extractPrimaryCanvasArtifact(markdown: string, msgId: string): ArtifactItem | null {
-  const regex = /```(html|htm|svg)[^\r\n]*\r?\n([\s\S]*?)(?:```|$)/gi;
-  let best: { kind: 'html' | 'svg'; code: string } | null = null;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(markdown)) !== null) {
-    const lang = match[1].toLowerCase();
-    let code = match[2].trim();
-    if (!match[0].endsWith('```') && lang !== 'svg') {
-      const htmlEnd = code.toLowerCase().lastIndexOf('</html>');
-      if (htmlEnd !== -1) {
-        code = code.slice(0, htmlEnd + 7).trim();
-      }
-    }
-    if (code.length < 120) continue;
-    if (!best || code.length > best.code.length) {
-      best = { kind: lang === 'svg' ? 'svg' : 'html', code };
-    }
-  }
-  if (!best) return null;
-  const titleMatch =
-    best.kind === 'html' ? best.code.match(/<title[^>]*>([^<]{2,60})<\/title>/i) : null;
-  return {
-    id: `auto_${msgId}_${best.kind}`,
-    title: titleMatch?.[1]?.trim() || (best.kind === 'svg' ? 'Vector Graphic' : 'Live App Preview'),
-    kind: best.kind,
-    language: best.kind,
-    content: best.code,
-  };
-}
-
-interface LocalPrefs {
-  theme: ThemePreference;
-  defaultMode: IntelligenceMode;
-  preferredModel: ClavionEngineId;
-  customInstructions: string;
-  memoryEnabled: boolean;
-  voiceName: string;
-}
-
-const PREFS_STORAGE_KEY = 'clavion_workspace_prefs_v1';
-const THEME_EXPLICIT_STORAGE_KEY = 'clavion_theme_explicit_v1';
-const HAUNTED_DEFAULT_MIGRATED_KEY = 'clavion_haunted_v2_theme_migrated';
-const GUEST_CONVS_STORAGE_KEY = 'clavion_guest_conversations_v1';
-const GUEST_MSGS_STORAGE_KEY = 'clavion_guest_messages_v1';
-const GUEST_MEMS_STORAGE_KEY = 'clavion_guest_memories_v1';
-const PROJECTS_STORAGE_KEY = 'clavion_projects_v1';
-const ACTIVE_PROJECT_STORAGE_KEY = 'clavion_active_project_v1';
-const CONV_PROJECT_MAP_STORAGE_KEY = 'clavion_conv_projects_v1';
-const YOUTUBE_CLONE_STORAGE_KEY = 'clavion_youtube_clone_v1';
-
-const ALLOWED_CLIENT_ENGINES = new Set<ClavionEngineId>([
-  'auto',
-  'gemini-3.1-flash-lite',
-  'gemini-3.5-flash-lite',
-  'gemma-4-26b-a4b-it',
-  'gemini-4-hydrogen',
-  'gemini-3.8-flash',
-  'gemini-3.7-flash',
-  'gemini-3.6-flash',
-  'gemini-3.5-flash',
-  'gemma-4-31b-it',
-]);
-
-function readJsonStorage<T>(key: string, fallback: T): T {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
-
-function writeJsonStorage(key: string, value: unknown): void {
-  try {
-    window.localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Ignore storage quota restrictions
-  }
-}
-
-function formatUserFacingError(err: unknown, fallback: string): string {
-  const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
-  if (!raw) return fallback;
-  if (raw.startsWith('{') && raw.includes('"operationType"')) {
-    try {
-      const parsed = JSON.parse(raw) as { error?: string };
-      const inner = (parsed.error || '').trim();
-      if (/insufficient permissions|permission-denied/i.test(inner)) {
-        return 'Cloud sync permission unavailable. Your messages remain saved locally on this device.';
-      }
-      if (inner) return inner;
-    } catch {
-      // Fall through to raw string handling
-    }
-  }
-  return raw;
-}
-
-const MODE_LABELS: Record<IntelligenceMode, string> = {
-  auto: 'Auto',
-  deep_think: 'Deep Think',
-  research: 'Research',
-  expert: 'Expert',
-  creative: 'Creative',
-};
-
-const THEME_MENU_OPTIONS: Array<{
-  id: ThemePreference;
-  label: string;
-  swatch?: string;
-}> = [
-  { id: 'dark', label: 'The Unknown', swatch: '#050507' },
-  { id: 'light', label: 'Classic Light', swatch: '#FAF8F4' },
-  { id: 'golden', label: 'Golden Light', swatch: '#F4E3B5' },
-  { id: 'system', label: 'System' },
-];
-
-function loadInitialPrefs(): LocalPrefs {
-  const defaults: LocalPrefs = {
-    theme: 'dark',
-    defaultMode: 'auto',
-    preferredModel: 'auto',
-    customInstructions: '',
-    memoryEnabled: true,
-    voiceName: 'Kore',
-  };
-  try {
-    const migrated = window.localStorage.getItem(HAUNTED_DEFAULT_MIGRATED_KEY) === '1';
-    const raw = window.localStorage.getItem(PREFS_STORAGE_KEY);
-    if (!migrated) {
-      window.localStorage.setItem(HAUNTED_DEFAULT_MIGRATED_KEY, '1');
-      window.localStorage.removeItem(THEME_EXPLICIT_STORAGE_KEY);
-    }
-    if (!raw) return defaults;
-    const parsed = JSON.parse(raw) as Partial<LocalPrefs>;
-    const resolvedTheme: ThemePreference = !migrated
-      ? 'dark'
-      : parsed.theme === 'light' ||
-          parsed.theme === 'dark' ||
-          parsed.theme === 'golden' ||
-          parsed.theme === 'system'
-        ? parsed.theme
-        : 'dark';
-    return {
-      theme: resolvedTheme,
-      defaultMode:
-        parsed.defaultMode && parsed.defaultMode in MODE_LABELS ? parsed.defaultMode : 'auto',
-      preferredModel:
-        parsed.preferredModel && ALLOWED_CLIENT_ENGINES.has(parsed.preferredModel)
-          ? parsed.preferredModel
-          : 'auto',
-      customInstructions:
-        typeof parsed.customInstructions === 'string'
-          ? parsed.customInstructions.slice(0, 2000)
-          : '',
-      memoryEnabled: typeof parsed.memoryEnabled === 'boolean' ? parsed.memoryEnabled : true,
-      voiceName: typeof parsed.voiceName === 'string' && parsed.voiceName ? parsed.voiceName : 'Kore',
-    };
-  } catch {
-    return defaults;
-  }
-}
-
-function saveLocalPrefs(prefs: LocalPrefs) {
-  try {
-    window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
-  } catch {
-    // Ignore storage quota / private mode restrictions
-  }
-}
 
 export default function App() {
   const {
@@ -303,6 +155,11 @@ export default function App() {
   const [pathname, setPathname] = useState<string>(() =>
     typeof window !== 'undefined' ? window.location.pathname : '/',
   );
+  const [sharedViewId, setSharedViewId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const id = new URLSearchParams(window.location.search).get('share');
+    return id && /^[a-zA-Z0-9_-]{1,128}$/.test(id) ? id : null;
+  });
 
   const navigateTo = useCallback((nextPath: string) => {
     if (typeof window === 'undefined') return;
@@ -356,6 +213,8 @@ export default function App() {
   const [workbenchInitialTab, setWorkbenchInitialTab] = useState<LabTab>('deep_research');
   const [projectModalOpen, setProjectModalOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [promptLibraryOpen, setPromptLibraryOpen] = useState(false);
+  const [pendingScrollMessageId, setPendingScrollMessageId] = useState<string | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [activeArtifact, setActiveArtifact] = useState<ArtifactItem | null>(null);
   const [followUpsByMsgId, setFollowUpsByMsgId] = useState<Record<string, string[]>>({});
@@ -487,6 +346,76 @@ export default function App() {
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [answerVersionsByMsgId, setAnswerVersionsByMsgId] = useState<
+    Record<string, Array<{ content: string; modelUsed?: string }>>
+  >(() =>
+    typeof window !== 'undefined'
+      ? readJsonStorage<Record<string, Array<{ content: string; modelUsed?: string }>>>(
+          ANSWER_VERSIONS_STORAGE_KEY,
+          {},
+        )
+      : {},
+  );
+  const [activeVersionIdxByMsgId, setActiveVersionIdxByMsgId] = useState<Record<string, number>>(() =>
+    typeof window !== 'undefined'
+      ? readJsonStorage<Record<string, number>>(ANSWER_VERSION_IDX_STORAGE_KEY, {})
+      : {},
+  );
+  const [feedbackByMsgId, setFeedbackByMsgId] = useState<Record<string, 'up' | 'down'>>(() =>
+    typeof window !== 'undefined'
+      ? readJsonStorage<Record<string, 'up' | 'down'>>(MESSAGE_FEEDBACK_STORAGE_KEY, {})
+      : {},
+  );
+  const [quickToast, setQuickToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    // Keep only the most recent 60 versioned messages so localStorage stays compact and fast
+    const entries = Object.entries(answerVersionsByMsgId).slice(-60);
+    writeJsonStorage(ANSWER_VERSIONS_STORAGE_KEY, Object.fromEntries(entries));
+  }, [answerVersionsByMsgId]);
+
+  useEffect(() => {
+    writeJsonStorage(ANSWER_VERSION_IDX_STORAGE_KEY, activeVersionIdxByMsgId);
+  }, [activeVersionIdxByMsgId]);
+
+  useEffect(() => {
+    writeJsonStorage(MESSAGE_FEEDBACK_STORAGE_KEY, feedbackByMsgId);
+  }, [feedbackByMsgId]);
+
+  // One-time cloud hydration for answer versions & feedback when signed in (quota-friendly)
+  useEffect(() => {
+    if (!authReady || !user?.uid) return;
+    let active = true;
+    fetchAnswerVersionsCloud(user.uid)
+      .then(({ versionsByMsgId, activeIdxByMsgId }) => {
+        if (!active) return;
+        if (Object.keys(versionsByMsgId).length > 0) {
+          setAnswerVersionsByMsgId((prev) => ({ ...prev, ...versionsByMsgId }));
+        }
+        if (Object.keys(activeIdxByMsgId).length > 0) {
+          setActiveVersionIdxByMsgId((prev) => ({ ...prev, ...activeIdxByMsgId }));
+        }
+      })
+      .catch(() => undefined);
+
+    fetchMessageFeedbackMap(user.uid)
+      .then((cloudFeedback) => {
+        if (!active || Object.keys(cloudFeedback).length === 0) return;
+        setFeedbackByMsgId((prev) => ({ ...prev, ...cloudFeedback }));
+      })
+      .catch(() => undefined);
+
+    return () => {
+      active = false;
+    };
+  }, [authReady, user?.uid]);
+
+  const showToast = useCallback((msg: string) => {
+    setQuickToast(msg);
+    window.setTimeout(() => {
+      setQuickToast((prev) => (prev === msg ? null : prev));
+    }, 2200);
+  }, []);
 
   // Sync profile preferences when signed in (preserve haunted dark world until user explicitly picks another theme)
   useEffect(() => {
@@ -593,7 +522,7 @@ export default function App() {
       if (metaTheme) {
         metaTheme.setAttribute(
           'content',
-          shouldBeDark ? '#050507' : shouldBeGolden ? '#F4E3B5' : '#FAF8F4',
+          shouldBeDark ? '#121214' : shouldBeGolden ? '#F6E8C3' : '#FAF9F6',
         );
       }
     };
@@ -629,23 +558,69 @@ export default function App() {
     }
   }, []);
 
-  // Keyboard shortcuts: Cmd/Ctrl + K opens Command Center; Cmd/Ctrl + Shift + O starts a clean New Chat
+  // Power keyboard shortcuts:
+  // Cmd/Ctrl + K: Command Center | Cmd/Ctrl + Shift + O: New Chat | Cmd/Ctrl + Shift + C: Copy latest reply | Esc: Stop stream
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCommandPaletteOpen((prev) => !prev);
-      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'o') {
+      } else if (mod && e.shiftKey && e.key.toLowerCase() === 'o') {
         e.preventDefault();
+        if (abortControllerRef.current) {
+          abortControllerRef.current.abort();
+          abortControllerRef.current = null;
+        }
+        setIsTemporaryChat(false);
+        setTempMessages([]);
+        setStreamingMessage(null);
+        setActiveArtifact(null);
         setActiveConversationId(null);
         setStreamError(null);
         setLastRetryContext(null);
         setMemorySuggestion(null);
+      } else if (mod && e.shiftKey && e.key.toLowerCase() === 'c') {
+        const selection = window.getSelection()?.toString();
+        if (!selection) {
+          const list = isTemporaryChat
+            ? tempMessages
+            : user
+              ? pendingCloudMessages[activeConversationId || ''] || cloudMessages
+              : localMessagesByConv[activeConversationId || ''] || [];
+          const lastAssistant = [...list].reverse().find((m) => m.role === 'assistant' && m.content);
+          if (lastAssistant) {
+            e.preventDefault();
+            void navigator.clipboard.writeText(lastAssistant.content).then(() => {
+              showToast('Copied latest reply');
+            }).catch(() => undefined);
+          }
+        }
+      } else if (e.key === 'Escape' && abortControllerRef.current && !commandPaletteOpen && !workbenchOpen && !settingsModalOpen && !memoryModalOpen && !projectModalOpen && !shareModalOpen && !liveStudioOpen && !promptLibraryOpen) {
+        abortControllerRef.current.abort();
+        showToast('Stopped generating');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [
+    isTemporaryChat,
+    tempMessages,
+    user,
+    pendingCloudMessages,
+    cloudMessages,
+    localMessagesByConv,
+    activeConversationId,
+    commandPaletteOpen,
+    workbenchOpen,
+    settingsModalOpen,
+    memoryModalOpen,
+    projectModalOpen,
+    shareModalOpen,
+    liveStudioOpen,
+    promptLibraryOpen,
+    showToast,
+  ]);
 
   // Subscribe to Firestore conversations & memories when signed in
   useEffect(() => {
@@ -796,13 +771,27 @@ export default function App() {
   ]);
 
   useEffect(() => {
+    if (pendingScrollMessageId) return;
     if (displayedMessages.length > 0 && !showScrollBottom) {
       messagesEndRef.current?.scrollIntoView({
         behavior: streamingMessage ? 'auto' : 'smooth',
         block: 'end',
       });
     }
-  }, [displayedMessages.length, streamingMessage?.content, showScrollBottom]);
+  }, [displayedMessages.length, streamingMessage?.content, showScrollBottom, pendingScrollMessageId]);
+
+  useEffect(() => {
+    if (!pendingScrollMessageId) return;
+    if (!displayedMessages.some((m) => m.id === pendingScrollMessageId)) return;
+    const id = pendingScrollMessageId;
+    window.setTimeout(() => {
+      const el = document.getElementById(`turn-${id}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      setPendingScrollMessageId(null);
+    }, 80);
+  }, [pendingScrollMessageId, displayedMessages]);
 
   const handleMainScroll = () => {
     const el = mainScrollRef.current;
@@ -1303,6 +1292,20 @@ export default function App() {
 
         await persistCompletedTurn(params, finalAssistantRecord, generatedTitle);
 
+        if (params.existingAssistantId) {
+          setAnswerVersionsByMsgId((prev) => {
+            const existing = prev[assistantId] || [];
+            if (existing.length === 0) return prev;
+            const next = [...existing, { content: finalAssistantRecord.content, modelUsed: resolvedModelUsed }];
+            const nextIdx = next.length - 1;
+            setActiveVersionIdxByMsgId((idxPrev) => ({ ...idxPrev, [assistantId]: nextIdx }));
+            if (user && !params.isTemporary) {
+              void saveAnswerVersionStackCloud(user.uid, assistantId, next, nextIdx).catch(() => undefined);
+            }
+            return { ...prev, [assistantId]: next };
+          });
+        }
+
         const autoCanvas = extractPrimaryCanvasArtifact(accumulatedText, assistantId);
         if (autoCanvas && typeof window !== 'undefined' && window.innerWidth >= 1024) {
           setActiveArtifact(autoCanvas);
@@ -1694,6 +1697,17 @@ export default function App() {
         .catch(() => undefined);
     }
 
+    if (previousDraft.trim().length > 0) {
+      setAnswerVersionsByMsgId((prev) => {
+        const list = prev[assistantMessageId] || [{ content: previousDraft, modelUsed: displayedMessages[idx]?.modelUsed }];
+        if (list.some((v) => v.content === previousDraft)) return { ...prev, [assistantMessageId]: list };
+        return {
+          ...prev,
+          [assistantMessageId]: [...list, { content: previousDraft, modelUsed: displayedMessages[idx]?.modelUsed }],
+        };
+      });
+    }
+
     await streamAssistantTurn({
       convId: isTemporaryChat ? 'temp_session' : activeConversationId!,
       userPrompt: userTurn.content,
@@ -1706,6 +1720,208 @@ export default function App() {
       isTemporary: isTemporaryChat,
     });
   };
+
+  const handleSwitchVersion = useCallback(
+    (assistantMessageId: string, nextIdx: number) => {
+      const list = answerVersionsByMsgId[assistantMessageId];
+      if (!list || !list[nextIdx]) return;
+      const chosen = list[nextIdx];
+      setActiveVersionIdxByMsgId((prev) => ({ ...prev, [assistantMessageId]: nextIdx }));
+      if (isTemporaryChat) {
+        setTempMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantMessageId
+              ? { ...m, content: chosen.content, modelUsed: chosen.modelUsed ?? m.modelUsed }
+              : m,
+          ),
+        );
+      } else if (activeConversationId) {
+        if (user) {
+          setPendingCloudMessages((prev) => ({
+            ...prev,
+            [activeConversationId]: (prev[activeConversationId] || []).map((m) =>
+              m.id === assistantMessageId
+                ? { ...m, content: chosen.content, modelUsed: chosen.modelUsed ?? m.modelUsed }
+                : m,
+            ),
+          }));
+          const targetMsg = (pendingCloudMessages[activeConversationId] || []).find(
+            (m) => m.id === assistantMessageId,
+          );
+          void updateChatMessage(activeConversationId, assistantMessageId, {
+            content: chosen.content,
+            mode: targetMsg?.mode || mode,
+          }).catch(() => undefined);
+          void saveAnswerVersionStackCloud(user.uid, assistantMessageId, list, nextIdx).catch(
+            () => undefined,
+          );
+        } else {
+          setLocalMessagesByConv((prev) => ({
+            ...prev,
+            [activeConversationId]: (prev[activeConversationId] || []).map((m) =>
+              m.id === assistantMessageId
+                ? { ...m, content: chosen.content, modelUsed: chosen.modelUsed ?? m.modelUsed }
+                : m,
+            ),
+          }));
+        }
+      }
+    },
+    [answerVersionsByMsgId, isTemporaryChat, activeConversationId, user, pendingCloudMessages, mode],
+  );
+
+  const handleAcceptCompareAnswer = useCallback(
+    (assistantMessageId: string, nextContent: string, nextModel: string) => {
+      const currentMsg = displayedMessages.find((m) => m.id === assistantMessageId);
+      if (!currentMsg) return;
+      const existing = answerVersionsByMsgId[assistantMessageId] || [
+        { content: currentMsg.content, modelUsed: currentMsg.modelUsed },
+      ];
+      const updatedVersions = [...existing, { content: nextContent, modelUsed: nextModel }];
+      const nextIdx = updatedVersions.length - 1;
+      setAnswerVersionsByMsgId((prev) => ({ ...prev, [assistantMessageId]: updatedVersions }));
+      setActiveVersionIdxByMsgId((prev) => ({ ...prev, [assistantMessageId]: nextIdx }));
+      setRuntimeExtrasByMsgId((prev) => ({
+        ...prev,
+        [assistantMessageId]: { ...prev[assistantMessageId], modelUsed: nextModel },
+      }));
+
+      if (isTemporaryChat) {
+        setTempMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantMessageId ? { ...m, content: nextContent, modelUsed: nextModel } : m,
+          ),
+        );
+      } else if (activeConversationId) {
+        if (user) {
+          setPendingCloudMessages((prev) => ({
+            ...prev,
+            [activeConversationId]: (prev[activeConversationId] || []).map((m) =>
+              m.id === assistantMessageId ? { ...m, content: nextContent, modelUsed: nextModel } : m,
+            ),
+          }));
+          void updateChatMessage(activeConversationId, assistantMessageId, {
+            content: nextContent,
+            mode: currentMsg.mode || mode,
+          }).catch(() => undefined);
+          void saveAnswerVersionStackCloud(
+            user.uid,
+            assistantMessageId,
+            updatedVersions,
+            nextIdx,
+          ).catch(() => undefined);
+        } else {
+          setLocalMessagesByConv((prev) => ({
+            ...prev,
+            [activeConversationId]: (prev[activeConversationId] || []).map((m) =>
+              m.id === assistantMessageId ? { ...m, content: nextContent, modelUsed: nextModel } : m,
+            ),
+          }));
+        }
+      }
+      showToast('Swapped to second opinion (previous saved)');
+    },
+    [displayedMessages, answerVersionsByMsgId, isTemporaryChat, activeConversationId, user, mode, showToast],
+  );
+
+  const handleFeedback = useCallback(
+    (messageId: string, next: 'up' | 'down' | null) => {
+      setFeedbackByMsgId((prev) => {
+        const copy = { ...prev };
+        if (next === null) {
+          delete copy[messageId];
+        } else {
+          copy[messageId] = next;
+        }
+        return copy;
+      });
+      if (next === 'up') {
+        showToast("Thanks! We'll keep replies like this.");
+      } else if (next === 'down') {
+        showToast('Got it — try Refine or Compare for another take.');
+      }
+      if (user && activeConversationId && !isTemporaryChat) {
+        if (next === null) {
+          void deleteMessageFeedbackCloud(user.uid, messageId).catch(() => undefined);
+        } else {
+          const msg = displayedMessages.find((m) => m.id === messageId);
+          void saveMessageFeedbackCloud(
+            user.uid,
+            activeConversationId,
+            messageId,
+            next,
+            msg?.modelUsed,
+          ).catch(() => undefined);
+        }
+      }
+    },
+    [user, activeConversationId, isTemporaryChat, displayedMessages, showToast],
+  );
+
+  const handleForkFromMessage = useCallback(
+    async (assistantMessageId: string) => {
+      if (streamingMessage) return;
+      const idx = displayedMessages.findIndex((m) => m.id === assistantMessageId);
+      if (idx === -1) return;
+      const slice = displayedMessages.slice(0, idx + 1);
+      const baseTitle = activeConversation?.title || slice[0]?.content.slice(0, 48) || 'Clavion Chat';
+      const newConvId = generateRecordId('conv');
+      const now = Date.now();
+      const newTitle = `${baseTitle.slice(0, 46)} (Branch)`;
+      const forkedMessages: ChatMessageRecord[] = slice.map((m, i) => ({
+        ...m,
+        id: generateRecordId('msg'),
+        createdAtMs: now - (slice.length - i) * 1000,
+      }));
+      const forkedConv: ConversationRecord = {
+        id: newConvId,
+        userId: user?.uid || 'guest',
+        title: newTitle,
+        mode,
+        pinned: false,
+        messageCount: forkedMessages.length,
+        lastMessagePreview: forkedMessages[forkedMessages.length - 1]?.content.slice(0, 200) || '',
+        createdAtMs: now,
+        updatedAtMs: now,
+      };
+      setIsTemporaryChat(false);
+      setTempMessages([]);
+      if (user) {
+        setPendingCloudConvs((prev) => [forkedConv, ...prev]);
+        setPendingCloudMessages((prev) => ({ ...prev, [newConvId]: forkedMessages }));
+        setActiveConversationId(newConvId);
+        try {
+          await createConversation(user.uid, newConvId, newTitle, mode);
+          for (const fm of forkedMessages) {
+            await createChatMessage(user.uid, newConvId, {
+              id: fm.id,
+              role: fm.role,
+              content: fm.content,
+              mode: fm.mode,
+              detectedIntent: fm.detectedIntent,
+              reasoningSummary: fm.reasoningSummary,
+              citations: fm.citations,
+              attachments: [],
+            });
+          }
+          await updateConversationActivity(newConvId, {
+            title: newTitle,
+            messageCount: forkedMessages.length,
+            lastMessagePreview: forkedConv.lastMessagePreview,
+            mode,
+          });
+        } catch {
+          // Preserved locally in pendingCloudConvs / pendingCloudMessages
+        }
+      } else {
+        setLocalConversations((prev) => [forkedConv, ...prev]);
+        setLocalMessagesByConv((prev) => ({ ...prev, [newConvId]: forkedMessages }));
+        setActiveConversationId(newConvId);
+      }
+      showToast('Branched into a new chat');
+    },
+    [streamingMessage, displayedMessages, activeConversation, user, mode, showToast],
+  );
 
   const handleRenameConversation = async (id: string, title: string) => {
     try {
@@ -1859,6 +2075,28 @@ export default function App() {
 
   const activeMemoryCount = memories.filter((m) => m.active).length;
 
+  if (sharedViewId) {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen flex items-center justify-center bg-[var(--clavion-bg)] text-sm text-[var(--clavion-ink-muted)]">
+            Loading shared conversation…
+          </div>
+        }
+      >
+        <LazySharedChatView
+          shareId={sharedViewId}
+          onStartOwnChat={() => {
+            if (typeof window !== 'undefined') {
+              window.history.replaceState({}, '', window.location.pathname);
+            }
+            setSharedViewId(null);
+          }}
+        />
+      </Suspense>
+    );
+  }
+
   if (pathname === '/admin' || pathname.startsWith('/admin/')) {
     return (
       <Suspense
@@ -1989,30 +2227,30 @@ export default function App() {
       <div className="relative flex-1 flex flex-col min-w-0 min-h-0 clavion-ambient-backdrop">
         <HauntedWorldBackdrop dimmed={displayedMessages.length > 0} />
 
-        {/* Translucent Obsidian Workspace Header */}
-        <header className="relative z-20 h-[60px] shrink-0 flex items-center justify-between gap-3 sm:gap-6 px-4 sm:px-8 border-b border-[var(--clavion-border)]">
+        {/* Linear × Vercel Architectural Workspace Header */}
+        <header className="relative z-20 h-[56px] shrink-0 flex items-center justify-between gap-3 sm:gap-6 px-4 sm:px-6 border-b border-[var(--clavion-border)]">
           <div
-            className="clavion-glass-card pointer-events-none absolute inset-0 -z-10 bg-[var(--clavion-rail)]"
+            className="pointer-events-none absolute inset-0 -z-10 bg-[var(--clavion-rail)] backdrop-blur-xl"
             aria-hidden="true"
           />
-          <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             {!sidebarOpen && (
               <button
                 type="button"
                 onClick={() => setSidebarOpen(true)}
-                className="p-2 min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer shrink-0"
+                className="p-2 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer shrink-0"
                 aria-label="Open sidebar"
               >
                 <Menu className="w-4 h-4" />
               </button>
             )}
-            <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
               {!sidebarOpen && (
                 <span className="hidden sm:inline-flex shrink-0">
-                  <ClavionLogo size={22} />
+                  <ClavionLogo size={20} />
                 </span>
               )}
-              <span className="font-display text-[14px] sm:text-[15.5px] font-semibold tracking-normal sm:tracking-wide text-[var(--clavion-ink)] truncate">
+              <span className="font-display text-[13.5px] sm:text-[14.5px] font-semibold tracking-tight text-[var(--clavion-ink)] truncate">
                 {isTemporaryChat ? (
                   'Temporary Chat'
                 ) : activeConversation ? (
@@ -2034,14 +2272,13 @@ export default function App() {
               type="button"
               onClick={() => setCommandPaletteOpen(true)}
               data-testid="header-command-btn"
-              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 min-h-[38px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+              className="hidden sm:inline-flex items-center gap-2 px-2.5 min-h-[34px] rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface)]/80 hover:border-[var(--clavion-border-strong)] text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
               aria-label="Open Command Center and quick search"
               title="Command Center & Quick Search (⌘K)"
             >
               <Search className="w-3.5 h-3.5 shrink-0" />
-              <kbd className="hidden lg:inline-block px-1.5 py-0.5 text-[10px] font-mono-code rounded border border-[var(--clavion-border)] text-[var(--clavion-ink-subtle)]">
-                ⌘K
-              </kbd>
+              <span className="hidden lg:inline text-[11.5px] text-[var(--clavion-ink-subtle)]">Search</span>
+              <kbd className="clavion-kbd hidden lg:inline-flex">⌘K</kbd>
             </button>
 
             <PWAInstallButton variant="header" />
@@ -2081,7 +2318,7 @@ export default function App() {
                   style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
                   className="absolute right-0 mt-1.5 w-52 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] p-1.5 z-50 space-y-0.5"
                 >
-                  <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--clavion-ink-subtle)]">
+                  <div className="px-2.5 py-1 text-[11px] font-medium text-[var(--clavion-ink-subtle)]">
                     Appearance
                   </div>
                   {THEME_MENU_OPTIONS.map((option) => {
@@ -2165,9 +2402,9 @@ export default function App() {
             <button
               type="button"
               onClick={handleNewChat}
-              className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 min-h-[38px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1 sm:gap-1.5 px-3 sm:px-3.5 min-h-[34px] rounded-lg bg-[var(--clavion-ink)] text-[var(--clavion-bg)] hover:opacity-90 text-xs font-medium transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
+              <Plus className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">New chat</span>
               <span className="sm:hidden">New</span>
             </button>
@@ -2264,6 +2501,15 @@ export default function App() {
                       : undefined)
                   }
                   isTemporaryChat={isTemporaryChat}
+                  recentConversations={conversations.slice(0, 3)}
+                  onSelectConversation={(id) => {
+                    setIsTemporaryChat(false);
+                    setTempMessages([]);
+                    setActiveConversationId(id);
+                    setStreamError(null);
+                    setLastRetryContext(null);
+                    setMemorySuggestion(null);
+                  }}
                   onSelectStarter={(starterPrompt, starterMode) => {
                     setMode(starterMode);
                     void handleSend(starterPrompt, [], starterMode);
@@ -2273,37 +2519,67 @@ export default function App() {
                     setWorkbenchInitialTab(tab || 'deep_research');
                     setWorkbenchOpen(true);
                   }}
+                  onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+                  onOpenPrompts={() => setPromptLibraryOpen(true)}
                 />
               ) : (
-                <div className="max-w-[880px] mx-auto px-5 sm:px-10 py-8 sm:py-12 space-y-10">
-                  {displayedMessages.map((msg, msgIndex) => (
-                    <MessageItem
-                      key={msg.id}
-                      message={msg}
-                      isStreaming={streamingMessage?.id === msg.id}
-                      streamingStage={streamingMessage?.id === msg.id ? streamingStage : ''}
-                      streamingStages={streamingMessage?.id === msg.id ? streamingStages : []}
-                      streamingStartedAtMs={
-                        streamingMessage?.id === msg.id ? streamingStartedAtMs : undefined
+                <div className="max-w-[760px] mx-auto px-4 sm:px-8 py-8 sm:py-12 space-y-11">
+                  {displayedMessages.map((msg, msgIndex) => {
+                    let comparePrompt: string | undefined;
+                    let compareHistory: Array<{ role: 'user' | 'assistant'; content: string }> | undefined;
+                    if (msg.role === 'assistant') {
+                      let uIdx = msgIndex - 1;
+                      while (uIdx >= 0 && displayedMessages[uIdx].role !== 'user') uIdx -= 1;
+                      if (uIdx >= 0) {
+                        comparePrompt = displayedMessages[uIdx].content;
+                        compareHistory = displayedMessages.slice(0, uIdx).map((m) => ({
+                          role: m.role,
+                          content: m.content,
+                        }));
                       }
-                      voiceName={voiceName}
-                      onEditUserMessage={
-                        msg.role === 'user' ? (id, text) => void handleEditUserMessage(id, text) : undefined
-                      }
-                      onRegenerateAssistant={
-                        msg.role === 'assistant'
-                          ? (id) => void handleRegenerateAssistant(id)
-                          : undefined
-                      }
-                      onOpenArtifact={(artifact) => setActiveArtifact(artifact)}
-                      followUps={
-                        msg.role === 'assistant' && msgIndex === displayedMessages.length - 1
-                          ? followUpsByMsgId[msg.id]
-                          : undefined
-                      }
-                      onSelectFollowUp={(q) => void handleSend(q, [])}
-                    />
-                  ))}
+                    }
+                    const versions = answerVersionsByMsgId[msg.id];
+                    const vCount = versions ? versions.length : 1;
+                    const vIdx = activeVersionIdxByMsgId[msg.id] ?? vCount - 1;
+                    return (
+                      <MessageItem
+                        key={msg.id}
+                        message={msg}
+                        isStreaming={streamingMessage?.id === msg.id}
+                        streamingStage={streamingMessage?.id === msg.id ? streamingStage : ''}
+                        streamingStages={streamingMessage?.id === msg.id ? streamingStages : []}
+                        streamingStartedAtMs={
+                          streamingMessage?.id === msg.id ? streamingStartedAtMs : undefined
+                        }
+                        voiceName={voiceName}
+                        onEditUserMessage={
+                          msg.role === 'user' ? (id, text) => void handleEditUserMessage(id, text) : undefined
+                        }
+                        onRegenerateAssistant={
+                          msg.role === 'assistant'
+                            ? (id) => void handleRegenerateAssistant(id)
+                            : undefined
+                        }
+                        onOpenArtifact={(artifact) => setActiveArtifact(artifact)}
+                        followUps={
+                          msg.role === 'assistant' && msgIndex === displayedMessages.length - 1
+                            ? followUpsByMsgId[msg.id]
+                            : undefined
+                        }
+                        onSelectFollowUp={(q) => void handleSend(q, [])}
+                        comparePrompt={comparePrompt}
+                        compareHistory={compareHistory}
+                        customInstructions={customInstructions}
+                        onAcceptCompareAnswer={handleAcceptCompareAnswer}
+                        onForkFromMessage={(id) => void handleForkFromMessage(id)}
+                        versionCount={vCount}
+                        activeVersionIdx={vIdx}
+                        onSwitchVersion={handleSwitchVersion}
+                        feedback={feedbackByMsgId[msg.id] ?? null}
+                        onFeedback={msg.role === 'assistant' ? handleFeedback : undefined}
+                      />
+                    );
+                  })}
 
                   {streamError && (
                     <div
@@ -2374,6 +2650,22 @@ export default function App() {
               )}
             </main>
 
+            <TurnJumpRail
+              messages={displayedMessages}
+              activeArtifactOpen={Boolean(activeArtifact)}
+            />
+
+            {quickToast && (
+              <div
+                role="status"
+                aria-live="polite"
+                style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
+                className="pointer-events-none fixed bottom-24 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-full border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface-elevated)] text-xs font-medium text-[var(--clavion-ink)]"
+              >
+                {quickToast}
+              </div>
+            )}
+
             {displayedMessages.length > 0 && showScrollBottom && (
               <div className="pointer-events-none sticky bottom-2 z-20 flex justify-center -mt-11 mb-1">
                 <button
@@ -2405,6 +2697,7 @@ export default function App() {
                 setWorkbenchInitialTab(requestedTab || 'deep_research');
                 setWorkbenchOpen(true);
               }}
+              onOpenPrompts={() => setPromptLibraryOpen(true)}
               externalAppendText={externalDraft}
               externalDropFiles={externalDroppedFiles}
               isStreaming={Boolean(streamingMessage)}
@@ -2526,7 +2819,20 @@ export default function App() {
                 : activeConversation?.title || 'Clavion Conversation'
             }
             messages={displayedMessages}
+            userId={user?.uid || null}
             onClose={() => setShareModalOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {promptLibraryOpen && (
+        <Suspense fallback={null}>
+          <LazyPromptLibraryModal
+            open={promptLibraryOpen}
+            userId={user?.uid || null}
+            onClose={() => setPromptLibraryOpen(false)}
+            onInsert={(prompt) => setExternalDraft({ id: Date.now(), text: prompt })}
+            onRunNow={(prompt) => void handleSend(prompt, [])}
           />
         </Suspense>
       )}
@@ -2535,6 +2841,7 @@ export default function App() {
         open={commandPaletteOpen}
         onClose={() => setCommandPaletteOpen(false)}
         conversations={conversations}
+        messagesByConv={user ? pendingCloudMessages : localMessagesByConv}
         activeConversationId={activeConversationId}
         preferredModel={preferredModel}
         themePref={themePref}
@@ -2548,6 +2855,17 @@ export default function App() {
           setLastRetryContext(null);
           setMemorySuggestion(null);
         }}
+        onSelectMessageMatch={(convId, messageId) => {
+          setIsTemporaryChat(false);
+          setTempMessages([]);
+          setActiveConversationId(convId);
+          setPendingScrollMessageId(messageId);
+          setStreamError(null);
+          setLastRetryContext(null);
+          setMemorySuggestion(null);
+        }}
+        onOpenPrompts={() => setPromptLibraryOpen(true)}
+        onOpenShare={displayedMessages.length > 0 ? () => setShareModalOpen(true) : undefined}
         onOpenWorkbench={(tab) => {
           setWorkbenchInitialTab(tab);
           setWorkbenchOpen(true);

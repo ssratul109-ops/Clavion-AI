@@ -103,7 +103,7 @@ export function PluginsPanel({ onSelectTab, onRunPluginPrompt }: PluginsPanelPro
             </span>
           </div>
           <p className="text-[11.5px] text-[var(--clavion-ink-muted)] leading-relaxed">
-            Every free extension—HyperFrames video composition, Open Books, Python Sandbox, Three.js 3D, Voice Studio, YouTube DNA, Maps &amp; 50-File Reader—is built in with zero paid walls. Toggle any plugin to equip Clavion in chat.
+            Every free tool — video builder, open books, code runner, 3D scenes, voice studio, YouTube helper, maps, and multi-file reader — is built right in with no paywalls. Turn on any helper to use it in chat.
           </p>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">

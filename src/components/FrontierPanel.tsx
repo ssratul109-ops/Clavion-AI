@@ -418,19 +418,19 @@ export function FrontierPanel({
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-[var(--clavion-accent-ink)]" />
             <h3 className="text-base font-semibold tracking-tight text-[var(--clavion-ink)]">
-              Frontier Stateful Reasoning Chain
+              Smart Assistant
             </h3>
           </div>
           <p className="text-xs text-[var(--clavion-ink-muted)] tabular-nums">
-            100% Free-Tier · Gemini Interactions API · Server-state chaining · Live Thought &amp; Python Trace
+            Free to use · Remembers context · Live web search &amp; step-by-step checks
           </p>
         </div>
 
         <div className="flex items-center gap-3 text-xs tabular-nums">
           <span className="text-[var(--clavion-ink-muted)]">
             {activeInteractionId
-              ? `Chain active · Turn ${turns.length}`
-              : 'New stateful chain'}
+              ? `Active chat · Turn ${turns.length}`
+              : 'New conversation'}
           </span>
           {turns.length > 0 && (
             <button

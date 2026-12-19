@@ -487,19 +487,19 @@ export function HauntedWorldBackdrop({ dimmed = false }: HauntedWorldBackdropPro
       {/* Layer 4: Real-time 2D Canvas atmospheric fog, portal rift, clouds, particles & distant lightning */}
       <canvas ref={canvasRef} className="absolute inset-0 w-full h-full" />
 
-      {/* Layer 5: Measured Obsidian Center Scrim & Perimeter Vignette — protects typography while framing moon & spires */}
+      {/* Layer 5: Measured Linear Obsidian Scrim & Perimeter Vignette — protects typography while framing moon & spires */}
       <div
         className="absolute inset-0 transition-opacity duration-500"
         style={{
           background: dimmed
-            ? 'radial-gradient(circle at 50% 38%, rgba(5,5,7,0.74) 0%, rgba(5,5,7,0.9) 76%, #050507 100%)'
-            : 'radial-gradient(ellipse 56% 48% at 50% 42%, rgba(5,5,7,0.52) 0%, rgba(5,5,7,0.28) 54%, rgba(5,5,7,0.82) 100%)',
+            ? 'radial-gradient(circle at 50% 38%, rgba(8,9,10,0.82) 0%, rgba(8,9,10,0.94) 76%, #08090A 100%)'
+            : 'radial-gradient(ellipse 60% 52% at 50% 44%, rgba(8,9,10,0.68) 0%, rgba(8,9,10,0.48) 54%, rgba(8,9,10,0.88) 100%)',
         }}
       />
       <div
-        className="absolute inset-x-0 bottom-0 h-[36%]"
+        className="absolute inset-x-0 bottom-0 h-[40%]"
         style={{
-          background: 'linear-gradient(to top, rgba(5,5,7,0.92) 0%, rgba(5,5,7,0.52) 55%, rgba(5,5,7,0) 100%)',
+          background: 'linear-gradient(to top, rgba(8,9,10,0.96) 0%, rgba(8,9,10,0.62) 55%, rgba(8,9,10,0) 100%)',
         }}
       />
     </div>

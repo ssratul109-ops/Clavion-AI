@@ -391,12 +391,103 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["key", "value", "updatedAt"]
+    },
+    "SharedChat": {
+      "title": "SharedChat",
+      "description": "Immutable read-only public snapshot of a conversation accessible strictly by exact share ID.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "turns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "role": { "type": "string", "enum": ["user", "assistant"] },
+              "content": { "type": "string", "maxLength": 32000 }
+            },
+            "required": ["role", "content"]
+          }
+        },
+        "turnCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "turns", "turnCount", "createdAt"]
+    },
+    "PromptTemplate": {
+      "title": "PromptTemplate",
+      "description": "Private user-saved reusable prompt workflow synced across devices.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "prompt": { "type": "string", "minLength": 1, "maxLength": 8000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "category", "prompt", "createdAt", "updatedAt"]
+    },
+    "MessageFeedback": {
+      "title": "MessageFeedback",
+      "description": "Private per-user thumbs up/down feedback on an assistant reply.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "messageId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rating": { "type": "string", "enum": ["up", "down"] },
+        "modelUsed": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "conversationId", "messageId", "rating", "modelUsed", "createdAt", "updatedAt"]
+    },
+    "AnswerVersionStack": {
+      "title": "AnswerVersionStack",
+      "description": "Private per-user answer regeneration/compare version history synced across devices.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "messageId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "activeIndex": { "type": "integer" },
+        "versions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "content": { "type": "string", "maxLength": 45000 },
+              "modelUsed": { "type": "string", "maxLength": 100 }
+            },
+            "required": ["content", "modelUsed"]
+          }
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "messageId", "activeIndex", "versions", "updatedAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Private user preferences and profile settings."
+    },
+    "/users/{userId}/answer_versions/{messageId}": {
+      "schema": { "$ref": "#/entities/AnswerVersionStack" },
+      "description": "Private user answer version stacks for cross-device sync."
+    },
+    "/shared_chats/{shareId}": {
+      "schema": { "$ref": "#/entities/SharedChat" },
+      "description": "Immutable read-only conversation snapshots viewable strictly by exact shareId."
+    },
+    "/prompt_templates/{templateId}": {
+      "schema": { "$ref": "#/entities/PromptTemplate" },
+      "description": "Private user-owned reusable prompt workflow templates."
+    },
+    "/message_feedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/MessageFeedback" },
+      "description": "Private user-owned thumbs up/down feedback on assistant messages."
     },
     "/conversations/{conversationId}": {
       "schema": { "$ref": "#/entities/Conversation" },

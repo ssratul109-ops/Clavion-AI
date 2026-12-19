@@ -484,3 +484,334 @@ export async function deleteMemoryItem(memoryId: string): Promise<void> {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+export interface SharedChatTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface SharedChatRecord {
+  shareId: string;
+  title: string;
+  turns: SharedChatTurn[];
+  turnCount: number;
+  createdAtMs: number;
+}
+
+export async function createSharedChat(
+  uid: string,
+  title: string,
+  messages: ChatMessageRecord[],
+): Promise<{ shareId: string; url: string }> {
+  const shareId = generateRecordId('shr');
+  const path = `shared_chats/${shareId}`;
+  const turns: SharedChatTurn[] = messages
+    .filter((m) => m.content && m.content.trim().length > 0)
+    .slice(0, 60)
+    .map((m) => ({
+      role: m.role === 'assistant' ? 'assistant' : 'user',
+      content: m.content.slice(0, 32000),
+    }));
+  if (turns.length === 0) {
+    throw new Error('There are no messages to share yet.');
+  }
+  try {
+    await setDoc(doc(db, 'shared_chats', shareId), {
+      ownerId: uid,
+      title: (title.trim() || 'Shared Conversation').slice(0, 160),
+      turns,
+      turnCount: turns.length,
+      createdAt: serverTimestamp(),
+    });
+    const base =
+      typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : '';
+    return { shareId, url: `${base}?share=${shareId}` };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function getSharedChat(shareId: string): Promise<SharedChatRecord | null> {
+  const cleanId = shareId.trim();
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(cleanId)) return null;
+  const path = `shared_chats/${cleanId}`;
+  try {
+    const snap = await getDoc(doc(db, 'shared_chats', cleanId));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    const rawTurns = Array.isArray(data.turns) ? data.turns : [];
+    return {
+      shareId: snap.id,
+      title: String(data.title || 'Shared Conversation'),
+      turns: rawTurns.map((t: Record<string, unknown>) => ({
+        role: t.role === 'assistant' ? 'assistant' : 'user',
+        content: String(t.content || ''),
+      })),
+      turnCount: Number(data.turnCount || rawTurns.length || 0),
+      createdAtMs: tsToMillis(data.createdAt),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function deleteSharedChat(shareId: string): Promise<void> {
+  const path = `shared_chats/${shareId}`;
+  try {
+    await deleteDoc(doc(db, 'shared_chats', shareId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export interface CloudPromptTemplate {
+  id: string;
+  title: string;
+  category: string;
+  prompt: string;
+}
+
+export async function fetchPromptTemplates(uid: string): Promise<CloudPromptTemplate[]> {
+  const path = 'prompt_templates';
+  try {
+    const q = query(collection(db, path), where('userId', '==', uid), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          title: String(data.title || ''),
+          category: String(data.category || 'General'),
+          prompt: String(data.prompt || ''),
+          updatedAtMs: tsToMillis(data.updatedAt),
+        };
+      })
+      .filter((t) => t.title && t.prompt)
+      .sort((a, b) => b.updatedAtMs - a.updatedAtMs)
+      .map(({ id, title, category, prompt }) => ({ id, title, category, prompt }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function savePromptTemplateCloud(
+  uid: string,
+  tpl: CloudPromptTemplate,
+  isNew: boolean,
+): Promise<void> {
+  const cleanId = tpl.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128) || generateRecordId('tpl');
+  const path = `prompt_templates/${cleanId}`;
+  try {
+    if (isNew) {
+      await setDoc(doc(db, 'prompt_templates', cleanId), {
+        userId: uid,
+        title: tpl.title.trim().slice(0, 120),
+        category: (tpl.category.trim() || 'General').slice(0, 48),
+        prompt: tpl.prompt.trim().slice(0, 8000),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(doc(db, 'prompt_templates', cleanId), {
+        title: tpl.title.trim().slice(0, 120),
+        category: (tpl.category.trim() || 'General').slice(0, 48),
+        prompt: tpl.prompt.trim().slice(0, 8000),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function deletePromptTemplateCloud(templateId: string): Promise<void> {
+  const path = `prompt_templates/${templateId}`;
+  try {
+    await deleteDoc(doc(db, 'prompt_templates', templateId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function replacePromptTemplatesCloud(
+  uid: string,
+  previousIds: string[],
+  nextTemplates: CloudPromptTemplate[],
+): Promise<CloudPromptTemplate[]> {
+  const path = 'prompt_templates';
+  try {
+    const batch = writeBatch(db);
+    for (const rawId of previousIds.slice(0, 100)) {
+      const cleanId = rawId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+      if (cleanId) {
+        batch.delete(doc(db, 'prompt_templates', cleanId));
+      }
+    }
+    const created: CloudPromptTemplate[] = nextTemplates.slice(0, 30).map((tpl) => {
+      const newId = generateRecordId('tpl');
+      const item: CloudPromptTemplate = {
+        id: newId,
+        title: tpl.title.trim().slice(0, 120),
+        category: (tpl.category.trim() || 'General').slice(0, 48),
+        prompt: tpl.prompt.trim().slice(0, 8000),
+      };
+      batch.set(doc(db, 'prompt_templates', newId), {
+        userId: uid,
+        title: item.title,
+        category: item.category,
+        prompt: item.prompt,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return item;
+    });
+    await batch.commit();
+    return created;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchMessageFeedbackMap(
+  uid: string,
+): Promise<Record<string, 'up' | 'down'>> {
+  const path = 'message_feedback';
+  try {
+    const q = query(collection(db, path), where('userId', '==', uid), limit(200));
+    const snap = await getDocs(q);
+    const out: Record<string, 'up' | 'down'> = {};
+    for (const d of snap.docs) {
+      const data = d.data();
+      const mid = String(data.messageId || '');
+      const rating = data.rating === 'up' || data.rating === 'down' ? data.rating : null;
+      if (mid && rating) out[mid] = rating;
+    }
+    return out;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+function buildFeedbackDocId(uid: string, messageId: string): string {
+  const safeUid = uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+  const safeMsg = messageId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 72);
+  return `${safeUid}_${safeMsg}`;
+}
+
+export async function saveMessageFeedbackCloud(
+  uid: string,
+  conversationId: string,
+  messageId: string,
+  rating: 'up' | 'down',
+  modelUsed?: string,
+): Promise<void> {
+  const docId = buildFeedbackDocId(uid, messageId);
+  const cleanConvId = conversationId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const cleanMsgId = messageId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const path = `message_feedback/${docId}`;
+  const ref = doc(db, 'message_feedback', docId);
+  let exists = false;
+  try {
+    const existing = await getDoc(ref);
+    exists = existing.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+  try {
+    if (exists) {
+      await updateDoc(ref, {
+        rating,
+        modelUsed: (modelUsed || '').slice(0, 100),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        userId: uid,
+        conversationId: cleanConvId,
+        messageId: cleanMsgId,
+        rating,
+        modelUsed: (modelUsed || '').slice(0, 100),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, exists ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function deleteMessageFeedbackCloud(
+  uid: string,
+  messageId: string,
+): Promise<void> {
+  const docId = buildFeedbackDocId(uid, messageId);
+  const path = `message_feedback/${docId}`;
+  try {
+    await deleteDoc(doc(db, 'message_feedback', docId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export interface AnswerVersionEntry {
+  content: string;
+  modelUsed?: string;
+}
+
+export async function fetchAnswerVersionsCloud(uid: string): Promise<{
+  versionsByMsgId: Record<string, AnswerVersionEntry[]>;
+  activeIdxByMsgId: Record<string, number>;
+}> {
+  const path = `users/${uid}/answer_versions`;
+  try {
+    const q = query(collection(db, path), where('userId', '==', uid), limit(40));
+    const snap = await getDocs(q);
+    const versionsByMsgId: Record<string, AnswerVersionEntry[]> = {};
+    const activeIdxByMsgId: Record<string, number> = {};
+    for (const d of snap.docs) {
+      const data = d.data();
+      const raw = Array.isArray(data.versions) ? data.versions : [];
+      if (raw.length === 0) continue;
+      versionsByMsgId[d.id] = raw.slice(0, 10).map((entry: Record<string, unknown>) => ({
+        content: String(entry.content || ''),
+        modelUsed: entry.modelUsed ? String(entry.modelUsed) : undefined,
+      }));
+      const idx = Number(data.activeIndex);
+      activeIdxByMsgId[d.id] = Number.isInteger(idx)
+        ? Math.max(0, Math.min(raw.length - 1, idx))
+        : raw.length - 1;
+    }
+    return { versionsByMsgId, activeIdxByMsgId };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveAnswerVersionStackCloud(
+  uid: string,
+  messageId: string,
+  versions: AnswerVersionEntry[],
+  activeIndex: number,
+): Promise<void> {
+  const cleanMsgId = messageId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  if (!cleanMsgId || versions.length === 0) return;
+  const bounded = versions.slice(-10).map((v) => ({
+    content: v.content.slice(0, 45000),
+    modelUsed: (v.modelUsed || '').slice(0, 100),
+  }));
+  const clampedIdx = Math.max(0, Math.min(bounded.length - 1, Math.trunc(activeIndex)));
+  const path = `users/${uid}/answer_versions/${cleanMsgId}`;
+  try {
+    await setDoc(doc(db, 'users', uid, 'answer_versions', cleanMsgId), {
+      userId: uid,
+      messageId: cleanMsgId,
+      versions: bounded,
+      activeIndex: clampedIdx,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+

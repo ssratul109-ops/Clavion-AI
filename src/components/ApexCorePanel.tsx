@@ -718,26 +718,26 @@ export function ApexCorePanel({
             </div>
           ) : (
             <p className="text-xs text-[var(--clavion-ink-muted)]">
-              Click "Anticipate My Next Need" to synthesize proactive workflow moves from your live conversation and cloned channel state.
+              Click "Anticipate My Next Need" to get helpful next-step ideas based on your current chat and YouTube project.
             </p>
           )}
         </div>
       )}
 
-      {/* 6. Autonomous Ethics & Safety Filter */}
+      {/* 6. Safety & Privacy Check */}
       {section === 'safety' && (
         <div className="rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-3">
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
             <h3 className="text-xs font-semibold text-[var(--clavion-ink)]">
-              Autonomous Policy, PII Redaction &amp; Ethics Calibrator (Always On in Chat)
+              Privacy &amp; Safety Check (Always on in chat)
             </h3>
           </div>
           <textarea
             value={safetyInput}
             onChange={(e) => setSafetyInput(e.target.value)}
             rows={3}
-            placeholder="Paste any prompt, script, or output to inspect autonomous PII redaction, prompt-injection defense, and calibrated safety score…"
+            placeholder="Paste any prompt, script, or reply to check for private info, unsafe phrasing, or prompt tricks…"
             className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] px-3 py-2 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
           />
           <div className="flex justify-end">
