@@ -1407,7 +1407,18 @@ export function WorkbenchModal({
           )}
 
           {tab === 'video_editor' && (
-            <VideoEditorPanel onClose={onClose} onOpenArtifact={onOpenArtifact} />
+            <VideoEditorPanel
+              onClose={onClose}
+              onOpenArtifact={onOpenArtifact}
+              onSendPromptToChat={
+                onSendPromptToChat
+                  ? (chatPrompt) => {
+                      onSendPromptToChat(chatPrompt);
+                      onClose();
+                    }
+                  : undefined
+              }
+            />
           )}
 
           {tab === 'youtube' && (

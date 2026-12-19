@@ -26,10 +26,17 @@ import {
   HyperframesPreview,
   injectLocalMediaIntoHyperframesHtml,
 } from './HyperframesPreview';
+import {
+  FfmpegCommandBuilderView,
+  SubtitleGeneratorView,
+  VideoResourcesLibraryView,
+} from './VideoResourcesHub';
+import { FREE_VIDEO_RESOURCES } from '../data/videoResources';
 
 interface VideoEditorPanelProps {
   onClose?: () => void;
   onOpenArtifact?: (artifact: ArtifactItem) => void;
+  onSendPromptToChat?: (prompt: string) => void;
 }
 
 const DEFAULT_COLOR_PRESETS = [
@@ -54,7 +61,12 @@ const DEFAULT_VFX_NODES = [
   { id: 'luma-matte', label: 'Luma Soft Matte' },
 ];
 
-export function VideoEditorPanel({ onClose, onOpenArtifact }: VideoEditorPanelProps) {
+export function VideoEditorPanel({
+  onClose,
+  onOpenArtifact,
+  onSendPromptToChat,
+}: VideoEditorPanelProps) {
+  const [studioTab, setStudioTab] = useState<'studio' | 'resources' | 'ffmpeg' | 'captions'>('studio');
   const [script, setScript] = useState('');
   const [voiceoverInfo, setVoiceoverInfo] = useState('');
   const [instructions, setInstructions] = useState(
@@ -327,23 +339,25 @@ export function VideoEditorPanel({ onClose, onOpenArtifact }: VideoEditorPanelPr
     a.href = url;
     a.download =
       format === 'html' ? 'clavion-hyperframes-film.html' : `clavion-video-timeline.${format}`;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (
     <div className="w-full space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--clavion-border)] pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--clavion-border)] pb-3">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-9 h-9 rounded-xl bg-[var(--clavion-accent-soft)] flex items-center justify-center shrink-0">
             <Film className="w-4 h-4 text-[var(--clavion-accent-ink)]" />
           </div>
           <div className="min-w-0">
             <h2 className="font-display text-base font-bold text-[var(--clavion-ink)] truncate">
-              Clavion HyperFrames AI Video Studio
+              Video Editing Studio
             </h2>
             <p className="text-xs text-[var(--clavion-ink-muted)] truncate">
-              Powered by @hyperframes/core &amp; @hyperframes/player — upload up to 50 visuals/clips + MP3 voiceover for instant preview &amp; export.
+              AI HyperFrames timeline, {FREE_VIDEO_RESOURCES.length} verified free GitHub &amp; asset resources, FFmpeg recipes &amp; instant SRT/VTT captions.
             </p>
           </div>
         </div>
@@ -358,6 +372,48 @@ export function VideoEditorPanel({ onClose, onOpenArtifact }: VideoEditorPanelPr
         )}
       </div>
 
+      <div className="flex items-center gap-1 overflow-x-auto no-scrollbar border-b border-[var(--clavion-border)] pb-2.5">
+        {([
+          { id: 'studio', label: 'AI Film Studio' },
+          { id: 'resources', label: `Free Resources (${FREE_VIDEO_RESOURCES.length})` },
+          { id: 'ffmpeg', label: 'FFmpeg Builder' },
+          { id: 'captions', label: 'SRT / VTT Captions' },
+        ] as const).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setStudioTab(t.id)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              studioTab === t.id
+                ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                : 'text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-hover)] hover:text-[var(--clavion-ink)]'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {studioTab === 'resources' && (
+        <VideoResourcesLibraryView
+          onSendPromptToChat={
+            onSendPromptToChat
+              ? (prompt) => {
+                  onSendPromptToChat(prompt);
+                  onClose?.();
+                }
+              : undefined
+          }
+        />
+      )}
+
+      {studioTab === 'ffmpeg' && <FfmpegCommandBuilderView />}
+
+      {studioTab === 'captions' && (
+        <SubtitleGeneratorView script={script} onChangeScript={setScript} />
+      )}
+
+      {studioTab === 'studio' && (
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Left Column: Inputs & Real File Pickers */}
         <div className="space-y-4">
@@ -839,6 +895,7 @@ export function VideoEditorPanel({ onClose, onOpenArtifact }: VideoEditorPanelPr
           )}
         </div>
       </div>
+      )}
     </div>
   );
 }

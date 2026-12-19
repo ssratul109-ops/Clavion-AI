@@ -382,8 +382,9 @@ export function CommandPaletteModal({
 
   useEffect(() => {
     if (!open) return;
+    itemRefs.current.length = filteredItems.length;
     itemRefs.current[selectedIndex]?.scrollIntoView({ block: 'nearest' });
-  }, [open, selectedIndex, query]);
+  }, [open, selectedIndex, query, filteredItems.length]);
 
   if (!open) return null;
 

@@ -323,7 +323,7 @@ export function PromptLibraryModal({
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     flashNote('Exported JSON backup');
   };
 

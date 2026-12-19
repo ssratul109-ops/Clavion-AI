@@ -1387,6 +1387,7 @@ export const MessageItem = memo(MessageItemComponent, (prev, next) => {
     prev.message.content === next.message.content &&
     prev.message.createdAtMs === next.message.createdAtMs &&
     prev.message.modelUsed === next.message.modelUsed &&
+    prev.message.citations === next.message.citations &&
     sameAttachments &&
     prev.voiceName === next.voiceName &&
     prev.followUps === next.followUps &&
