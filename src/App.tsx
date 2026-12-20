@@ -5,7 +5,6 @@ import {
   ChevronDown,
   EyeOff,
   Menu,
-  Monitor,
   Plus,
   RotateCcw,
   Search,
@@ -334,6 +333,11 @@ export default function App() {
     typeof window !== 'undefined' ? readJsonStorage<MemoryItemRecord[]>(GUEST_MEMS_STORAGE_KEY, []) : [],
   );
   const [memorySuggestion, setMemorySuggestion] = useState<MemorySuggestion | null>(null);
+  const [memoryNotice, setMemoryNotice] = useState<{
+    kind: 'saved' | 'forgotten';
+    id?: string;
+    content: string;
+  } | null>(null);
 
   // Streaming & activity timeline state
   const [streamingMessage, setStreamingMessage] = useState<ChatMessageRecord | null>(null);
@@ -430,11 +434,7 @@ export default function App() {
         if (!explicitChoice) {
           return prev;
         }
-        if (explicitChoice === 'golden' && profile.theme === 'light') return 'golden';
-        if (profile.theme === 'system' && explicitChoice !== 'system') {
-          return prev === 'light' || prev === 'golden' ? prev : 'dark';
-        }
-        return profile.theme;
+        return profile.theme === 'light' ? 'light' : 'dark';
       });
       setMode(profile.defaultMode);
       setCustomInstructions(profile.customInstructions);
@@ -507,29 +507,16 @@ export default function App() {
     writeJsonStorage(`clavion_cloud_msgs_${user.uid}`, pendingCloudMessages);
   }, [user, pendingCloudMessages]);
 
-  // Apply Tailwind .dark and .golden theme classes on <html>
+  // Apply Tailwind .dark theme class on <html>
   useEffect(() => {
     const root = document.documentElement;
-    const media = window.matchMedia('(prefers-color-scheme: dark)');
-
-    const applyTheme = () => {
-      const shouldBeDark =
-        themePref === 'dark' || (themePref === 'system' && media.matches);
-      const shouldBeGolden = themePref === 'golden';
-      root.classList.toggle('dark', shouldBeDark);
-      root.classList.toggle('golden', shouldBeGolden);
-      const metaTheme = document.querySelector('meta[name="theme-color"]');
-      if (metaTheme) {
-        metaTheme.setAttribute(
-          'content',
-          shouldBeDark ? '#121214' : shouldBeGolden ? '#F6E8C3' : '#FAF9F6',
-        );
-      }
-    };
-
-    applyTheme();
-    media.addEventListener('change', applyTheme);
-    return () => media.removeEventListener('change', applyTheme);
+    const shouldBeDark = themePref === 'dark';
+    root.classList.toggle('dark', shouldBeDark);
+    root.classList.remove('golden');
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', shouldBeDark ? '#121214' : '#FAF9F6');
+    }
   }, [themePref]);
 
   // Close header theme popover on outside click or Escape
@@ -697,6 +684,8 @@ export default function App() {
   }, [user, localConversations, pendingCloudConvs, cloudConversations]);
 
   const memories = user ? cloudMemories : localMemories;
+  const memoriesRef = useRef<MemoryItemRecord[]>(memories);
+  memoriesRef.current = memories;
   const activeConversation = useMemo(
     () => conversations.find((c) => c.id === activeConversationId) || null,
     [conversations, activeConversationId],
@@ -968,6 +957,8 @@ export default function App() {
       setStreamError(null);
       setLastRetryContext(params);
       setMemorySuggestion(null);
+      setMemoryNotice(null);
+      const savedMemoryKeysInTurn = new Set<string>();
 
       const startedAt = Date.now();
       setStreamingStartedAtMs(startedAt);
@@ -1103,7 +1094,88 @@ export default function App() {
           toolSteps = [...toolSteps, event.toolCall];
           scheduleStreamingFlush();
         } else if (event.type === 'memory_suggestion' && event.memorySuggestion) {
-          setMemorySuggestion(event.memorySuggestion);
+          const incoming = event.memorySuggestion;
+          const cleanContent = incoming.content.trim();
+          const normKey = cleanContent.toLowerCase();
+          if (incoming.autoSave && memoryEnabled && !params.isTemporary && cleanContent.length >= 4) {
+            if (!savedMemoryKeysInTurn.has(normKey)) {
+              const alreadyExists = memoriesRef.current.some(
+                (m) => m.content.trim().toLowerCase() === normKey,
+              );
+              if (!alreadyExists) {
+                savedMemoryKeysInTurn.add(normKey);
+                void (async () => {
+                  try {
+                    if (user) {
+                      const createdId = await createMemoryItem(
+                        user.uid,
+                        cleanContent,
+                        incoming.category,
+                      );
+                      setMemoryNotice({ kind: 'saved', id: createdId, content: cleanContent });
+                    } else {
+                      const now = Date.now();
+                      const createdId = generateRecordId('mem');
+                      setLocalMemories((prev) => {
+                        if (prev.some((m) => m.content.trim().toLowerCase() === normKey)) {
+                          return prev;
+                        }
+                        return [
+                          {
+                            id: createdId,
+                            userId: 'guest',
+                            content: cleanContent,
+                            category: incoming.category,
+                            active: true,
+                            createdAtMs: now,
+                            updatedAtMs: now,
+                          },
+                          ...prev,
+                        ];
+                      });
+                      setMemoryNotice({ kind: 'saved', id: createdId, content: cleanContent });
+                    }
+                  } catch {
+                    // Fallback to manual save prompt if cloud write fails transiently
+                    setMemorySuggestion(incoming);
+                  }
+                })();
+              }
+            }
+          } else if (!params.isTemporary) {
+            setMemorySuggestion(incoming);
+          }
+        } else if (event.type === 'memory_forget' && event.forgetQuery) {
+          if (memoryEnabled && !params.isTemporary) {
+            const qLower = event.forgetQuery.trim().toLowerCase();
+            if (qLower.length >= 2) {
+              const qTokens = qLower.split(/\s+/).filter((t) => t.length >= 2);
+              const matched = memoriesRef.current.filter((m) => {
+                const text = m.content.toLowerCase();
+                if (text.includes(qLower)) return true;
+                return qTokens.length > 0 && qTokens.every((tok) => text.includes(tok));
+              });
+              if (matched.length > 0) {
+                void (async () => {
+                  for (const item of matched.slice(0, 5)) {
+                    try {
+                      if (user) {
+                        await deleteMemoryItem(item.id);
+                      } else {
+                        setLocalMemories((prev) => prev.filter((m) => m.id !== item.id));
+                      }
+                    } catch {
+                      // Ignore individual delete failure
+                    }
+                  }
+                  setMemoryNotice({
+                    kind: 'forgotten',
+                    content: matched[0].content,
+                  });
+                })();
+              }
+            }
+          }
         } else if (event.type === 'followups' && event.followUps && event.followUps.length > 0) {
           setFollowUpsByMsgId((prev) => ({
             ...prev,
@@ -2285,18 +2357,14 @@ export default function App() {
                 aria-expanded={themeMenuOpen}
                 title="Change workspace theme & soundscape"
               >
-                {themePref === 'system' ? (
-                  <Monitor className="w-3.5 h-3.5 text-[var(--clavion-ink-muted)] shrink-0" />
-                ) : (
-                  <span
-                    className="w-2.5 h-2.5 rounded-full border border-[var(--clavion-border-strong)] shrink-0"
-                    style={{
-                      backgroundColor:
-                        THEME_MENU_OPTIONS.find((o) => o.id === themePref)?.swatch || '#FAF8F4',
-                    }}
-                    aria-hidden="true"
-                  />
-                )}
+                <span
+                  className="w-2.5 h-2.5 rounded-full border border-[var(--clavion-border-strong)] shrink-0"
+                  style={{
+                    backgroundColor:
+                      THEME_MENU_OPTIONS.find((o) => o.id === themePref)?.swatch || '#FAF9F6',
+                  }}
+                  aria-hidden="true"
+                />
                 <ChevronDown className="w-3 h-3 text-[var(--clavion-ink-subtle)] shrink-0" />
               </button>
 
@@ -2327,15 +2395,11 @@ export default function App() {
                         }`}
                       >
                         <span className="inline-flex items-center gap-2.5 min-w-0">
-                          {option.swatch ? (
-                            <span
-                              className="w-3.5 h-3.5 rounded-sm border border-[var(--clavion-border-strong)] shrink-0"
-                              style={{ backgroundColor: option.swatch }}
-                              aria-hidden="true"
-                            />
-                          ) : (
-                            <Monitor className="w-3.5 h-3.5 text-[var(--clavion-ink-muted)] shrink-0" />
-                          )}
+                          <span
+                            className="w-3.5 h-3.5 rounded-sm border border-[var(--clavion-border-strong)] shrink-0"
+                            style={{ backgroundColor: option.swatch }}
+                            aria-hidden="true"
+                          />
                           <span className="truncate">{option.label}</span>
                         </span>
                         {selected && <Check className="w-3.5 h-3.5 shrink-0" />}
@@ -2598,13 +2662,56 @@ export default function App() {
                     </div>
                   )}
 
+                  {memoryNotice && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-1 py-1.5 text-xs text-[var(--clavion-ink-subtle)]">
+                      <span className="inline-flex items-center gap-2 min-w-0">
+                        <Brain className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
+                        <span className="truncate">
+                          {memoryNotice.kind === 'saved'
+                            ? `Saved permanently for all chats: ${memoryNotice.content}`
+                            : `Removed from memory: ${memoryNotice.content}`}
+                        </span>
+                      </span>
+                      <span className="inline-flex items-center gap-3 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setMemoryModalOpen(true)}
+                          className="text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] underline underline-offset-2 cursor-pointer"
+                        >
+                          Manage
+                        </button>
+                        {memoryNotice.kind === 'saved' && memoryNotice.id && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const targetId = memoryNotice.id!;
+                              setMemoryNotice(null);
+                              await handleDeleteMemory(targetId);
+                            }}
+                            className="text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] cursor-pointer"
+                          >
+                            Undo
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setMemoryNotice(null)}
+                          className="text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] cursor-pointer"
+                          aria-label="Dismiss memory notice"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </span>
+                    </div>
+                  )}
+
                   {memorySuggestion && (
                     <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="flex items-start gap-2.5 text-xs text-[var(--clavion-ink-muted)]">
                         <Brain className="w-4 h-4 text-[var(--clavion-accent-ink)] shrink-0 mt-0.5" />
                         <div>
                           <span className="font-medium text-[var(--clavion-ink)]">
-                            Save to memory?
+                            Save to permanent memory?
                           </span>{' '}
                           <span>{memorySuggestion.content}</span>
                         </div>

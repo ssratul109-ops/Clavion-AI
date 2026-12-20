@@ -24,7 +24,7 @@ export interface ProjectWorkspace {
 
 export type ToolPreset = 'auto' | 'search' | 'python' | 'maps';
 
-export type ThemePreference = 'light' | 'dark' | 'golden' | 'system';
+export type ThemePreference = 'light' | 'dark';
 
 export type MemoryCategory = 'preference' | 'fact' | 'project' | 'style';
 
@@ -146,6 +146,7 @@ export interface UserProfileRecord {
 export interface MemorySuggestion {
   content: string;
   category: MemoryCategory;
+  autoSave?: boolean;
 }
 
 export interface RecentThreadContext {
@@ -164,6 +165,7 @@ export interface StreamEvent {
     | 'code_exec'
     | 'tool_call'
     | 'memory_suggestion'
+    | 'memory_forget'
     | 'followups'
     | 'done'
     | 'error';
@@ -177,6 +179,7 @@ export interface StreamEvent {
   codeExec?: CodeExecutionBlock;
   toolCall?: ToolExecutionStep;
   memorySuggestion?: MemorySuggestion;
+  forgetQuery?: string;
   followUps?: string[];
   error?: string;
 }

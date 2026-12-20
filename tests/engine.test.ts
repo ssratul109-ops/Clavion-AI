@@ -24,7 +24,10 @@ import {
   buildStreamAttemptPlan,
   buildSystemInstruction,
   compactConversationHistory,
+  detectExplicitForgetQuery,
+  detectExplicitRememberCommand,
   extractCitationsFromChunk,
+  extractExplicitMemoryFallback,
   extractPlacesFromChunk,
   extractStreamMetadataTags,
   extractUrls,
@@ -896,6 +899,63 @@ describe('Clavion AI Intelligence Engine Helpers', () => {
     assert.match(html, /Primary Strategist · gemini-helium/);
     assert.match(html, /Single VPS scaling ceiling/);
     assert.match(html, /92%/);
+  });
+
+  it('detects explicit Bangla, Banglish, and English lifetime remember/forget commands and captures previous turn fallback', () => {
+    assert.equal(detectExplicitRememberCommand('eta mone rekho: amar nam Ratul'), true);
+    assert.equal(detectExplicitRememberCommand('এটা মনে রেখো, আমি বাংলায় শর্ট উত্তর পছন্দ করি'), true);
+    assert.equal(detectExplicitRememberCommand('please remember this for all future chats'), true);
+    assert.equal(detectExplicitRememberCommand('what is the weather today?'), false);
+
+    const inlineMem = extractExplicitMemoryFallback('eta mone rekho: amar nam Ratul', []);
+    assert.ok(inlineMem);
+    assert.equal(inlineMem.autoSave, true);
+    assert.match(inlineMem.content, /Ratul/i);
+
+    const prevTurnHistory: HistoryTurn[] = [
+      { role: 'user', content: 'Amar YouTube channel er nam TechBangla Studio' },
+      { role: 'assistant', content: 'Nice channel name!' },
+    ];
+    const prevTurnMem = extractExplicitMemoryFallback('eta mone rekho', prevTurnHistory);
+    assert.ok(prevTurnMem);
+    assert.equal(prevTurnMem.autoSave, true);
+    assert.equal(prevTurnMem.category, 'project');
+    assert.match(prevTurnMem.content, /TechBangla Studio/);
+
+    assert.equal(detectExplicitForgetQuery('forget TechBangla Studio'), 'TechBangla Studio');
+    assert.equal(detectExplicitForgetQuery('TechBangla bhule jaw'), 'TechBangla');
+    assert.equal(detectExplicitForgetQuery('মেমোরি থেকে মুছে ফেলো ঢাকা'), 'ঢাকা');
+
+    const multiParsed = extractStreamMetadataTags(
+      'Done!\n<clavion_memory>{"content":"Name is Ratul","category":"fact"}</clavion_memory><clavion_memory>{"content":"Prefers concise Banglish replies","category":"style"}</clavion_memory><clavion_forget>old channel</clavion_forget>',
+    );
+    assert.equal(multiParsed.visibleText, 'Done!');
+    assert.equal(multiParsed.memoryCandidates.length, 2);
+    assert.deepEqual(multiParsed.forgetQueries, ['old channel']);
+  });
+
+  it('embeds Human Perception & Instant Rapport and Permanent User Memory rules into system instruction', () => {
+    const sys = buildSystemInstruction({
+      resolvedMode: 'auto',
+      intent: 'general',
+      complexity: 'low',
+      includeBrief: false,
+      memories: [{ content: 'Name is Ratul; prefers Banglish', category: 'preference' }],
+      pastThreads: [],
+      customInstructions: '',
+      hasSearch: false,
+      hasUrls: false,
+      hasMaps: false,
+      hasPython: false,
+      isBookQuery: false,
+      isGrowthQuery: false,
+      isCreatorQuery: false,
+      allowMemoryTag: true,
+    });
+    assert.match(sys, /Human Perception & Instant Rapport/);
+    assert.match(sys, /Permanent User Memory \(ALWAYS active across EVERY chat/);
+    assert.match(sys, /Name is Ratul; prefers Banglish/);
+    assert.match(sys, /<clavion_forget>/);
   });
 });
 

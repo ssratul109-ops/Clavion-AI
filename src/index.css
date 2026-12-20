@@ -1,6 +1,5 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
-@custom-variant golden (&:where(.golden, .golden *));
 
 @layer base {
   :root {
@@ -86,44 +85,6 @@
     --clavion-shadow-elevated: 0 1px 0 0 rgba(255, 250, 242, 0.08) inset, 0 28px 70px -16px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 248, 238, 0.08);
   }
 
-  html.golden {
-    color-scheme: light;
-    /* Golden Parchment — Warm Architectural Editorial Studio */
-    --clavion-bg: #F6E8C3;
-    --clavion-rail: rgba(239, 219, 170, 0.9);
-    --clavion-surface: rgba(255, 250, 238, 0.9);
-    --clavion-surface-subtle: #F0DFB3;
-    --clavion-surface-hover: #E7D094;
-    --clavion-surface-elevated: #FFFBF2;
-    --clavion-border: rgba(73, 52, 20, 0.13);
-    --clavion-border-strong: rgba(73, 52, 20, 0.24);
-    --clavion-specular: rgba(255, 255, 255, 0.72);
-    --clavion-ink: #3B280D;
-    --clavion-ink-muted: #6E542D;
-    --clavion-ink-subtle: #8C734C;
-    --clavion-accent: #9A6B19;
-    --clavion-accent-hover: #7F5612;
-    --clavion-accent-soft: rgba(154, 107, 25, 0.13);
-    --clavion-accent-ink: #7F5612;
-    --clavion-accent-contrast: #FFFBF2;
-    --clavion-grid-line: rgba(73, 52, 20, 0.045);
-    --clavion-spotlight: rgba(154, 107, 25, 0.12);
-    --clavion-success: #15803D;
-    --clavion-error: #B91C1C;
-    --clavion-error-bg: #FDECEC;
-    --clavion-error-border: #DF9E96;
-    --clavion-error-ink: #7F1D1D;
-    --clavion-error-accent: #B91C1C;
-    --clavion-warning-bg: #F8ECC6;
-    --clavion-warning-border: #C3A664;
-    --clavion-warning-ink: #493414;
-    --clavion-overlay: rgba(59, 40, 13, 0.42);
-    --clavion-scrollbar: rgba(73, 52, 20, 0.2);
-    --clavion-scrollbar-hover: rgba(73, 52, 20, 0.36);
-    --clavion-shadow: 0 1px 0 0 rgba(255, 255, 255, 0.55) inset, 0 8px 24px -10px rgba(73, 52, 20, 0.1);
-    --clavion-shadow-elevated: 0 22px 54px -14px rgba(73, 52, 20, 0.2), 0 0 0 1px rgba(73, 52, 20, 0.1);
-  }
-
   html,
   body,
   #root {
@@ -184,10 +145,6 @@
 }
 
 .dark .clavion-ambient-backdrop {
-  background-color: var(--clavion-bg);
-}
-
-.golden .clavion-ambient-backdrop {
   background-color: var(--clavion-bg);
 }
 
@@ -626,14 +583,6 @@
   color: #60A5FA;
 }
 
-.golden .hljs-keyword,
-.golden .hljs-selector-tag,
-.golden .hljs-literal,
-.golden .hljs-section,
-.golden .hljs-link {
-  color: #8C641F;
-}
-
 .hljs-string,
 .hljs-title,
 .hljs-name,
@@ -656,17 +605,6 @@
   color: #4ADE80;
 }
 
-.golden .hljs-string,
-.golden .hljs-title,
-.golden .hljs-name,
-.golden .hljs-type,
-.golden .hljs-attribute,
-.golden .hljs-symbol,
-.golden .hljs-bullet,
-.golden .hljs-addition {
-  color: #166534;
-}
-
 .hljs-number,
 .hljs-meta,
 .hljs-built_in,
@@ -683,14 +621,6 @@
   color: #FBBF24;
 }
 
-.golden .hljs-number,
-.golden .hljs-meta,
-.golden .hljs-built_in,
-.golden .hljs-builtin-name,
-.golden .hljs-params {
-  color: #9A3412;
-}
-
 .hljs-comment,
 .hljs-quote,
 .hljs-deletion {
@@ -704,12 +634,6 @@
   color: #71717A;
 }
 
-.golden .hljs-comment,
-.golden .hljs-quote,
-.golden .hljs-deletion {
-  color: #765D35;
-}
-
 .hljs-variable,
 .hljs-template-variable,
 .hljs-attr {
@@ -720,12 +644,6 @@
 .dark .hljs-template-variable,
 .dark .hljs-attr {
   color: #93C5FD;
-}
-
-.golden .hljs-variable,
-.golden .hljs-template-variable,
-.golden .hljs-attr {
-  color: #5B21B6;
 }
 
 @media (prefers-reduced-motion: reduce) {

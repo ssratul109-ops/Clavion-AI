@@ -41,7 +41,6 @@ function readEyeThemeColors(mode: IntelligenceMode): EyeThemeColors {
 
   const root = document.documentElement;
   const isDark = root.classList.contains('dark');
-  const isGolden = root.classList.contains('golden');
 
   if (isDark) {
     const modeIris =
@@ -80,26 +79,7 @@ function readEyeThemeColors(mode: IntelligenceMode): EyeThemeColors {
           ? { outer: '#BE185D', inner: '#F472B6' }
           : mode === 'expert'
             ? { outer: '#0369A1', inner: '#38BDF8' }
-            : isGolden
-              ? { outer: '#92400E', inner: '#D97706' }
-              : { outer: '#1D4ED8', inner: '#60A5FA' };
-
-  if (isGolden) {
-    return {
-      isDark: false,
-      sclera: '#FFFDF7',
-      scleraShade: '#E7D5AE',
-      vein: '#92400E',
-      lidStroke: '#6D4C1D',
-      lidCrease: '#B08D52',
-      irisOuter: modeLightIris.outer,
-      irisInner: modeLightIris.inner,
-      pupil: '#221506',
-      catchlight: '#FFFFFF',
-      brow: '#765D35',
-      orbitalGlow: 'rgba(167, 123, 39, 0.16)',
-    };
-  }
+            : { outer: '#1D4ED8', inner: '#60A5FA' };
 
   return {
     isDark: false,

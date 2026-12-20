@@ -9,16 +9,14 @@ function applyInitialThemeBeforeRender() {
     const raw = window.localStorage.getItem('clavion_workspace_prefs_v1');
     const parsed = raw ? (JSON.parse(raw) as { theme?: string }) : null;
     const theme = parsed?.theme || 'dark';
-    const mediaDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const isDark = theme !== 'light';
     const root = document.documentElement;
-    const isDark = theme === 'dark' || (theme === 'system' && mediaDark);
-    const isGolden = theme === 'golden';
     root.classList.toggle('dark', isDark);
-    root.classList.toggle('golden', isGolden);
+    root.classList.remove('golden');
 
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', isDark ? '#050507' : isGolden ? '#F4E3B5' : '#FAF8F4');
+      metaTheme.setAttribute('content', isDark ? '#121214' : '#FAF9F6');
     }
   } catch {
     // Ignore storage access errors

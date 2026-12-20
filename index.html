@@ -31,9 +31,8 @@
           var raw = window.localStorage.getItem('clavion_workspace_prefs_v1');
           var parsed = raw ? JSON.parse(raw) : null;
           var pref = parsed && parsed.theme ? parsed.theme : 'dark';
-          var useDark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var useDark = pref !== 'light';
           if (useDark) document.documentElement.classList.add('dark');
-          else if (pref === 'golden') document.documentElement.classList.add('golden');
         } catch (e) {
           document.documentElement.classList.add('dark');
         }

@@ -13,7 +13,6 @@ import {
   LogIn,
   LogOut,
   Menu,
-  Monitor,
   RefreshCw,
   Settings,
   Shield,
@@ -86,12 +85,10 @@ const TIME_RANGES = [
 const THEME_MENU_OPTIONS: Array<{
   id: ThemePreference;
   label: string;
-  swatch?: string;
+  swatch: string;
 }> = [
-  { id: 'dark', label: 'The Unknown', swatch: '#050507' },
-  { id: 'light', label: 'Classic Light', swatch: '#FAF8F4' },
-  { id: 'golden', label: 'Golden Light', swatch: '#F4E3B5' },
-  { id: 'system', label: 'System' },
+  { id: 'dark', label: 'Warm Dark', swatch: '#121214' },
+  { id: 'light', label: 'Warm Paper', swatch: '#FAF9F6' },
 ];
 
 interface AdminDashboardProps {
@@ -450,17 +447,13 @@ export function AdminDashboard({
                 className="inline-flex items-center gap-1.5 px-2.5 min-h-[36px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-border-strong)] text-xs font-medium whitespace-nowrap cursor-pointer"
                 aria-label="Select color theme"
               >
-                {themePref === 'system' ? (
-                  <Monitor className="w-3.5 h-3.5 text-[var(--clavion-ink-muted)]" />
-                ) : (
-                  <span
-                    className="w-3 h-3 rounded-sm border border-[var(--clavion-border-strong)]"
-                    style={{
-                      backgroundColor:
-                        THEME_MENU_OPTIONS.find((o) => o.id === themePref)?.swatch || '#FAF8F4',
-                    }}
-                  />
-                )}
+                <span
+                  className="w-3 h-3 rounded-sm border border-[var(--clavion-border-strong)]"
+                  style={{
+                    backgroundColor:
+                      THEME_MENU_OPTIONS.find((o) => o.id === themePref)?.swatch || '#FAF9F6',
+                  }}
+                />
                 <ChevronDown className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)]" />
               </button>
 

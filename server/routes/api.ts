@@ -538,7 +538,7 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
               item.category === 'project' ||
               item.category === 'style'),
         )
-        .slice(0, 30)
+        .slice(0, 120)
     : [];
 
   const customInstructions =

@@ -68,12 +68,10 @@ export const MODE_LABELS: Record<IntelligenceMode, string> = {
 export const THEME_MENU_OPTIONS: Array<{
   id: ThemePreference;
   label: string;
-  swatch?: string;
+  swatch: string;
 }> = [
   { id: 'dark', label: 'Warm Dark', swatch: '#121214' },
   { id: 'light', label: 'Warm Paper', swatch: '#FAF9F6' },
-  { id: 'golden', label: 'Golden Parchment', swatch: '#F6E8C3' },
-  { id: 'system', label: 'Match Device' },
 ];
 
 export function readJsonStorage<T>(key: string, fallback: T): T {
@@ -162,10 +160,7 @@ export function loadInitialPrefs(): LocalPrefs {
     const parsed = JSON.parse(raw) as Partial<LocalPrefs>;
     const resolvedTheme: ThemePreference = !migrated
       ? 'dark'
-      : parsed.theme === 'light' ||
-          parsed.theme === 'dark' ||
-          parsed.theme === 'golden' ||
-          parsed.theme === 'system'
+      : parsed.theme === 'light' || parsed.theme === 'dark'
         ? parsed.theme
         : 'dark';
     return {

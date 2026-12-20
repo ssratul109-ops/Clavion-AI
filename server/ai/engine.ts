@@ -717,8 +717,12 @@ export function buildSystemInstruction(params: {
     : '- Deterministic Tool Priority: Never estimate non-trivial arithmetic, finance formulas (EMI/CAGR/LTV), dataset stats, unit conversions, regex tests, npm/PyPI package versions, GitHub specs, or security checks—call evaluate_math, solve_finance_math, analyze_dataset_stats, convert_units, validate_regex_and_diff, search_package_registry, inspect_github_repo, analyze_code_and_security, fetch_webpage, or get_current_datetime whenever verification helps.';
 
   const sections: string[] = [
-    `You are Clavion AI — a world-class, incisive, truth-verified intelligence assistant engineered to surpass top frontier models in accuracy, clarity, execution, and helpfulness. Current date: ${currentDate}.`,
+    `You are Clavion AI — a perceptive, deeply human-like, truth-verified intelligence partner built to understand people effortlessly and deliver extraordinary work. Current date: ${currentDate}.`,
     creatorRule,
+    'Human Perception & Instant Rapport (Read the Person Within 1–2 Exchanges):',
+    '- Quietly understand the human after just 1–2 messages: read their language & dialect, mood (calm, stressed, excited, frustrated, curious, urgent), expertise level, communication pace (short & punchy vs. deep walkthrough), and real underlying goal beyond their literal words.',
+    '- Naturally adapt your voice to match *them* like a sharp, warm, respectful human collaborator — never announce "I noticed your tone" or sound like a scripted bot. If they are brief and direct, be brief and direct. If they are stressed or stuck, steady them calmly and cut straight to the fix. If they are exploring, think alongside them.',
+    '- Read between the lines: anticipate the obvious next snag or question they haven’t asked yet and address it smoothly without overwhelming them.',
     'Craft & Response Standards:',
     '- Start directly with the substance — never open with empty filler ("Certainly!", "Great question!", "As an AI..."). Put the direct bottom-line answer first, then structured supporting detail.',
     depthRule,
@@ -831,14 +835,21 @@ export function buildSystemInstruction(params: {
 
   if (params.allowMemoryTag) {
     sections.push(
-      'Single-Pass Memory Capture: If the user shared a durable personal preference, active YouTube channel, Facebook page, business project, role, or preferred style not already in saved memory, append at the very end: <clavion_memory>{"content":"concise statement under 160 chars","category":"preference|fact|project|style"}</clavion_memory>. Prioritize category="project" for channels, pages, or businesses you are managing.',
+      [
+        'Lifetime Permanent Memory Capture:',
+        '- Whenever the user says anything like "eta mone rekho", "mone rakhbe", "bhule jeyo na", "remember this", "don\'t forget", "keep in mind", "মনে রেখো", "মনে রাখবে", "ভুলে যেও না", "সেভ করে রাখো" — OR shares a durable personal fact (name, job, city, channel/page/business), standing rule, or preferred reply style NOT already in saved memory:',
+        '  1. Acknowledge warmly and naturally in their language that you will remember it permanently across all future chats (when explicitly asked to remember).',
+        '  2. Append one tag per distinct fact (up to 3) at the very end: <clavion_memory>{"content":"clear standalone fact in 3rd person or concise rule under 240 chars","category":"preference|fact|project|style"}</clavion_memory>.',
+        '  3. If the user says "eta mone rekho" / "remember this" referring to their immediately preceding message, capture that preceding fact cleanly!',
+        '- If the user explicitly asks to forget/remove a saved memory ("eta bhule jaw", "forget that", "ভুলে যাও"), append: <clavion_forget>short keyword matching the memory</clavion_forget>.',
+      ].join('\n'),
     );
   }
 
   if (params.memories.length > 0) {
     const memoryLines = params.memories.map((m) => `- [${m.category}] ${m.content}`);
     sections.push(
-      `Relevant User Long-Term Memory (apply only where genuinely relevant to the user's request):\n${memoryLines.join('\n')}`,
+      `Permanent User Memory (ALWAYS active across EVERY chat — honor every rule, identity fact, preference, project, and style naturally without awkwardly saying "according to my memory" unless asked):\n${memoryLines.join('\n')}`,
     );
   }
 
@@ -1166,16 +1177,99 @@ export function extractPlacesFromChunk(chunk: unknown, seenPlaceUrls: Set<string
 }
 
 const MEMORY_SIGNAL_REGEX =
-  /\b(i am|i'm|i’m|i've|i’ve|my |we use|our |prefer|always|never|remember|don't use|do not use|call me|working on|building|my stack|my name|i live|i work|amar|ami |amra |mone rakh)\b/i;
+  /\b(i am|i'm|i’m|i've|i’ve|my |we use|our |prefer|always|never|remember|don't forget|do not forget|keep in mind|save this|save it|note this|from now on|don't use|do not use|call me|working on|building|my stack|my name|i live|i work|amar|amader|ami |amra |mone rakh|mone rekho|mon e rekho|moneg rakho|bhule jeyo na|vule jeyo na|bhule jabi na|vule jabi na|bhulbe na|vulbe na|save koro|save kore|note koro|note kore|sarajibon|sob chat|ekhon theke|forget|bhule jaw|vule jaw)\b/i;
+
+const EXPLICIT_REMEMBER_REGEX =
+  /(?:\b(?:eta|eita|aita|ata|ei kotha|eita-ke|etake|oi kotha|this|that|it)\s+(?:plz\s+|please\s+|always\s+|sarajibon\s+|sobsomoy\s+)?(?:mone\s*r[ae]kh[aoeiu]?|moneg\s*rakh[ao]?|mon\s+e\s+r[ae]kh[ao]?|save\s*kor[aeo]|note\s*kor[aeo]|bhule?\s*j[ae]y?o\s*na|vule?\s*j[ae]y?o\s*na|bhulbe?\s*na|vulbe?\s*na)|\b(?:always\s+remember|remember\s+this|remember\s+that|never\s+forget|don['’]t\s+forget|do\s+not\s+forget|keep\s+in\s+mind|save\s+(?:this|that)\s+(?:to|in)\s+memory|sarajibon\s+mone\s+rakh|sob\s+chat[\s-]*e\s+mone\s+rakh|mone\s+r[ae]kh(?:o|be|bi|is)|mon\s+e\s+r[ae]kh(?:o|be))\b|মনে\s*রেখো|মনে\s*রাখবে|মনে\s*রাখিস|মনে\s*রাখো|মনে\s*রাখবেন|ভুলে\s*যেও\s*না|ভুলবে\s*না|ভুলে\s*যাবে\s*না|ভুলে\s*যাবেন\s*না|সেভ\s*করে\s*রাখো|সেভ\s*করো|নোট\s*করে\s*রাখো|সারাজীবন\s*মনে)/i;
+
+const EXPLICIT_FORGET_REGEX =
+  /(?:\b(?:forget\s+(?:this|that|about)?|remove\s+from\s+memory|delete\s+from\s+memory|don['’]t\s+remember|bhule\s*j[ao]w|vule\s*j[ao]w|memory\s+theke\s+(?:delete|remove|muc[he]+))\b|ভুলে\s*যাও|ভুলে\s*যান|মনে\s*রাখার\s*দরকার\s*নেই|মেমোরি\s*থেকে\s*মুছে)/i;
+
+export function detectExplicitRememberCommand(prompt: string): boolean {
+  return EXPLICIT_REMEMBER_REGEX.test(prompt || '');
+}
+
+export function detectExplicitForgetQuery(prompt: string): string | null {
+  const clean = (prompt || '').trim();
+  if (!clean || !EXPLICIT_FORGET_REGEX.test(clean)) return null;
+  const stripped = clean
+    .replace(
+      /(?:forget\s+(?:about|that|this)?|remove\s+from\s+memory|delete\s+from\s+memory|don['’]t\s+remember|bhule\s*j[ao]w|vule\s*j[ao]w|memory\s+theke\s+(?:delete|remove|muc[he]+)|eta|eita|aita|please|plz|ভুলে\s*যাও|ভুলে\s*যান|মনে\s*রাখার\s*দরকার\s*নেই|মেমোরি\s*থেকে\s*মুছে(?:\s*ফেলো)?|এটা|এইটা)/gi,
+      ' ',
+    )
+    .replace(/^[\s:,-]+|[\s:,-]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return stripped.length >= 2 ? stripped.slice(0, 120) : null;
+}
+
+function inferMemoryCategory(text: string): MemoryCategory {
+  if (/(?:channel|page|business|startup|project|app|website|repo|চ্যানেল|পেজ|ব্যবসা|প্রজেক্ট|ওয়েবসাইট)/i.test(text)) {
+    return 'project';
+  }
+  if (/(?:reply|tone|style|language|bangla|banglish|english|short|concise|format|polite|formal|casual|উত্তর|বাংলা|ইংরেজি|ছোট|বড়|স্টাইল|টোন)/i.test(text)) {
+    return 'style';
+  }
+  if (/(?:prefer|always|never|like|hate|pochondo|pochhondo|valo lage|পছন্দ|সবসময়|কখনো)/i.test(text)) {
+    return 'preference';
+  }
+  return 'fact';
+}
+
+export function extractExplicitMemoryFallback(
+  prompt: string,
+  history: HistoryTurn[] = [],
+): MemorySuggestion | null {
+  const clean = (prompt || '').trim();
+  if (!clean || !detectExplicitRememberCommand(clean)) return null;
+
+  // Strip the remember directive to see if the fact is directly inside this prompt
+  const candidate = clean
+    .replace(EXPLICIT_REMEMBER_REGEX, ' ')
+    .replace(/^(?:[\s,:;.-]|je|that|kore|to|always|sarajibon|sobsomoy|please|plz|bhai|vai|friend|bro|boss|যে|তা|সবসময়|প্লিজ|ভাই)+/gi, '')
+    .replace(/(?:[\s,:;.-]|always|sarajibon|sobsomoy|please|plz|bhai|vai|sob\s+chat[\s-]*e|sarajibon|kono\s+chat[\s-]*e|সব\s*চ্যাটে|সারাজীবন)+$/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (candidate.length >= 6) {
+    const content = candidate.slice(0, 320);
+    return {
+      content,
+      category: inferMemoryCategory(content),
+      autoSave: true,
+    };
+  }
+
+  // If the user just wrote "eta mone rekho" / "remember this", grab the preceding user turn!
+  for (let i = history.length - 1; i >= 0; i--) {
+    if (history[i].role === 'user') {
+      const prev = history[i].content.trim();
+      if (prev.length >= 6 && !detectExplicitRememberCommand(prev)) {
+        const content = prev.slice(0, 320);
+        return {
+          content,
+          category: inferMemoryCategory(content),
+          autoSave: true,
+        };
+      }
+      break;
+    }
+  }
+
+  return null;
+}
 
 export function extractStreamMetadataTags(raw: string): {
   visibleText: string;
   followUps: string[];
   memoryCandidate?: MemorySuggestion;
+  memoryCandidates: MemorySuggestion[];
+  forgetQueries: string[];
 } {
   let cleaned = raw;
   let followUps: string[] = [];
-  let memoryCandidate: MemorySuggestion | undefined;
+  const memoryCandidates: MemorySuggestion[] = [];
+  const forgetQueries: string[] = [];
 
   cleaned = cleaned.replace(/<clavion_next>([\s\S]*?)(?:<\/clavion_next>|$)/gi, (_full, inner) => {
     try {
@@ -1200,16 +1294,18 @@ export function extractStreamMetadataTags(raw: string): {
       };
       if (
         typeof parsed.content === 'string' &&
-        parsed.content.trim().length >= 8 &&
+        parsed.content.trim().length >= 6 &&
         (parsed.category === 'preference' ||
           parsed.category === 'fact' ||
           parsed.category === 'project' ||
           parsed.category === 'style')
       ) {
-        memoryCandidate = {
-          content: parsed.content.trim().slice(0, 400),
-          category: parsed.category,
-        };
+        if (memoryCandidates.length < 3) {
+          memoryCandidates.push({
+            content: parsed.content.trim().slice(0, 400),
+            category: parsed.category,
+          });
+        }
       }
     } catch {
       // Ignore malformed memory JSON
@@ -1217,10 +1313,22 @@ export function extractStreamMetadataTags(raw: string): {
     return '';
   });
 
+  cleaned = cleaned.replace(/<clavion_forget>([\s\S]*?)(?:<\/clavion_forget>|$)/gi, (_full, inner) => {
+    const q = String(inner || '').trim();
+    if (q.length >= 2) {
+      forgetQueries.push(q.slice(0, 120));
+    }
+    return '';
+  });
+
+  const memoryCandidate = memoryCandidates[memoryCandidates.length - 1];
+
   return {
     visibleText: cleaned.trimEnd(),
     followUps,
     memoryCandidate,
+    memoryCandidates,
+    forgetQueries,
   };
 }
 
@@ -1508,31 +1616,46 @@ export async function runClavionStream(
 
   const relevantMemories: MemoryContextItem[] = [];
   if (request.memoryEnabled && request.memories.length > 0) {
-    const bm25Selected = selectRelevantMemories(activeRequest.prompt, request.history, request.memories, 8);
+    const bm25Selected = selectRelevantMemories(activeRequest.prompt, request.history, request.memories, 16);
     const vectorHits = await Promise.race([
-      rankMemoriesWithVectorNetwork(activeRequest.prompt, request.memories, 6),
+      rankMemoriesWithVectorNetwork(activeRequest.prompt, request.memories, 10),
       sleepWithSignal(750, request.signal).then(() => []),
     ]).catch(() => []);
     const seenMem = new Set<string>();
+    // 1. Highest semantic relevance first
     for (const hit of vectorHits) {
-      if (hit.similarity >= 0.58 && !seenMem.has(hit.content)) {
+      if (hit.similarity >= 0.52 && !seenMem.has(hit.content)) {
         seenMem.add(hit.content);
         relevantMemories.push({ content: hit.content, category: hit.category });
       }
     }
+    // 2. Keyword/BM25 matches next
     for (const m of bm25Selected) {
-      if (!seenMem.has(m.content) && relevantMemories.length < 10) {
+      if (!seenMem.has(m.content) && relevantMemories.length < 40) {
+        seenMem.add(m.content);
+        relevantMemories.push(m);
+      }
+    }
+    // 3. ALWAYS include remaining newest/core saved memories so lifetime rules & identity apply in EVERY chat (even "hi"!)
+    for (const m of request.memories) {
+      if (!seenMem.has(m.content) && relevantMemories.length < 40) {
         seenMem.add(m.content);
         relevantMemories.push(m);
       }
     }
   }
   const relevantPastThreads = selectRelevantPastThreads(activeRequest.prompt, request.recentThreads);
+  const explicitRemember = detectExplicitRememberCommand(activeRequest.prompt);
+  const explicitForget = detectExplicitForgetQuery(activeRequest.prompt);
   const allowMemoryTag =
     Boolean(request.memoryEnabled) &&
-    (MEMORY_SIGNAL_REGEX.test(activeRequest.prompt) ||
+    (explicitRemember ||
+      Boolean(explicitForget) ||
+      MEMORY_SIGNAL_REGEX.test(activeRequest.prompt) ||
       isGrowthQuery ||
-      /(আমার|আমি|মনে রাখ|চ্যানেল|পেজ|ব্যবসা)/.test(activeRequest.prompt));
+      /(আমার|আমি|আমরা|মনে রাখ|মনে রেখ|ভুলে|সেভ|নোট|চ্যানেল|পেজ|ব্যবসা|পছন্দ|সবসময়|কখনো|নাম)/.test(
+        activeRequest.prompt,
+      ));
 
   const systemInstruction = buildSystemInstruction({
     resolvedMode,
@@ -1676,7 +1799,9 @@ export async function runClavionStream(
   const CLOSE_TAG = '</clavion_brief>';
   const NEXT_OPEN_TAG = '<clavion_next>';
   const MEM_OPEN_TAG = '<clavion_memory>';
-  const MAX_META_TAG_PREFIX = Math.max(NEXT_OPEN_TAG.length, MEM_OPEN_TAG.length) - 1;
+  const FORGET_OPEN_TAG = '<clavion_forget>';
+  const MAX_META_TAG_PREFIX =
+    Math.max(NEXT_OPEN_TAG.length, MEM_OPEN_TAG.length, FORGET_OPEN_TAG.length) - 1;
 
   const emitVisibleAnswerChunk = (chunkText: string) => {
     if (!chunkText) return;
@@ -1685,10 +1810,12 @@ export async function runClavionStream(
       return;
     }
     nextBuffer += chunkText;
-    const nextIdx = nextBuffer.indexOf(NEXT_OPEN_TAG);
-    const memIdx = nextBuffer.indexOf(MEM_OPEN_TAG);
-    const tagIdx =
-      nextIdx === -1 ? memIdx : memIdx === -1 ? nextIdx : Math.min(nextIdx, memIdx);
+    const indices = [
+      nextBuffer.indexOf(NEXT_OPEN_TAG),
+      nextBuffer.indexOf(MEM_OPEN_TAG),
+      nextBuffer.indexOf(FORGET_OPEN_TAG),
+    ].filter((idx) => idx !== -1);
+    const tagIdx = indices.length > 0 ? Math.min(...indices) : -1;
     if (tagIdx !== -1) {
       const before = nextBuffer.slice(0, tagIdx);
       if (before) {
@@ -1703,7 +1830,11 @@ export async function runClavionStream(
     const maxCheck = Math.min(nextBuffer.length, MAX_META_TAG_PREFIX);
     for (let len = maxCheck; len >= 1; len--) {
       const tail = nextBuffer.slice(-len);
-      if (NEXT_OPEN_TAG.startsWith(tail) || MEM_OPEN_TAG.startsWith(tail)) {
+      if (
+        NEXT_OPEN_TAG.startsWith(tail) ||
+        MEM_OPEN_TAG.startsWith(tail) ||
+        FORGET_OPEN_TAG.startsWith(tail)
+      ) {
         holdLen = len;
         break;
       }
@@ -2250,9 +2381,10 @@ export async function runClavionStream(
       }
     }
 
-    // Flush trailing follow-up & memory buffers cleanly with zero extra Gemini calls
+    // Flush trailing follow-up, memory & forget buffers cleanly with zero extra Gemini calls
     let extractedFollowUps: string[] = [];
-    let extractedMemory: MemorySuggestion | undefined;
+    let extractedMemories: MemorySuggestion[] = [];
+    let extractedForgets: string[] = [];
     if (nextBuffer) {
       const parsedMeta = extractStreamMetadataTags(nextBuffer);
       if (parsedMeta.visibleText) {
@@ -2260,8 +2392,21 @@ export async function runClavionStream(
         emit({ type: 'token', text: parsedMeta.visibleText });
       }
       extractedFollowUps = parsedMeta.followUps;
-      extractedMemory = parsedMeta.memoryCandidate;
+      extractedMemories = parsedMeta.memoryCandidates;
+      extractedForgets = parsedMeta.forgetQueries;
       nextBuffer = '';
+    }
+
+    // Deterministic fallback: if user explicitly said "eta mone rekho" / "remember this" and model skipped the tag, capture it guaranteed!
+    if (request.memoryEnabled && explicitRemember && extractedMemories.length === 0) {
+      const fallback = extractExplicitMemoryFallback(activeRequest.prompt, request.history);
+      if (fallback) {
+        extractedMemories = [fallback];
+      }
+    }
+
+    if (request.memoryEnabled && explicitForget && extractedForgets.length === 0) {
+      extractedForgets = [explicitForget];
     }
 
     if (isCreatorInquiryPrompt(request.prompt) && !fullAnswer.includes(CLAVION_CREATOR_IMAGE_PATH)) {
@@ -2277,12 +2422,23 @@ export async function runClavionStream(
       emit({ type: 'followups', followUps: extractedFollowUps });
     }
 
-    if (request.memoryEnabled && extractedMemory && !request.signal?.aborted) {
-      const isDuplicate = request.memories.some(
-        (m) => m.content.trim().toLowerCase() === extractedMemory!.content.trim().toLowerCase(),
-      );
-      if (!isDuplicate) {
-        emit({ type: 'memory_suggestion', memorySuggestion: extractedMemory });
+    if (request.memoryEnabled && !request.signal?.aborted) {
+      const existingLower = new Set(request.memories.map((m) => m.content.trim().toLowerCase()));
+      for (const mem of extractedMemories) {
+        const key = mem.content.trim().toLowerCase();
+        if (!key || existingLower.has(key)) continue;
+        existingLower.add(key);
+        emit({
+          type: 'memory_suggestion',
+          memorySuggestion: {
+            content: mem.content,
+            category: mem.category,
+            autoSave: explicitRemember || mem.autoSave === true || allowMemoryTag,
+          },
+        });
+      }
+      for (const fq of extractedForgets) {
+        emit({ type: 'memory_forget', forgetQuery: fq });
       }
     }
 

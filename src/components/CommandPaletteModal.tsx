@@ -9,7 +9,6 @@ import {
   FolderKanban,
   Layers,
   MessageSquare,
-  Monitor,
   Palette,
   Plug,
   Plus,
@@ -93,8 +92,6 @@ const ENGINES: Array<{ id: ClavionEngineId; label: string; hint: string }> = [
 const THEMES: Array<{ id: ThemePreference; label: string; hint: string }> = [
   { id: 'dark', label: 'Warm Dark', hint: 'Calm charcoal night look' },
   { id: 'light', label: 'Warm Paper', hint: 'Soft daylight reading look' },
-  { id: 'golden', label: 'Golden Parchment', hint: 'Cozy warm amber look' },
-  { id: 'system', label: 'Match Device', hint: 'Follow your system light or dark mode' },
 ];
 
 export function CommandPaletteModal({
@@ -303,12 +300,7 @@ export function CommandPaletteModal({
         label: th.label,
         hint: th.hint,
         active: themePref === th.id,
-        icon:
-          th.id === 'system' ? (
-            <Monitor className="w-4 h-4 text-[var(--clavion-ink-muted)]" />
-          ) : (
-            <Palette className="w-4 h-4 text-[var(--clavion-accent-ink)]" />
-          ),
+        icon: <Palette className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
         onExecute: () => onSelectTheme(th.id),
       });
     }

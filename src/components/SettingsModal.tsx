@@ -1,4 +1,4 @@
-import { Check, Monitor, X } from 'lucide-react';
+import { Check, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { IntelligenceMode, ThemePreference, VoiceCatalogItem } from '../types/clavion';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -29,7 +29,7 @@ const FALLBACK_VOICES: VoiceCatalogItem[] = [
 ];
 
 interface ThemeCardOption {
-  id: Exclude<ThemePreference, 'system'>;
+  id: ThemePreference;
   name: string;
   subtitle: string;
   bg: string;
@@ -65,18 +65,6 @@ const THEME_PREVIEWS: ThemeCardOption[] = [
     ink: '#191B22',
     muted: '#7B8190',
     accent: '#254EDB',
-  },
-  {
-    id: 'golden',
-    name: 'Golden Light',
-    subtitle: 'Warm gold & cream',
-    bg: '#F4E3B5',
-    rail: '#EBD49B',
-    surface: '#FFF8E8',
-    border: '#DCC58E',
-    ink: '#493414',
-    muted: '#927C58',
-    accent: '#A77B27',
   },
 ];
 
@@ -187,27 +175,12 @@ export function SettingsModal({
 
         <div className="p-6 space-y-5 overflow-y-auto">
           <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <label className="block text-xs font-medium text-[var(--clavion-ink-muted)]">
-                Appearance Theme
-              </label>
-              <button
-                type="button"
-                onClick={() => setDraftTheme('system')}
-                aria-pressed={draftTheme === 'system'}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium border transition-colors cursor-pointer ${
-                  draftTheme === 'system'
-                    ? 'border-[var(--clavion-accent)] bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
-                    : 'border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)]'
-                }`}
-              >
-                <Monitor className="w-3 h-3" />
-                <span>Match system</span>
-              </button>
-            </div>
+            <label className="block text-xs font-medium text-[var(--clavion-ink-muted)]">
+              Appearance Theme
+            </label>
 
             <div
-              className="grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+              className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
               role="radiogroup"
               aria-label="Color theme options"
             >

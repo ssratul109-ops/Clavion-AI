@@ -88,7 +88,7 @@ export async function ensureUserProfile(
       return {
         uid,
         displayName: String(data.displayName || displayName || 'User').slice(0, 100),
-        theme: (data.theme as ThemePreference) || 'dark',
+        theme: data.theme === 'light' ? 'light' : 'dark',
         defaultMode: (data.defaultMode as IntelligenceMode) || 'auto',
         customInstructions: String(data.customInstructions || '').slice(0, 2000),
         memoryEnabled: data.memoryEnabled !== false,
@@ -134,7 +134,7 @@ export async function updateUserProfile(
       payload.displayName = (updates.displayName.trim() || 'User').slice(0, 100);
     }
     if (updates.theme) {
-      payload.theme = updates.theme === 'golden' ? 'light' : updates.theme;
+      payload.theme = updates.theme === 'light' ? 'light' : 'dark';
     }
     if (updates.defaultMode) {
       payload.defaultMode = updates.defaultMode;
@@ -401,7 +401,7 @@ export function subscribeMemories(
   onError: (error: Error) => void,
 ): () => void {
   const path = 'memories';
-  const q = query(collection(db, path), where('userId', '==', uid), limit(60));
+  const q = query(collection(db, path), where('userId', '==', uid), limit(120));
   return onSnapshot(
     q,
     (snapshot) => {
