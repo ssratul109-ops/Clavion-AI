@@ -110,25 +110,25 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
           name: 'New Chat',
           short_name: 'New Chat',
           url: '/',
-          icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+          icons: [{ src: '/pwa-192x192.png?v=2', sizes: '192x192', type: 'image/png' }],
         },
         {
           name: 'Web Research',
           short_name: 'Research',
           url: '/?mode=research',
-          icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+          icons: [{ src: '/pwa-192x192.png?v=2', sizes: '192x192', type: 'image/png' }],
         },
         {
           name: 'Live Voice Studio',
           short_name: 'Live Studio',
           url: '/?studio=1',
-          icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+          icons: [{ src: '/pwa-192x192.png?v=2', sizes: '192x192', type: 'image/png' }],
         },
       ],
       icons: [
-        { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
-        { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
-        { src: '/pwa-maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        { src: '/pwa-192x192.png?v=2', sizes: '192x192', type: 'image/png', purpose: 'any' },
+        { src: '/pwa-512x512.png?v=2', sizes: '512x512', type: 'image/png', purpose: 'any' },
+        { src: '/pwa-maskable-512x512.png?v=2', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
       ],
     });
   });
