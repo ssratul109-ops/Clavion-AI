@@ -1,5 +1,22 @@
 <svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <rect x="1.5" y="1.5" width="33" height="33" rx="9.5" fill="#0A0A0A" stroke="#242424" stroke-width="1.5"/>
-  <path d="M22.2 11.4C20.5 10.2 18.45 9.5 16.25 9.5C11.14 9.5 7 13.3 7 18C7 22.7 11.14 26.5 16.25 26.5C18.45 26.5 20.5 25.8 22.2 24.6" transform="translate(2 0)" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round"/>
-  <circle cx="24.5" cy="18" r="2.75" fill="#3B82F6"/>
+  <defs>
+    <linearGradient id="orb-grad" x1="17.2" y1="13.2" x2="26.2" y2="22.8" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A5B4FC"/>
+      <stop offset="46%" stop-color="#5B61DC"/>
+      <stop offset="100%" stop-color="#312E81"/>
+    </linearGradient>
+    <linearGradient id="wing-grad" x1="14.6" y1="22.1" x2="30.6" y2="13.4" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E4E2DC"/>
+      <stop offset="55%" stop-color="#F4F2EE"/>
+      <stop offset="100%" stop-color="#93C5FD"/>
+    </linearGradient>
+    <mask id="orb-mask">
+      <circle cx="21.6" cy="17.9" r="4.65" fill="#FFFFFF"/>
+      <path d="M 14.6 22.1 Q 20.8 15.7 30.6 13.4 Q 22.4 19.5 14.6 22.1 Z" fill="#000000" stroke="#000000" stroke-width="2.1" stroke-linejoin="round"/>
+    </mask>
+  </defs>
+  <rect x="1.5" y="1.5" width="33" height="33" rx="9.5" fill="#121214" stroke="#27272C" stroke-width="1.2"/>
+  <path d="M 26.92 9.39 A 12.4 12.4 0 1 0 26.92 26.61 L 25.52 24.82 A 8.9 8.9 0 1 1 25.52 11.18 Z" fill="#F4F2EE"/>
+  <circle cx="21.6" cy="17.9" r="4.65" fill="url(#orb-grad)" mask="url(#orb-mask)"/>
+  <path d="M 14.6 22.1 Q 20.8 15.7 30.6 13.4 Q 22.4 19.5 14.6 22.1 Z" fill="url(#wing-grad)"/>
 </svg>
