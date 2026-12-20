@@ -25,6 +25,7 @@ import {
   runOneClickFactoryStream,
 } from '../ai/autopilot.ts';
 import { runFrontierInteractionStream } from '../ai/frontier.ts';
+import { getAuditTrailSummary } from '../ai/cognitiveGuard.ts';
 import {
   CLAVION_FALLBACK_MODELS,
   CLAVION_MODELS,
@@ -3734,6 +3735,16 @@ router.post('/apex/safety-audit', async (req: Request, res: Response) => {
   }
   const report = await auditContentSafety(input, { useDeepPolicyCheck: Boolean(deepCheck) });
   res.json(report);
+});
+
+router.get('/system/audit-summary', (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 40, 60_000)) {
+    res.status(429).json({ error: 'Too many audit summary requests.' });
+    return;
+  }
+  const rawLimit = Number(req.query.limit);
+  const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(100, Math.floor(rawLimit)) : 25;
+  res.json(getAuditTrailSummary(limit));
 });
 
 router.post('/apex/meta-learn', async (req: Request, res: Response) => {

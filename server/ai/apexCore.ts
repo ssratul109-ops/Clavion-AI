@@ -218,9 +218,9 @@ export function redactSensitivePii(text: string): { redactedText: string; piiDet
     piiDetected.push('Google API Key');
     redactedText = redactedText.replace(/AIza[0-9A-Za-z-_]{30,}/g, '[REDACTED_API_KEY]');
   }
-  if (/sk-[A-Za-z0-9]{20,}/.test(redactedText)) {
+  if (/sk-[A-Za-z0-9_-]{20,}/.test(redactedText)) {
     piiDetected.push('Bearer Secret Key');
-    redactedText = redactedText.replace(/sk-[A-Za-z0-9]{20,}/g, '[REDACTED_SECRET_KEY]');
+    redactedText = redactedText.replace(/sk-[A-Za-z0-9_-]{20,}/g, '[REDACTED_SECRET_KEY]');
   }
   if (/\b\d{3}-\d{2}-\d{4}\b/.test(redactedText)) {
     piiDetected.push('SSN Pattern');

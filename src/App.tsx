@@ -1149,12 +1149,25 @@ export default function App() {
           if (memoryEnabled && !params.isTemporary) {
             const qLower = event.forgetQuery.trim().toLowerCase();
             if (qLower.length >= 2) {
-              const qTokens = qLower.split(/\s+/).filter((t) => t.length >= 2);
-              const matched = memoriesRef.current.filter((m) => {
-                const text = m.content.toLowerCase();
-                if (text.includes(qLower)) return true;
-                return qTokens.length > 0 && qTokens.every((tok) => text.includes(tok));
-              });
+              const forgetStopWords = new Set([
+                'my', 'the', 'about', 'that', 'this', 'saved', 'memory', 'remembered', 'note',
+                'name', 'city', 'channel', 'page', 'amar', 'amader', 'eta', 'eita', 'aita',
+                'er', 'ta', 'te', 'ke', 'oi', 'sei', 'je', 'koro', 'আমার', 'আমাদের', 'এর',
+                'টা', 'তে', 'কে', 'ওই', 'সেই', 'যে', 'নাম', 'শহর', 'এটা', 'এইটা',
+              ]);
+              const rawTokens = qLower.split(/\s+/).filter((t) => t.length >= 2);
+              const meaningfulTokens = rawTokens.filter((t) => !forgetStopWords.has(t));
+              const tokensToMatch = meaningfulTokens.length > 0 ? meaningfulTokens : rawTokens;
+              const matched =
+                tokensToMatch.length === 0
+                  ? []
+                  : memoriesRef.current.filter((m) => {
+                      const text = m.content.toLowerCase();
+                      if (text.includes(qLower)) return true;
+                      const hitCount = tokensToMatch.filter((tok) => text.includes(tok)).length;
+                      if (tokensToMatch.length === 1) return hitCount === 1;
+                      return hitCount / tokensToMatch.length >= 0.6;
+                    });
               if (matched.length > 0) {
                 void (async () => {
                   for (const item of matched.slice(0, 5)) {
