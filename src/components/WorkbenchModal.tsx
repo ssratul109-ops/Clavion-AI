@@ -1309,7 +1309,7 @@ export function WorkbenchModal({
           </aside>
 
           <main className="relative flex-1 min-w-0 overflow-y-auto bg-[var(--clavion-bg)]">
-            <div className="max-w-4xl mx-auto px-5 sm:px-8 lg:px-12 pt-8 pb-2 space-y-1">
+            <div className={`${tab === 'plugins' ? 'max-w-[1380px]' : 'max-w-4xl'} mx-auto px-5 sm:px-8 lg:px-10 pt-7 pb-2 space-y-1`}>
               <h3 className="text-xl sm:text-2xl font-semibold tracking-[-0.025em] text-[var(--clavion-ink)]">
                 {activeTabMeta.label}
               </h3>
@@ -1318,7 +1318,7 @@ export function WorkbenchModal({
               </p>
             </div>
 
-            <div className="max-w-4xl mx-auto px-5 sm:px-8 lg:px-12 py-6 pb-14 space-y-6">
+            <div className={`${tab === 'plugins' ? 'max-w-[1380px]' : 'max-w-4xl'} mx-auto px-5 sm:px-8 lg:px-10 py-6 pb-14 space-y-6`}>
               {error && (
                 <div className="rounded-xl border border-[var(--clavion-error-border)] bg-[var(--clavion-error-bg)] px-4 py-3 text-xs text-[var(--clavion-error-ink)]">
                   {error}
