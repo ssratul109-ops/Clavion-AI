@@ -28,6 +28,10 @@ interface LiveStudioModalProps {
   defaultVoice: string;
   onClose: () => void;
   onInsertTranscript: (text: string) => void;
+  onSaveTranscriptToChat?: (
+    title: string,
+    turns: Array<{ role: 'user' | 'assistant'; content: string }>,
+  ) => Promise<void> | void;
 }
 
 const TARGET_LANGUAGES = [
@@ -91,12 +95,16 @@ export function LiveStudioModal({
   defaultVoice,
   onClose,
   onInsertTranscript,
+  onSaveTranscriptToChat,
 }: LiveStudioModalProps) {
   const [tab, setTab] = useState<StudioTab>(initialTab);
   const [voices, setVoices] = useState<VoiceCatalogItem[]>(FALLBACK_VOICES);
   const [voiceName, setVoiceName] = useState(defaultVoice || 'Zephyr');
   const [translateVoice, setTranslateVoice] = useState('mirror');
-  const [targetLang, setTargetLang] = useState('es');
+  const [targetLang, setTargetLang] = useState('bn');
+  const [sourceLang, setSourceLang] = useState<string>('auto');
+  const [autoSaveChat, setAutoSaveChat] = useState(true);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [thinkingLevel, setThinkingLevel] = useState<LiveThinking>('minimal');
   const [cameraEnabled, setCameraEnabled] = useState(false);
 
@@ -108,6 +116,17 @@ export function LiveStudioModal({
   const [interimText, setInterimText] = useState('');
   const [finalDictation, setFinalDictation] = useState('');
   const [liveNoteText, setLiveNoteText] = useState('');
+  const transcriptsRef = useRef<TranscriptEntry[]>([]);
+  const finalDictationRef = useRef('');
+  const hasSavedCurrentRef = useRef(false);
+
+  useEffect(() => {
+    transcriptsRef.current = transcripts;
+  }, [transcripts]);
+
+  useEffect(() => {
+    finalDictationRef.current = finalDictation;
+  }, [finalDictation]);
 
   const wsRef = useRef<WebSocket | null>(null);
   const connectedRef = useRef(false);
@@ -209,6 +228,31 @@ export function LiveStudioModal({
     setCameraEnabled(false);
   }, [clearAudioQueue]);
 
+  const flushTranscriptToHistory = useCallback(() => {
+    if (!autoSaveChat || !onSaveTranscriptToChat || hasSavedCurrentRef.current) return;
+    const convTurns = transcriptsRef.current
+      .filter((t) => t.speaker === 'you' || t.speaker === 'clavion')
+      .map((t) => ({
+        role: (t.speaker === 'you' ? 'user' : 'assistant') as 'user' | 'assistant',
+        content: t.text.trim(),
+      }))
+      .filter((t) => t.content.length > 0);
+
+    const dictation = finalDictationRef.current.trim();
+    if (convTurns.length > 0) {
+      hasSavedCurrentRef.current = true;
+      const titleBase = convTurns[0].content.slice(0, 48) || 'Voice Conversation';
+      void onSaveTranscriptToChat(`Voice · ${titleBase}`, convTurns);
+      setSavedNotice('Transcript saved to chat history.');
+    } else if (dictation.length >= 6) {
+      hasSavedCurrentRef.current = true;
+      void onSaveTranscriptToChat(`Dictation · ${dictation.slice(0, 44)}`, [
+        { role: 'user', content: dictation },
+      ]);
+      setSavedNotice('Dictation saved to chat history.');
+    }
+  }, [autoSaveChat, onSaveTranscriptToChat]);
+
   useEffect(() => {
     if (!open) {
       stopSession();
@@ -216,6 +260,7 @@ export function LiveStudioModal({
     }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        flushTranscriptToHistory();
         stopSession();
         onClose();
       }
@@ -224,7 +269,7 @@ export function LiveStudioModal({
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [open, onClose, stopSession]);
+  }, [open, onClose, stopSession, flushTranscriptToHistory]);
 
   useEffect(() => stopSession, [stopSession]);
 
@@ -328,6 +373,9 @@ export function LiveStudioModal({
     setConnecting(true);
     setInterimText('');
 
+    setSavedNotice(null);
+    hasSavedCurrentRef.current = false;
+
     try {
       const micStream = await navigator.mediaDevices.getUserMedia({
         audio: { channelCount: 1, sampleRate: 16000, echoCancellation: true, noiseSuppression: true },
@@ -344,6 +392,9 @@ export function LiveStudioModal({
 
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const params = new URLSearchParams({ mode: tab });
+      if (sourceLang !== 'auto') {
+        params.set('sourceLang', sourceLang);
+      }
       if (tab === 'voice') {
         params.set('voice', voiceName);
         params.set('thinking', thinkingLevel);
@@ -454,6 +505,7 @@ export function LiveStudioModal({
       aria-modal="true"
       aria-labelledby="live-studio-title"
       onClick={() => {
+        flushTranscriptToHistory();
         stopSession();
         onClose();
       }}
@@ -463,17 +515,17 @@ export function LiveStudioModal({
         className="w-full max-w-2xl rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] overflow-hidden flex flex-col max-h-[88vh]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--clavion-border)]">
-          <div className="flex items-center gap-2.5">
-            <Radio className="w-4 h-4 text-[var(--clavion-accent-ink)]" />
-            <div>
+        <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-4 border-b border-[var(--clavion-border)]">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Radio className="w-4 h-4 text-[var(--clavion-accent-ink)] shrink-0" />
+            <div className="min-w-0">
               <h2
                 id="live-studio-title"
-                className="font-display text-lg font-semibold text-[var(--clavion-ink)]"
+                className="font-display text-lg font-semibold text-[var(--clavion-ink)] truncate"
               >
                 Clavion Live Studio
               </h2>
-              <p className="text-xs text-[var(--clavion-ink-muted)]">
+              <p className="text-xs text-[var(--clavion-ink-muted)] truncate">
                 Real-time bidirectional voice, vision, 70+ language translation, and streaming dictation.
               </p>
             </div>
@@ -481,17 +533,18 @@ export function LiveStudioModal({
           <button
             type="button"
             onClick={() => {
+              flushTranscriptToHistory();
               stopSession();
               onClose();
             }}
-            className="p-2 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] transition-colors cursor-pointer"
+            className="p-2 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] transition-colors shrink-0 cursor-pointer"
             aria-label="Close live studio"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="px-6 pt-3 pb-2 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)] flex items-center gap-1.5 overflow-x-auto">
+        <div className="px-4 sm:px-6 pt-3 pb-2 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
           {(
             [
               { id: 'voice', label: 'Live Voice & Vision', icon: <AudioWaveform className="w-3.5 h-3.5" /> },
@@ -643,6 +696,47 @@ export function LiveStudioModal({
             </div>
           )}
 
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <label className="inline-flex items-center gap-2 text-[var(--clavion-ink-muted)]">
+              <span>Speech language</span>
+              <select
+                value={sourceLang}
+                disabled={connected || connecting}
+                onChange={(e) => setSourceLang(e.target.value)}
+                aria-label="Speech language"
+                className="rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-2.5 py-1 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)]"
+              >
+                <option value="auto">Auto (All Languages)</option>
+                <option value="bn-BD">বাংলা / Banglish (Bangla)</option>
+                <option value="en-US">English</option>
+                <option value="hi-IN">हिन्दी (Hindi)</option>
+                <option value="ur-PK">اردو (Urdu)</option>
+                <option value="ar-SA">العربية (Arabic)</option>
+                <option value="es-ES">Español (Spanish)</option>
+                <option value="fr-FR">Français (French)</option>
+                <option value="ja-JP">日本語 (Japanese)</option>
+                <option value="zh-CN">中文 (Chinese)</option>
+                <option value="ko-KR">한국어 (Korean)</option>
+              </select>
+            </label>
+
+            {onSaveTranscriptToChat && (
+              <label className="inline-flex items-center gap-2 text-[var(--clavion-ink-muted)] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={autoSaveChat}
+                  onChange={(e) => setAutoSaveChat(e.target.checked)}
+                  className="rounded accent-[var(--clavion-accent)]"
+                />
+                <span>Auto-save transcript to history</span>
+              </label>
+            )}
+          </div>
+
+          {savedNotice && (
+            <div className="text-xs text-[var(--clavion-accent-ink)] px-1">{savedNotice}</div>
+          )}
+
           {error && (
             <div className="rounded-xl border border-[var(--clavion-error-border)] bg-[var(--clavion-error-bg)] px-3.5 py-2.5 text-xs text-[var(--clavion-error-ink)]">
               {error}
@@ -681,6 +775,7 @@ export function LiveStudioModal({
                     type="button"
                     onClick={() => {
                       onInsertTranscript(finalDictation.trim());
+                      flushTranscriptToHistory();
                       stopSession();
                       onClose();
                     }}
@@ -713,7 +808,7 @@ export function LiveStudioModal({
                           : 'text-[var(--clavion-accent-ink)]'
                     }`}
                   >
-                    <span className="font-semibold uppercase tracking-wide mr-2 text-[10.5px]">
+                    <span className="font-semibold mr-2 text-[11px]">
                       {entry.speaker === 'you'
                         ? 'You'
                         : entry.speaker === 'system'
@@ -777,7 +872,10 @@ export function LiveStudioModal({
             {connected || connecting ? (
               <button
                 type="button"
-                onClick={stopSession}
+                onClick={() => {
+                  flushTranscriptToHistory();
+                  stopSession();
+                }}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--clavion-error)] text-[var(--clavion-accent-contrast)] text-xs font-medium hover:opacity-90 cursor-pointer"
               >
                 <MicOff className="w-3.5 h-3.5" />

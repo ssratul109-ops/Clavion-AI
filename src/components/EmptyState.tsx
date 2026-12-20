@@ -49,7 +49,7 @@ export function EmptyState({
 
   return (
     <div className="min-h-full w-full flex flex-col items-center justify-center px-6 py-16">
-      <div className="w-full max-w-xl mx-auto text-center space-y-6">
+      <div className="w-full max-w-xl mx-auto text-center space-y-5">
         {contextNote && (
           <p className="text-xs text-[var(--clavion-ink-subtle)]">{contextNote}</p>
         )}
@@ -61,14 +61,10 @@ export function EmptyState({
           {firstName ? `${timeGreeting}, ${firstName}.` : 'What should we work on?'}
         </h1>
 
-        <p className="text-[14.5px] text-[var(--clavion-ink-muted)] leading-relaxed max-w-md mx-auto">
-          One quiet workspace for deep thinking, verified research, code, voice, and media.
-        </p>
-
         {onOpenWorkbench && (
           <nav
             aria-label="Quick studios"
-            className="pt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[13px] text-[var(--clavion-ink-subtle)]"
+            className="pt-1 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[13px] text-[var(--clavion-ink-subtle)]"
           >
             {STUDIO_LINKS.map((item, idx) => (
               <span key={item.id} className="inline-flex items-center gap-4">
@@ -88,12 +84,6 @@ export function EmptyState({
             ))}
           </nav>
         )}
-
-        <p className="pt-4 text-[11.5px] text-[var(--clavion-ink-subtle)]/75 tracking-[0.01em] select-none">
-          Type <span className="font-mono-code">/</span> for commands ·{' '}
-          <span className="font-mono-code">⌘K</span> to search ·{' '}
-          <span className="font-mono-code">Alt+M</span> to switch mode
-        </p>
       </div>
     </div>
   );

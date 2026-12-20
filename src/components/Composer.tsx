@@ -1235,7 +1235,7 @@ export function Composer({
             className="flex items-center justify-between gap-2 px-3.5 sm:px-4 py-2 border-t border-[var(--clavion-border)]/70"
           >
             {/* Left controls: Attach + Brain Engine + Mode selector + Tools selector */}
-            <div className="flex items-center gap-1 min-w-0">
+            <div className="flex items-center gap-0.5 sm:gap-1 min-w-0">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -1285,7 +1285,7 @@ export function Composer({
                       role="menu"
                       aria-label="Clavion Brain AI Engines"
                       style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
-                      className="absolute left-0 bottom-full mb-2 w-72 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] p-1.5 z-40 space-y-0.5"
+                      className="absolute left-0 bottom-full mb-2 w-72 max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] p-1.5 z-40 space-y-0.5"
                     >
                       <div className="px-2.5 py-1.5 text-[11px] font-medium text-[var(--clavion-ink-subtle)]">
                         Choose a model
@@ -1359,7 +1359,7 @@ export function Composer({
                     role="menu"
                     aria-label="Intelligence modes"
                     style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
-                    className="absolute left-0 bottom-full mb-2 w-60 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] p-1.5 z-40 space-y-0.5"
+                    className="absolute left-0 bottom-full mb-2 w-60 max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] p-1.5 z-40 space-y-0.5"
                   >
                     {MODE_OPTIONS.map((option) => {
                       const active = mode === option.id;
@@ -1440,7 +1440,7 @@ export function Composer({
                     role="menu"
                     aria-label="Workspace tools"
                     style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
-                    className="absolute left-0 bottom-full mb-2 w-64 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] p-1.5 z-40 space-y-0.5"
+                    className="absolute left-0 bottom-full mb-2 w-64 max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] p-1.5 z-40 space-y-0.5"
                   >
                     {TOOL_OPTIONS.map((tool) => {
                       const Icon = tool.icon;

@@ -139,7 +139,7 @@ function CodeBlock({
             </>
           )}
         </div>
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
           {sandboxKind && (
             <SandboxTriggerButton
               kind={sandboxKind}
@@ -183,11 +183,12 @@ function CodeBlock({
                   language: language || undefined,
                 })
               }
-              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[11.5px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-1.5 sm:px-2 py-1 rounded-md text-[11.5px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
               aria-label="Open in Canvas"
+              title="Open in Canvas"
             >
               <PanelRightOpen className="w-3.5 h-3.5" />
-              <span>Canvas</span>
+              <span className="hidden sm:inline">Canvas</span>
             </button>
           )}
           <button

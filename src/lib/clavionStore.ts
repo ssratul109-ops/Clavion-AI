@@ -232,6 +232,38 @@ export function subscribeMessages(
   );
 }
 
+export async function fetchConversationMessages(
+  uid: string,
+  conversationId: string,
+): Promise<ChatMessageRecord[]> {
+  const path = `conversations/${conversationId}/messages`;
+  try {
+    const q = query(collection(db, path), where('userId', '==', uid), limit(200));
+    const snapshot = await getDocs(q);
+    const items: ChatMessageRecord[] = snapshot.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        userId: String(data.userId),
+        role: data.role === 'assistant' ? 'assistant' : 'user',
+        content: String(data.content || ''),
+        mode: (data.mode as IntelligenceMode) || 'auto',
+        detectedIntent: String(data.detectedIntent || ''),
+        reasoningSummary: String(data.reasoningSummary || ''),
+        citations: Array.isArray(data.citations) ? (data.citations as CitationItem[]) : [],
+        attachments: Array.isArray(data.attachments)
+          ? (data.attachments as AttachmentMeta[])
+          : [],
+        createdAtMs: tsToMillis(data.createdAt),
+      };
+    });
+    items.sort((a, b) => a.createdAtMs - b.createdAtMs);
+    return items;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
 export async function createConversation(
   uid: string,
   conversationId: string,

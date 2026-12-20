@@ -1,5 +1,5 @@
-import { FolderKanban, Plus, Trash2, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Download, FolderKanban, Loader2, Plus, Printer, Trash2, Upload, X } from 'lucide-react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import type { ProjectWorkspace } from '../types/clavion';
 
 interface ProjectModalProps {
@@ -10,6 +10,9 @@ interface ProjectModalProps {
   onSelectProject: (projectId: string | null) => void;
   onSaveProject: (project: { id?: string; name: string; description: string; instructions: string }) => void;
   onDeleteProject: (projectId: string) => void;
+  onExportProjectPdf?: (project: ProjectWorkspace) => Promise<void>;
+  onExportProjectBackup?: (project: ProjectWorkspace) => Promise<void>;
+  onRestoreProjectBackup?: (file: File) => Promise<string>;
 }
 
 export function ProjectModal({
@@ -20,11 +23,17 @@ export function ProjectModal({
   onSelectProject,
   onSaveProject,
   onDeleteProject,
+  onExportProjectPdf,
+  onExportProjectBackup,
+  onRestoreProjectBackup,
 }: ProjectModalProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [instructions, setInstructions] = useState('');
+  const [busyProjectId, setBusyProjectId] = useState<string | null>(null);
+  const [statusNote, setStatusNote] = useState<string | null>(null);
+  const restoreInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -104,23 +113,61 @@ export function ProjectModal({
 
         <div className="p-5 sm:p-6 space-y-5 overflow-y-auto flex-1">
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-medium text-[var(--clavion-ink-muted)]">
                 Your Workspaces ({projects.length})
               </span>
-              {activeProjectId && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSelectProject(null);
-                    onClose();
-                  }}
-                  className="text-xs text-[var(--clavion-accent-ink)] hover:underline cursor-pointer"
-                >
-                  Show All Conversations
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {onRestoreProjectBackup && (
+                  <>
+                    <input
+                      ref={restoreInputRef}
+                      type="file"
+                      accept="application/json,.json"
+                      className="hidden"
+                      onChange={async (e: ChangeEvent<HTMLInputElement>) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        setStatusNote('Restoring backup…');
+                        try {
+                          const msg = await onRestoreProjectBackup(file);
+                          setStatusNote(msg);
+                        } catch (err) {
+                          setStatusNote(err instanceof Error ? err.message : 'Restore failed.');
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => restoreInputRef.current?.click()}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] cursor-pointer"
+                    >
+                      <Upload className="w-3 h-3" />
+                      <span>Restore backup</span>
+                    </button>
+                  </>
+                )}
+                {activeProjectId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectProject(null);
+                      onClose();
+                    }}
+                    className="text-xs text-[var(--clavion-accent-ink)] hover:underline cursor-pointer"
+                  >
+                    Show All
+                  </button>
+                )}
+              </div>
             </div>
+
+            {statusNote && (
+              <div className="text-[11.5px] text-[var(--clavion-accent-ink)] px-1">
+                {statusNote}
+              </div>
+            )}
 
             {projects.length === 0 ? (
               <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-4 py-4 text-xs text-[var(--clavion-ink-muted)]">
@@ -158,6 +205,56 @@ export function ProjectModal({
                       </button>
 
                       <div className="flex items-center gap-1 shrink-0">
+                        {onExportProjectPdf && (
+                          <button
+                            type="button"
+                            disabled={busyProjectId === proj.id}
+                            onClick={async () => {
+                              setBusyProjectId(proj.id);
+                              setStatusNote(null);
+                              try {
+                                await onExportProjectPdf(proj);
+                                setStatusNote(`Opened PDF print preview for "${proj.name}".`);
+                              } catch (err) {
+                                setStatusNote(err instanceof Error ? err.message : 'PDF export failed.');
+                              } finally {
+                                setBusyProjectId(null);
+                              }
+                            }}
+                            className="p-1.5 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] disabled:opacity-40 cursor-pointer"
+                            title="Export project & chats as PDF"
+                            aria-label={`Export ${proj.name} as PDF`}
+                          >
+                            {busyProjectId === proj.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Printer className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        )}
+                        {onExportProjectBackup && (
+                          <button
+                            type="button"
+                            disabled={busyProjectId === proj.id}
+                            onClick={async () => {
+                              setBusyProjectId(proj.id);
+                              setStatusNote(null);
+                              try {
+                                await onExportProjectBackup(proj);
+                                setStatusNote(`Downloaded JSON backup for "${proj.name}".`);
+                              } catch (err) {
+                                setStatusNote(err instanceof Error ? err.message : 'Backup failed.');
+                              } finally {
+                                setBusyProjectId(null);
+                              }
+                            }}
+                            className="p-1.5 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] disabled:opacity-40 cursor-pointer"
+                            title="Download full project backup (.json)"
+                            aria-label={`Backup ${proj.name}`}
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleLoadProject(proj)}

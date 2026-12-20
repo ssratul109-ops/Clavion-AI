@@ -814,6 +814,171 @@ router.post('/chat/title', async (req: Request, res: Response) => {
   }
 });
 
+// Universal Multilingual Semantic Memory Conflict & Duplicate Detector
+router.post('/memory/check-conflict', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 40, 60_000)) {
+    res.status(429).json({ error: 'Too many memory check requests.' });
+    return;
+  }
+
+  const { candidate, category, memories } = (req.body || {}) as {
+    candidate?: unknown;
+    category?: unknown;
+    memories?: unknown;
+  };
+
+  if (typeof candidate !== 'string' || candidate.trim().length < 3 || candidate.length > 600) {
+    res.status(400).json({ error: 'Provide a valid candidate memory (3–600 characters).' });
+    return;
+  }
+  if (!Array.isArray(memories) || memories.length === 0) {
+    res.json({ conflictId: null, slot: 'semantic', reason: '', isDuplicate: false });
+    return;
+  }
+
+  const cleanCandidate = candidate.trim();
+  const cleanCategory =
+    typeof category === 'string' && ['preference', 'project', 'style', 'fact'].includes(category)
+      ? category
+      : 'fact';
+
+  const sanitizedMemories = memories
+    .slice(0, 80)
+    .filter(
+      (m): m is { id: string; content: string; category?: string } =>
+        Boolean(m && typeof m === 'object' && typeof (m as { id?: unknown }).id === 'string' && typeof (m as { content?: unknown }).content === 'string'),
+    )
+    .map((m) => ({
+      id: m.id.slice(0, 128),
+      content: m.content.trim().slice(0, 400),
+      category: typeof m.category === 'string' ? m.category.slice(0, 32) : 'fact',
+    }))
+    .filter((m) => m.content.length >= 2);
+
+  if (sanitizedMemories.length === 0) {
+    res.json({ conflictId: null, slot: 'semantic', reason: '', isDuplicate: false });
+    return;
+  }
+
+  const exec = await prepareAiExecution(req, 'gemini-helium', 'memory_conflict_check');
+  if (!exec.allowed) {
+    res.status(exec.statusCode).json({ error: exec.error });
+    return;
+  }
+
+  const startedAtMs = Date.now();
+  try {
+    const ai = getAiClient();
+    const memoryListText = sanitizedMemories
+      .map((m) => `- [${m.id}] (${m.category}) ${m.content}`)
+      .join('\n');
+
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      store: false,
+      generation_config: { thinking_level: 'low' },
+      system_instruction:
+        'You are a strict multilingual memory conflict detector. You understand EVERY human language (English, Bengali, Banglish/romanized Bengali, Hindi, Urdu, Arabic, Persian, Spanish, French, German, Portuguese, Russian, Chinese, Japanese, Korean, Turkish, Indonesian, etc.) and cross-language meanings. Compare the candidate new memory against the existing memories list. Treat two memories as duplicates ONLY if they mean essentially the same fact/preference (even in different languages, e.g. "Lives in Dhaka" and "আমি ঢাকায় থাকি" or "मैं ढाका में रहता हूँ"). Treat a candidate as a CONFLICT/UPDATE if it updates, replaces, or contradicts an existing memory about the same person/attribute (location, name, job, language, theme, age, channel, favorite, timezone, goal, tool, preference, etc.) — even across different languages. Do NOT flag unrelated memories. Respond strictly in JSON matching the schema.',
+      input: [
+        `Existing memories:\n${memoryListText}`,
+        `Candidate new memory (${cleanCategory}):\n${cleanCandidate}`,
+        'Identify whether the candidate duplicates or conflicts with any single existing memory id. Use "" for conflictId if neither. Write a very short English reason (max 8 words, e.g. "Location / city update" or "Preferred language update").',
+      ].join('\n\n'),
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            isDuplicate: { type: 'boolean', description: 'True if semantically identical to an existing memory.' },
+            conflictId: { type: 'string', description: 'Exact id of the contradicted/updated existing memory, or empty string if none.' },
+            slot: {
+              type: 'string',
+              description: 'One of: location, name, profession, language, channel, age, theme, semantic',
+            },
+            reason: { type: 'string', description: 'Short reason (max 8 words) describing what changed.' },
+          },
+          required: ['isDuplicate', 'conflictId', 'slot', 'reason'],
+        },
+      },
+    });
+
+    const rawText = (interaction.output_text ?? '').trim();
+    let parsed: {
+      isDuplicate?: boolean;
+      conflictId?: string;
+      slot?: string;
+      reason?: string;
+    } = {};
+    if (rawText) {
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        parsed = {};
+      }
+    }
+
+    const validIds = new Set(sanitizedMemories.map((m) => m.id));
+    const conflictId =
+      typeof parsed.conflictId === 'string' && validIds.has(parsed.conflictId)
+        ? parsed.conflictId
+        : null;
+    const allowedSlots = new Set([
+      'location',
+      'name',
+      'profession',
+      'language',
+      'channel',
+      'age',
+      'theme',
+      'semantic',
+    ]);
+    const slot =
+      typeof parsed.slot === 'string' && allowedSlots.has(parsed.slot) ? parsed.slot : 'semantic';
+    const reason =
+      typeof parsed.reason === 'string' && parsed.reason.trim()
+        ? parsed.reason.trim().slice(0, 80)
+        : 'Updated existing memory';
+
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/memory/check-conflict',
+      model: 'gemini-helium',
+      mode: 'memory_conflict_check',
+      status: 'success',
+      inputTokens: null,
+      outputTokens: null,
+      usageAvailable: false,
+      durationMs: Date.now() - startedAtMs,
+    });
+
+    res.json({
+      isDuplicate: Boolean(parsed.isDuplicate),
+      conflictId: parsed.isDuplicate ? null : conflictId,
+      slot,
+      reason,
+    });
+  } catch (err) {
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/memory/check-conflict',
+      model: 'gemini-helium',
+      mode: 'memory_conflict_check',
+      status: 'failed',
+      inputTokens: null,
+      outputTokens: null,
+      usageAvailable: false,
+      errorMessage: err instanceof Error ? err.message : 'Conflict check failed',
+      durationMs: Date.now() - startedAtMs,
+    });
+    res.status(502).json({ error: 'Unable to check memory conflict right now.' });
+  }
+});
+
 // 1. Multimodal Semantic Embeddings (gemini-embedding-2)
 router.post('/embeddings', async (req: Request, res: Response) => {
   if (!checkRateLimit(req, 30, 60_000)) {
@@ -1495,7 +1660,9 @@ router.post('/audio/transcribe', async (req: Request, res: Response) => {
                   data: compactAudio,
                 },
               },
-              { text: 'Transcribe this spoken audio accurately into plain text.' },
+              {
+                text: 'Transcribe this spoken audio verbatim into clean plain text. Preserve the speaker’s exact language accurately—including Bengali (বাংলা script), Banglish/English code-switching, numbers, punctuation, and technical terms—without translating or adding commentary.',
+              },
             ],
           },
           config: {
@@ -2734,7 +2901,7 @@ router.post('/prompt/enhance', async (req: Request, res: Response) => {
           contents: [
             `Selected Intelligence Mode: ${targetMode}`,
             `Original User Prompt:\n${cleanPrompt}`,
-            'Rewrite and upgrade this prompt so it produces the highest quality, clearest, most actionable AI output possible. Preserve the exact language of the user (if Bengali or Banglish, keep Bengali/Banglish or clarify cleanly in that same style; if English, keep English). Do NOT invent new requirements unrelated to the user intent. Return ONLY the upgraded prompt text without quotes or commentary.',
+            'Rewrite and upgrade this prompt so it produces the highest quality, clearest, most actionable AI output possible. Preserve the exact language and script of the user (English, Bengali, Banglish, Hindi, Arabic, Urdu, Spanish, French, German, Japanese, Chinese, Korean, or any other language). Do NOT invent new requirements unrelated to the user intent. Return ONLY the upgraded prompt text without quotes or commentary.',
           ].join('\n\n'),
           config: {
             systemInstruction:

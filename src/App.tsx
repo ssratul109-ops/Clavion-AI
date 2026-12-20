@@ -68,6 +68,7 @@ import {
   deleteMemoryItem,
   deleteMessageFeedbackCloud,
   fetchAnswerVersionsCloud,
+  fetchConversationMessages,
   fetchMessageFeedbackMap,
   generateRecordId,
   renameOrPinConversation,
@@ -80,6 +81,17 @@ import {
   updateConversationActivity,
   updateMemoryItem,
 } from './lib/clavionStore';
+import {
+  checkMemoryConflictRemote,
+  type MemoryConflictResult,
+} from './lib/memoryConflict';
+import {
+  buildProjectBackupJson,
+  buildProjectExportHtml,
+  downloadTextFile,
+  parseProjectBackupJson,
+  triggerPrintablePdf,
+} from './lib/projectBackup';
 import type {
   ArtifactItem,
   AttachmentPayload,
@@ -331,6 +343,11 @@ export default function App() {
     typeof window !== 'undefined' ? readJsonStorage<MemoryItemRecord[]>(GUEST_MEMS_STORAGE_KEY, []) : [],
   );
   const [memorySuggestion, setMemorySuggestion] = useState<MemorySuggestion | null>(null);
+  const [memoryConflict, setMemoryConflict] = useState<{
+    content: string;
+    category: MemoryCategory;
+    conflict: MemoryConflictResult;
+  } | null>(null);
   const [memoryNotice, setMemoryNotice] = useState<{
     kind: 'saved' | 'forgotten';
     id?: string;
@@ -1104,6 +1121,23 @@ export default function App() {
                 savedMemoryKeysInTurn.add(normKey);
                 void (async () => {
                   try {
+                    const check = await checkMemoryConflictRemote(
+                      memoriesRef.current,
+                      cleanContent,
+                      incoming.category,
+                      authFetch,
+                    );
+                    if (check.isDuplicate) {
+                      return;
+                    }
+                    if (check.conflict) {
+                      setMemoryConflict({
+                        content: cleanContent,
+                        category: incoming.category,
+                        conflict: check.conflict,
+                      });
+                      return;
+                    }
                     if (user) {
                       const createdId = await createMemoryItem(
                         user.uid,
@@ -2131,6 +2165,114 @@ export default function App() {
     }
   };
 
+  const handleImportMemories = async (
+    items: Array<{ content: string; category: MemoryCategory; active: boolean }>,
+  ): Promise<number> => {
+    const existingKeys = new Set(memoriesRef.current.map((m) => m.content.trim().toLowerCase()));
+    const availableSlots = Math.max(0, 120 - memoriesRef.current.length);
+    const uniqueItems = items
+      .filter((item) => {
+        const key = item.content.trim().toLowerCase();
+        if (!key || existingKeys.has(key)) return false;
+        existingKeys.add(key);
+        return true;
+      })
+      .slice(0, availableSlots);
+
+    if (uniqueItems.length === 0) return 0;
+
+    let added = 0;
+    if (user) {
+      for (const item of uniqueItems) {
+        const id = await createMemoryItem(user.uid, item.content, item.category);
+        if (!item.active) {
+          await updateMemoryItem(id, { active: false });
+        }
+        added += 1;
+      }
+    } else {
+      const now = Date.now();
+      const created: MemoryItemRecord[] = uniqueItems.map((item, idx) => ({
+        id: generateRecordId(`mem_${idx}`),
+        userId: 'guest',
+        content: item.content,
+        category: item.category,
+        active: item.active,
+        createdAtMs: now,
+        updatedAtMs: now,
+      }));
+      setLocalMemories((prev) => [...created, ...prev].slice(0, 120));
+      added = created.length;
+    }
+    return added;
+  };
+
+  const handleSaveLiveTranscript = async (
+    title: string,
+    turns: Array<{ role: 'user' | 'assistant'; content: string }>,
+  ) => {
+    const cleanTurns = turns
+      .map((t) => ({ role: t.role, content: t.content.trim().slice(0, 65000) }))
+      .filter((t) => t.content.length > 0);
+    if (cleanTurns.length === 0) return;
+
+    const convId = generateRecordId('conv');
+    const cleanTitle = title.trim().slice(0, 160) || 'Voice Conversation';
+    const now = Date.now();
+    const msgRecords: ChatMessageRecord[] = cleanTurns.map((turn, idx) => ({
+      id: generateRecordId(`msg_${idx}`),
+      userId: user?.uid || 'guest',
+      role: turn.role,
+      content: turn.content,
+      mode: 'auto',
+      detectedIntent: 'voice_transcript',
+      reasoningSummary: '',
+      citations: [],
+      attachments: [],
+      createdAtMs: now + idx,
+    }));
+    const convRecord: ConversationRecord = {
+      id: convId,
+      userId: user?.uid || 'guest',
+      title: cleanTitle,
+      mode: 'auto',
+      pinned: false,
+      messageCount: msgRecords.length,
+      lastMessagePreview: msgRecords[msgRecords.length - 1].content.slice(0, 200),
+      createdAtMs: now,
+      updatedAtMs: now,
+    };
+
+    if (user) {
+      setPendingCloudConvs((prev) => [convRecord, ...prev]);
+      setPendingCloudMessages((prev) => ({ ...prev, [convId]: msgRecords }));
+      try {
+        await createConversation(user.uid, convId, cleanTitle, 'auto');
+        for (const msg of msgRecords) {
+          await createChatMessage(user.uid, convId, {
+            id: msg.id,
+            role: msg.role,
+            content: msg.content,
+            mode: 'auto',
+            attachments: [],
+          });
+        }
+        await updateConversationActivity(convId, {
+          title: cleanTitle,
+          messageCount: msgRecords.length,
+          lastMessagePreview: convRecord.lastMessagePreview,
+          mode: 'auto',
+        });
+      } catch {
+        // Preserved locally in pendingCloudConvs / pendingCloudMessages
+      }
+    } else {
+      setLocalConversations((prev) => [convRecord, ...prev]);
+      setLocalMessagesByConv((prev) => ({ ...prev, [convId]: msgRecords }));
+    }
+    showToast('Voice transcript saved to Recents');
+  };
+
   const handleSaveSettings = async (settings: {
     theme: ThemePreference;
     defaultMode: IntelligenceMode;
@@ -2248,6 +2390,135 @@ export default function App() {
       }
       return next;
     });
+  };
+
+  const collectProjectBundle = async (project: ProjectWorkspace) => {
+    const projectConvs = conversations.filter((c) => convProjectMap[c.id] === project.id);
+    const messagesByConv: Record<string, ChatMessageRecord[]> = {};
+    for (const conv of projectConvs) {
+      if (user) {
+        const cloud = await fetchConversationMessages(user.uid, conv.id).catch(() => []);
+        if (cloud.length > 0) {
+          messagesByConv[conv.id] = cloud;
+        } else if (pendingCloudMessages[conv.id]?.length) {
+          messagesByConv[conv.id] = pendingCloudMessages[conv.id];
+        } else if (conv.id === activeConversationId) {
+          messagesByConv[conv.id] = displayedMessages;
+        } else {
+          messagesByConv[conv.id] = [];
+        }
+      } else {
+        messagesByConv[conv.id] = localMessagesByConv[conv.id] || [];
+      }
+    }
+    return { projectConvs, messagesByConv };
+  };
+
+  const handleExportProjectPdf = async (project: ProjectWorkspace) => {
+    const { projectConvs, messagesByConv } = await collectProjectBundle(project);
+    const html = buildProjectExportHtml(project, projectConvs, messagesByConv, memories);
+    const ok = triggerPrintablePdf(html);
+    if (!ok) {
+      throw new Error('Could not open print preview in this browser.');
+    }
+  };
+
+  const handleExportProjectBackup = async (project: ProjectWorkspace) => {
+    const { projectConvs, messagesByConv } = await collectProjectBundle(project);
+    const json = buildProjectBackupJson(project, projectConvs, messagesByConv, memories);
+    const slug =
+      project.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || 'clavion-project';
+    downloadTextFile(
+      json,
+      `${slug}-backup-${new Date().toISOString().slice(0, 10)}.json`,
+      'application/json',
+    );
+  };
+
+  const handleRestoreProjectBackup = async (file: File): Promise<string> => {
+    const raw = await file.text();
+    const parsed = parseProjectBackupJson(raw);
+    if (!parsed.data) {
+      throw new Error(parsed.error || 'Invalid project backup file.');
+    }
+    const now = Date.now();
+    const newProjectId = generateRecordId('proj');
+    const restoredProject: ProjectWorkspace = {
+      id: newProjectId,
+      name: parsed.data.project.name,
+      description: parsed.data.project.description,
+      instructions: parsed.data.project.instructions,
+      createdAtMs: now,
+      updatedAtMs: now,
+    };
+    setProjects((prev) => [restoredProject, ...prev]);
+    setActiveProjectId(newProjectId);
+
+    let restoredConvs = 0;
+    const newMappings: Record<string, string> = {};
+    for (const c of parsed.data.conversations) {
+      const newConvId = generateRecordId('conv');
+      newMappings[newConvId] = newProjectId;
+      const msgRecords: ChatMessageRecord[] = c.messages.map((m, idx) => ({
+        id: generateRecordId(`msg_${idx}`),
+        userId: user?.uid || 'guest',
+        role: m.role,
+        content: m.content,
+        mode: m.mode,
+        detectedIntent: 'restored_backup',
+        reasoningSummary: '',
+        citations: [],
+        attachments: [],
+        createdAtMs: now + idx,
+      }));
+      const convRecord: ConversationRecord = {
+        id: newConvId,
+        userId: user?.uid || 'guest',
+        title: c.title,
+        mode: c.mode,
+        pinned: c.pinned,
+        messageCount: msgRecords.length,
+        lastMessagePreview: msgRecords[msgRecords.length - 1]?.content.slice(0, 200) || '',
+        createdAtMs: now,
+        updatedAtMs: now,
+      };
+      if (user) {
+        setPendingCloudConvs((prev) => [convRecord, ...prev]);
+        setPendingCloudMessages((prev) => ({ ...prev, [newConvId]: msgRecords }));
+        try {
+          await createConversation(user.uid, newConvId, c.title, c.mode);
+          for (const msg of msgRecords) {
+            await createChatMessage(user.uid, newConvId, {
+              id: msg.id,
+              role: msg.role,
+              content: msg.content,
+              mode: msg.mode,
+              attachments: [],
+            });
+          }
+          await updateConversationActivity(newConvId, {
+            title: c.title,
+            messageCount: msgRecords.length,
+            lastMessagePreview: convRecord.lastMessagePreview,
+            mode: c.mode,
+          });
+        } catch {
+          // Kept locally in pending state
+        }
+      } else {
+        setLocalConversations((prev) => [convRecord, ...prev]);
+        setLocalMessagesByConv((prev) => ({ ...prev, [newConvId]: msgRecords }));
+      }
+      restoredConvs += 1;
+    }
+    if (Object.keys(newMappings).length > 0) {
+      setConvProjectMap((prev) => ({ ...prev, ...newMappings }));
+    }
+    const restoredMems = await handleImportMemories(parsed.data.memories);
+    return `Restored "${restoredProject.name}" (${restoredConvs} chats, ${restoredMems} new memories).`;
   };
 
   const handleSelectPillar = (pillar: ClavionPillarId) => {
@@ -2712,6 +2983,74 @@ export default function App() {
                     </div>
                   )}
 
+                  {memoryConflict && (
+                    <div
+                      role="alert"
+                      className="rounded-xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface)] px-4 py-3 flex flex-col gap-2.5"
+                    >
+                      <div className="flex items-start gap-2.5 text-xs text-[var(--clavion-ink-muted)]">
+                        <Brain className="w-4 h-4 text-[var(--clavion-accent-ink)] shrink-0 mt-0.5" />
+                        <div className="space-y-1 min-w-0">
+                          <div className="font-medium text-[var(--clavion-ink)]">
+                            {memoryConflict.conflict.reason}
+                          </div>
+                          <div>
+                            <span className="text-[var(--clavion-ink-subtle)]">Old:</span>{' '}
+                            <span className="line-through opacity-80">
+                              {memoryConflict.conflict.existing.content}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-[var(--clavion-ink-subtle)]">New:</span>{' '}
+                            <span className="text-[var(--clavion-ink)]">{memoryConflict.content}</span>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setMemoryConflict(null)}
+                          className="px-3 py-1.5 rounded-lg text-xs font-medium text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] whitespace-nowrap cursor-pointer"
+                        >
+                          Dismiss
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const pending = memoryConflict;
+                            setMemoryConflict(null);
+                            await handleAddMemory(pending.content, pending.category);
+                            setMemoryNotice({ kind: 'saved', content: pending.content });
+                          }}
+                          className="px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--clavion-border)] text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] whitespace-nowrap cursor-pointer"
+                        >
+                          Keep both
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const pending = memoryConflict;
+                            setMemoryConflict(null);
+                            await handleUpdateMemory(pending.conflict.existing.id, {
+                              content: pending.content,
+                              category: pending.category,
+                              active: true,
+                            });
+                            setMemoryNotice({
+                              kind: 'saved',
+                              id: pending.conflict.existing.id,
+                              content: pending.content,
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] whitespace-nowrap cursor-pointer"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Update old</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {memorySuggestion && (
                     <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="flex items-start gap-2.5 text-xs text-[var(--clavion-ink-muted)]">
@@ -2836,6 +3175,7 @@ export default function App() {
             onAddMemory={handleAddMemory}
             onUpdateMemory={handleUpdateMemory}
             onDeleteMemory={handleDeleteMemory}
+            onImportMemories={handleImportMemories}
           />
         </Suspense>
       )}
@@ -2864,6 +3204,7 @@ export default function App() {
             onInsertTranscript={(text) =>
               setExternalDraft({ id: Date.now(), text })
             }
+            onSaveTranscriptToChat={handleSaveLiveTranscript}
           />
         </Suspense>
       )}
@@ -2907,6 +3248,9 @@ export default function App() {
             onSelectProject={(pid) => setActiveProjectId(pid)}
             onSaveProject={handleSaveProject}
             onDeleteProject={handleDeleteProject}
+            onExportProjectPdf={handleExportProjectPdf}
+            onExportProjectBackup={handleExportProjectBackup}
+            onRestoreProjectBackup={handleRestoreProjectBackup}
           />
         </Suspense>
       )}

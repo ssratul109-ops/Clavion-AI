@@ -1,7 +1,25 @@
-import { Check, Loader2, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  Download,
+  Loader2,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import type { MemoryCategory, MemoryItemRecord } from '../types/clavion';
 import { authFetch } from '../lib/adminApi';
+import {
+  checkMemoryConflictRemote,
+  exportMemoriesBackupJson,
+  parseMemoriesBackupJson,
+  type MemoryConflictResult,
+} from '../lib/memoryConflict';
+import { downloadTextFile } from '../lib/projectBackup';
 
 const CATEGORIES: Array<{ id: MemoryCategory; label: string }> = [
   { id: 'preference', label: 'Preference' },
@@ -37,6 +55,9 @@ interface MemoryModalProps {
     updates: { content?: string; category?: MemoryCategory; active?: boolean },
   ) => Promise<void>;
   onDeleteMemory: (id: string) => Promise<void>;
+  onImportMemories?: (
+    items: Array<{ content: string; category: MemoryCategory; active: boolean }>,
+  ) => Promise<number>;
 }
 
 export function MemoryModal({
@@ -48,6 +69,7 @@ export function MemoryModal({
   onAddMemory,
   onUpdateMemory,
   onDeleteMemory,
+  onImportMemories,
 }: MemoryModalProps) {
   const [newContent, setNewContent] = useState('');
   const [newCategory, setNewCategory] = useState<MemoryCategory>('preference');
@@ -55,6 +77,13 @@ export function MemoryModal({
   const [saving, setSaving] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
+  const [pendingConflict, setPendingConflict] = useState<{
+    content: string;
+    category: MemoryCategory;
+    conflict: MemoryConflictResult;
+  } | null>(null);
+  const [backupNotice, setBackupNotice] = useState<string | null>(null);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
 
   const [semanticQuery, setSemanticQuery] = useState('');
   const [semanticLoading, setSemanticLoading] = useState(false);
@@ -118,15 +147,90 @@ export function MemoryModal({
     }
   };
 
-  const handleAdd = async () => {
+  const handleAdd = async (forceKeepBoth = false) => {
     const trimmed = newContent.trim();
     if (!trimmed) return;
+    setBackupNotice(null);
+
     setSaving(true);
     try {
+      if (!forceKeepBoth && memories.length > 0) {
+        const check = await checkMemoryConflictRemote(memories, trimmed, newCategory, authFetch);
+        if (check.isDuplicate) {
+          setBackupNotice('This memory (or its equivalent in another language) is already saved.');
+          return;
+        }
+        if (check.conflict) {
+          setPendingConflict({ content: trimmed, category: newCategory, conflict: check.conflict });
+          return;
+        }
+      }
+
       await onAddMemory(trimmed, newCategory);
       setNewContent('');
+      setPendingConflict(null);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleReplaceConflict = async () => {
+    if (!pendingConflict) return;
+    setSaving(true);
+    try {
+      await onUpdateMemory(pendingConflict.conflict.existing.id, {
+        content: pendingConflict.content,
+        category: pendingConflict.category,
+        active: true,
+      });
+      setNewContent('');
+      setPendingConflict(null);
+      setBackupNotice('Updated existing memory.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleExportBackup = () => {
+    const json = exportMemoriesBackupJson(memories);
+    const stamp = new Date().toISOString().slice(0, 10);
+    downloadTextFile(json, `clavion-memories-${stamp}.json`, 'application/json;charset=utf-8');
+    setBackupNotice(`Exported ${memories.length} memories to JSON backup.`);
+  };
+
+  const handleImportFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBackupNotice(null);
+    try {
+      const raw = await file.text();
+      const parsed = parseMemoriesBackupJson(raw, memories);
+      if (parsed.error) {
+        setBackupNotice(parsed.error);
+        return;
+      }
+      if (parsed.items.length === 0) {
+        setBackupNotice(
+          parsed.skippedDuplicates > 0
+            ? `All ${parsed.skippedDuplicates} memories in that file are already saved.`
+            : 'No valid memories found in that file.',
+        );
+        return;
+      }
+      if (onImportMemories) {
+        const added = await onImportMemories(parsed.items);
+        setBackupNotice(
+          `Restored ${added} memories${parsed.skippedDuplicates > 0 ? ` (${parsed.skippedDuplicates} duplicates skipped)` : ''}.`,
+        );
+      } else {
+        for (const item of parsed.items) {
+          await onAddMemory(item.content, item.category);
+        }
+        setBackupNotice(`Restored ${parsed.items.length} memories.`);
+      }
+    } catch {
+      setBackupNotice('Unable to read backup file.');
     }
   };
 
@@ -224,8 +328,8 @@ export function MemoryModal({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') void handleSemanticSearch();
                 }}
-                placeholder="Semantic vector search across memories (gemini-embedding-2)..."
-                className="flex-1 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                placeholder="Search memories by meaning…"
+                className="flex-1 min-w-0 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
               />
               <button
                 type="button"
@@ -247,21 +351,104 @@ export function MemoryModal({
             <div className="text-xs text-[var(--clavion-error-accent)]">{semanticError}</div>
           )}
 
-          <div className="flex items-center gap-1 overflow-x-auto pt-1">
-            {([{ id: 'all', label: 'All' }, ...CATEGORIES] as const).map((cat) => (
+          {pendingConflict && (
+            <div
+              role="alert"
+              className="rounded-xl border border-[var(--clavion-warning-border)] bg-[var(--clavion-warning-bg)] px-3.5 py-3 space-y-2 text-xs text-[var(--clavion-warning-ink)]"
+            >
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div className="space-y-1 min-w-0">
+                  <div className="font-semibold">
+                    Possible update detected · {pendingConflict.conflict.reason}
+                  </div>
+                  <div className="opacity-90 break-words">
+                    <span className="font-medium">Existing:</span>{' '}
+                    {pendingConflict.conflict.existing.content}
+                  </div>
+                  <div className="opacity-90 break-words">
+                    <span className="font-medium">New:</span> {pendingConflict.content}
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setPendingConflict(null)}
+                  className="px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleAdd(true)}
+                  className="px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium border border-current/25 hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                >
+                  Keep both
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleReplaceConflict()}
+                  className="px-3 py-1.5 rounded-lg text-[11.5px] font-medium bg-[var(--clavion-accent)] text-[var(--clavion-accent-contrast)] hover:bg-[var(--clavion-accent-hover)] cursor-pointer"
+                >
+                  Update old
+                </button>
+              </div>
+            </div>
+          )}
+
+          {backupNotice && (
+            <div className="text-xs text-[var(--clavion-accent-ink)] px-0.5">{backupNotice}</div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="flex items-center gap-1 max-w-full overflow-x-auto no-scrollbar">
+              {([{ id: 'all', label: 'All' }, ...CATEGORIES] as const).map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setFilterCategory(cat.id)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                    filterCategory === cat.id
+                      ? 'bg-[var(--clavion-surface)] text-[var(--clavion-ink)] border border-[var(--clavion-border)]'
+                      : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)]'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <input
+                ref={importInputRef}
+                type="file"
+                accept="application/json,.json"
+                onChange={(e) => void handleImportFile(e)}
+                className="hidden"
+              />
               <button
-                key={cat.id}
                 type="button"
-                onClick={() => setFilterCategory(cat.id)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                  filterCategory === cat.id
-                    ? 'bg-[var(--clavion-surface)] text-[var(--clavion-ink)] border border-[var(--clavion-border)]'
-                    : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)]'
-                }`}
+                disabled={memories.length === 0}
+                onClick={handleExportBackup}
+                title="Export all memories as JSON backup"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11.5px] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface)] disabled:opacity-40 transition-colors whitespace-nowrap cursor-pointer"
               >
-                {cat.label}
+                <Download className="w-3.5 h-3.5" />
+                <span>Export</span>
               </button>
-            ))}
+              <button
+                type="button"
+                onClick={() => importInputRef.current?.click()}
+                title="Restore memories from JSON backup"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11.5px] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface)] transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Import</span>
+              </button>
+            </div>
           </div>
         </div>
 
