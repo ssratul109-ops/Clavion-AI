@@ -13,7 +13,9 @@ import {
   Library,
   LogIn,
   LogOut,
+  MessageCircle,
   PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   Pin,
   Plus,
@@ -38,6 +40,7 @@ interface SidebarProps {
   loadingConversations?: boolean;
   onCloseMobile: () => void;
   onCollapseDesktop: () => void;
+  onExpandDesktop?: () => void;
   conversations: ConversationRecord[];
   activeConversationId: string | null;
   onSelectConversation: (id: string) => void;
@@ -71,6 +74,7 @@ export function Sidebar({
   loadingConversations = false,
   onCloseMobile,
   onCollapseDesktop,
+  onExpandDesktop,
   conversations,
   activeConversationId,
   onSelectConversation,
@@ -345,7 +349,22 @@ export function Sidebar({
     );
   };
 
-  const userInitial = (user?.displayName || user?.email || 'U').charAt(0).toUpperCase();
+  const userInitial = useMemo(() => {
+    const raw = (user?.displayName || '').trim();
+    if (raw) {
+      const parts = raw.split(/\s+/).filter(Boolean);
+      if (parts.length >= 2) {
+        return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+      }
+      return parts[0].slice(0, 2).toUpperCase();
+    }
+    const email = (user?.email || '').trim();
+    return email ? email.charAt(0).toUpperCase() : 'U';
+  }, [user]);
+
+  const handleExpand = () => {
+    if (onExpandDesktop) onExpandDesktop();
+  };
 
   return (
     <>
@@ -356,6 +375,118 @@ export function Sidebar({
           onClick={onCloseMobile}
           aria-hidden="true"
         />
+      )}
+
+      {/* Collapsed desktop mini rail — instant access without expanding sidebar */}
+      {!open && (
+        <aside
+          aria-label="Quick navigation rail"
+          data-testid="collapsed-sidebar-rail"
+          className="hidden lg:flex w-[56px] shrink-0 flex-col items-center justify-between py-3 border-r border-[var(--clavion-border)]/70 bg-[var(--clavion-rail)] select-none"
+        >
+          <div className="flex flex-col items-center gap-2">
+            {/* Brand logo that morphs to expand icon on hover */}
+            <button
+              type="button"
+              onClick={handleExpand}
+              aria-label="Open sidebar"
+              title="Open sidebar"
+              className="group relative w-10 h-10 rounded-xl flex items-center justify-center text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+            >
+              <span className="flex items-center justify-center group-hover:opacity-0 transition-opacity duration-150">
+                <ClavionLogo size={22} className="text-[var(--clavion-ink)]" />
+              </span>
+              <PanelLeftOpen className="w-[18px] h-[18px] text-[var(--clavion-ink-muted)] absolute opacity-0 group-hover:opacity-100 transition-opacity duration-150" />
+            </button>
+
+            {/* Primary New chat circular action */}
+            <button
+              type="button"
+              onClick={onNewChat}
+              aria-label="New chat"
+              title="New chat"
+              className="mt-1 w-10 h-10 rounded-full flex items-center justify-center bg-[var(--clavion-surface-hover)]/85 hover:bg-[var(--clavion-surface-hover)] text-[var(--clavion-ink)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+            >
+              <Pencil className="w-[18px] h-[18px] stroke-[1.75]" />
+            </button>
+
+            {/* Search / Command palette */}
+            <button
+              type="button"
+              onClick={() => {
+                if (onOpenCommandPalette) {
+                  onOpenCommandPalette();
+                } else {
+                  handleExpand();
+                }
+              }}
+              aria-label="Search chats"
+              title="Search chats (⌘K)"
+              className="w-10 h-10 rounded-xl flex items-center justify-center text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+            >
+              <Search className="w-[18px] h-[18px] stroke-[1.75]" />
+            </button>
+
+            {/* Chats / Recents (opens full sidebar) */}
+            <button
+              type="button"
+              onClick={handleExpand}
+              aria-label="Recent chats"
+              title="Recent chats"
+              className="w-10 h-10 rounded-xl flex items-center justify-center text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+            >
+              <MessageCircle className="w-[18px] h-[18px] stroke-[1.75]" />
+            </button>
+
+            {/* Library & permanent memory */}
+            <button
+              type="button"
+              onClick={onOpenMemory}
+              aria-label="Library & memory"
+              title="Library"
+              className="w-10 h-10 rounded-xl flex items-center justify-center text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+            >
+              <Library className="w-[18px] h-[18px] stroke-[1.75]" />
+            </button>
+          </div>
+
+          {/* Bottom user avatar / account quick trigger */}
+          <div className="flex flex-col items-center">
+            {user ? (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                aria-label="Account and settings"
+                title={user.displayName || user.email || 'Account & settings'}
+                className="w-9 h-9 rounded-full overflow-hidden flex items-center justify-center bg-[var(--clavion-surface-hover)] text-[var(--clavion-ink)] hover:opacity-90 transition-opacity cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+              >
+                {user.photoURL ? (
+                  <img
+                    src={user.photoURL}
+                    alt={user.displayName || 'User avatar'}
+                    referrerPolicy="no-referrer"
+                    className="w-9 h-9 rounded-full object-cover"
+                  />
+                ) : (
+                  <span className="text-[11.5px] font-semibold tracking-tight">
+                    {userInitial}
+                  </span>
+                )}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onSignIn}
+                disabled={signingIn}
+                aria-label="Sign in"
+                title="Sign in"
+                className="w-9 h-9 rounded-full flex items-center justify-center bg-[var(--clavion-surface-hover)] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] disabled:opacity-60 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+              >
+                <LogIn className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </aside>
       )}
 
       <aside

@@ -15,7 +15,6 @@ import {
   X,
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ClavionLogo } from './components/ClavionLogo';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { Composer } from './components/Composer';
 import { EmptyState, type ClavionPillarId } from './components/EmptyState';
@@ -2273,6 +2272,7 @@ export default function App() {
         loadingConversations={loadingConversations}
         onCloseMobile={() => setSidebarOpen(false)}
         onCollapseDesktop={() => setSidebarOpen(false)}
+        onExpandDesktop={() => setSidebarOpen(true)}
         conversations={conversations}
         activeConversationId={activeConversationId}
         onSelectConversation={(id) => {
@@ -2321,18 +2321,13 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setSidebarOpen(true)}
-                className="p-2 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer shrink-0"
+                className="lg:hidden p-2 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer shrink-0"
                 aria-label="Open sidebar"
               >
                 <Menu className="w-4 h-4" />
               </button>
             )}
             <div className="flex items-center gap-2 min-w-0">
-              {!sidebarOpen && (
-                <span className="hidden sm:inline-flex shrink-0">
-                  <ClavionLogo size={18} />
-                </span>
-              )}
               <span className="font-display text-[13.5px] font-medium tracking-tight text-[var(--clavion-ink-muted)] truncate">
                 {isTemporaryChat
                   ? 'Temporary Chat'
