@@ -1,7 +1,5 @@
 import {
   AudioWaveform,
-  Camera,
-  CameraOff,
   Languages,
   Mic,
   MicOff,
@@ -106,7 +104,8 @@ export function LiveStudioModal({
   const [autoSaveChat, setAutoSaveChat] = useState(true);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [thinkingLevel, setThinkingLevel] = useState<LiveThinking>('minimal');
-  const [cameraEnabled, setCameraEnabled] = useState(false);
+  const [visionMode, setVisionMode] = useState<'off' | 'camera' | 'screen'>('off');
+  const cameraEnabled = visionMode !== 'off';
 
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
@@ -225,7 +224,7 @@ export function LiveStudioModal({
       }
       wsRef.current = null;
     }
-    setCameraEnabled(false);
+    setVisionMode('off');
   }, [clearAudioQueue]);
 
   const flushTranscriptToHistory = useCallback(() => {
@@ -312,39 +311,57 @@ export function LiveStudioModal({
     };
   };
 
-  const toggleCamera = async () => {
-    if (cameraEnabled) {
-      if (frameIntervalRef.current) {
-        window.clearInterval(frameIntervalRef.current);
-        frameIntervalRef.current = null;
-      }
-      if (camStreamRef.current) {
-        camStreamRef.current.getTracks().forEach((t) => t.stop());
-        camStreamRef.current = null;
-      }
-      if (videoElRef.current) {
-        videoElRef.current.srcObject = null;
-      }
-      setCameraEnabled(false);
-      return;
+  const stopVisionStream = useCallback(() => {
+    if (frameIntervalRef.current) {
+      window.clearInterval(frameIntervalRef.current);
+      frameIntervalRef.current = null;
     }
+    if (camStreamRef.current) {
+      camStreamRef.current.getTracks().forEach((t) => t.stop());
+      camStreamRef.current = null;
+    }
+    if (videoElRef.current) {
+      videoElRef.current.srcObject = null;
+    }
+    setVisionMode('off');
+  }, []);
+
+  const switchVisionMode = async (nextMode: 'off' | 'camera' | 'screen') => {
+    if (nextMode === visionMode) return;
+    stopVisionStream();
+    if (nextMode === 'off') return;
 
     try {
-      const camStream = await navigator.mediaDevices.getUserMedia({
-        video: { width: 640, height: 480, facingMode: 'user' },
-      });
-      camStreamRef.current = camStream;
-      setCameraEnabled(true);
+      setError(null);
+      const stream =
+        nextMode === 'screen'
+          ? await navigator.mediaDevices.getDisplayMedia({
+              video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 5 } },
+              audio: false,
+            })
+          : await navigator.mediaDevices.getUserMedia({
+              video: { width: 640, height: 480, facingMode: 'user' },
+            });
+
+      const primaryTrack = stream.getVideoTracks()[0];
+      if (primaryTrack) {
+        primaryTrack.onended = () => {
+          stopVisionStream();
+        };
+      }
+
+      camStreamRef.current = stream;
+      setVisionMode(nextMode);
 
       window.setTimeout(() => {
         if (videoElRef.current) {
-          videoElRef.current.srcObject = camStream;
+          videoElRef.current.srcObject = stream;
         }
       }, 40);
 
       const canvas = document.createElement('canvas');
-      canvas.width = 512;
-      canvas.height = 384;
+      canvas.width = nextMode === 'screen' ? 960 : 512;
+      canvas.height = nextMode === 'screen' ? 540 : 384;
       const ctx2d = canvas.getContext('2d');
 
       // Stream <= 1 frame per second per Live API best practices
@@ -356,14 +373,19 @@ export function LiveStudioModal({
         }
         if (vid.readyState < 2) return;
         ctx2d.drawImage(vid, 0, 0, canvas.width, canvas.height);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+        const dataUrl = canvas.toDataURL('image/jpeg', nextMode === 'screen' ? 0.78 : 0.72);
         const base64 = dataUrl.split(',')[1];
         if (base64) {
           ws.send(JSON.stringify({ video: base64 }));
         }
       }, 1000);
     } catch {
-      setError('Camera permission denied or unavailable.');
+      stopVisionStream();
+      setError(
+        nextMode === 'screen'
+          ? 'Screen share cancelled or permission denied.'
+          : 'Camera permission denied or unavailable.',
+      );
     }
   };
 
@@ -616,29 +638,18 @@ export function LiveStudioModal({
 
               <div className="space-y-1">
                 <label className="block text-[11.5px] font-medium text-[var(--clavion-ink-muted)]">
-                  Live Camera Vision
+                  Live Vision
                 </label>
-                <button
-                  type="button"
-                  onClick={() => void toggleCamera()}
-                  className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
-                    cameraEnabled
-                      ? 'border-[var(--clavion-accent)] bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
-                      : 'border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-[var(--clavion-ink)] hover:border-[var(--clavion-border-strong)]'
-                  }`}
+                <select
+                  value={visionMode}
+                  onChange={(e) => void switchVisionMode(e.target.value as 'off' | 'camera' | 'screen')}
+                  aria-label="Live vision source"
+                  className="w-full rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 text-xs text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)] cursor-pointer"
                 >
-                  {cameraEnabled ? (
-                    <>
-                      <CameraOff className="w-3.5 h-3.5" />
-                      <span>Stop Camera</span>
-                    </>
-                  ) : (
-                    <>
-                      <Camera className="w-3.5 h-3.5" />
-                      <span>Share Camera</span>
-                    </>
-                  )}
-                </button>
+                  <option value="off">Off</option>
+                  <option value="camera">Camera</option>
+                  <option value="screen">Screen Share</option>
+                </select>
               </div>
             </div>
           )}

@@ -11,6 +11,15 @@ import {
   buildProjectExportHtml,
   parseProjectBackupJson,
 } from '../src/lib/projectBackup.ts';
+import {
+  isQuizOrStudyRequest,
+  splitTextIntoNotebookChunks,
+} from '../src/lib/projectNotebook.ts';
+import {
+  detectScheduleIntentFromPrompt,
+  frequencyToIntervalMs,
+} from '../src/lib/autopilotScheduler.ts';
+import { buildHtmlPreviewDoc } from '../src/components/CodeSandbox.tsx';
 import type {
   ChatMessageRecord,
   ConversationRecord,
@@ -224,5 +233,35 @@ describe('projectBackup JSON & printable HTML export', () => {
     assert.ok(html.includes('Noto Sans Arabic'));
     assert.ok(html.includes('Noto Sans Devanagari'));
     assert.ok(html.includes('dir="auto"'));
+  });
+});
+
+describe('projectNotebook, autopilotScheduler, and targeted Canvas preview', () => {
+  it('splits document text into page-tracked chunks cleanly', () => {
+    const sample = '[Page 3]\nNewton second law F=ma.\n\n[Page 4]\nConservation of momentum applies in closed systems.';
+    const chunks = splitTextIntoNotebookChunks(sample, 40);
+    assert.equal(chunks.length, 2);
+    assert.equal(chunks[0].page, 3);
+    assert.equal(chunks[1].page, 4);
+  });
+
+  it('detects multilingual quiz and flashcard study requests', () => {
+    assert.equal(isQuizOrStudyRequest('Chapter 2 theke 10ta MCQ quiz daw'), true);
+    assert.equal(isQuizOrStudyRequest('এই অধ্যায়ের প্রশ্ন ও সাজেশন দাও'), true);
+    assert.equal(isQuizOrStudyRequest('Translate this paragraph to French'), false);
+  });
+
+  it('detects recurring schedule intent and computes intervals cleanly', () => {
+    assert.equal(detectScheduleIntentFromPrompt('Schedule a daily tech news digest'), 'daily');
+    assert.equal(detectScheduleIntentFromPrompt('Remind me hourly to review physics'), 'hourly');
+    assert.equal(detectScheduleIntentFromPrompt('Explain photosynthesis clearly'), null);
+    assert.equal(frequencyToIntervalMs('hourly'), 3_600_000);
+    assert.equal(frequencyToIntervalMs('daily'), 86_400_000);
+  });
+
+  it('embeds targeted element selection bridge in Canvas preview iframe', () => {
+    const doc = buildHtmlPreviewDoc('<div><h1>Hero</h1><button id="cta">Go</button></div>', false, 'prev_1');
+    assert.ok(doc.includes('clavion-preview-select'));
+    assert.ok(doc.includes('clavion-clear-selection'));
   });
 });

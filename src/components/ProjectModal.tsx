@@ -1,5 +1,6 @@
 import { Download, FolderKanban, Loader2, Plus, Printer, Trash2, Upload, X } from 'lucide-react';
-import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { indexFileIntoProjectNotebook } from '../lib/projectNotebook';
 import type { ProjectWorkspace } from '../types/clavion';
 
 interface ProjectModalProps {
@@ -58,6 +59,28 @@ export function ProjectModal({
     setName(proj.name);
     setDescription(proj.description);
     setInstructions(proj.instructions);
+  };
+
+  const handleDropFilesIntoProject = async (targetProjectId: string, projectLabel: string, fileList: FileList | null) => {
+    const files = Array.from(fileList || []).slice(0, 6);
+    if (files.length === 0) return;
+    setBusyProjectId(targetProjectId);
+    setStatusNote(`Indexing ${files.length} source(s) into "${projectLabel}"…`);
+    let indexedCount = 0;
+    let totalPages = 0;
+    for (const file of files) {
+      try {
+        const doc = await indexFileIntoProjectNotebook(targetProjectId, file);
+        indexedCount += 1;
+        totalPages += doc.pageCount;
+      } catch (err) {
+        setStatusNote(err instanceof Error ? err.message : `Could not index ${file.name}.`);
+      }
+    }
+    setBusyProjectId(null);
+    if (indexedCount > 0) {
+      setStatusNote(`Indexed ${indexedCount} source(s) (${totalPages} pages) into "${projectLabel}".`);
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -180,6 +203,14 @@ export function ProjectModal({
                   return (
                     <div
                       key={proj.id}
+                      onDragOver={(e: DragEvent<HTMLDivElement>) => {
+                        if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
+                      }}
+                      onDrop={(e: DragEvent<HTMLDivElement>) => {
+                        if (!e.dataTransfer?.files?.length) return;
+                        e.preventDefault();
+                        void handleDropFilesIntoProject(proj.id, proj.name, e.dataTransfer.files);
+                      }}
                       className={`flex items-start justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-colors ${
                         selected
                           ? 'border-[var(--clavion-accent)] bg-[var(--clavion-accent-soft)]'
@@ -280,6 +311,20 @@ export function ProjectModal({
 
           <form
             onSubmit={handleSubmit}
+            onDragOver={(e: DragEvent<HTMLFormElement>) => {
+              if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
+            }}
+            onDrop={(e: DragEvent<HTMLFormElement>) => {
+              if (!e.dataTransfer?.files?.length) return;
+              e.preventDefault();
+              const targetId = editingId || activeProjectId;
+              const targetObj = projects.find((p) => p.id === targetId);
+              if (targetId && targetObj) {
+                void handleDropFilesIntoProject(targetId, targetObj.name, e.dataTransfer.files);
+              } else {
+                setStatusNote('Select or create a project first, then drop PDFs/notes to index them.');
+              }
+            }}
             className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-3"
           >
             <div className="flex items-center justify-between">

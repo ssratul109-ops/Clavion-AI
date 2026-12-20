@@ -9,6 +9,10 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { authFetch } from '../lib/adminApi';
+import {
+  upsertAutopilotSchedule,
+  type AutopilotScheduleFrequency,
+} from '../lib/autopilotScheduler';
 import type {
   ArtifactItem,
   CitationItem,
@@ -130,6 +134,7 @@ export function AutopilotStudioPanel({
   // --- 3-AI Adversarial Council State ---
   const [councilPrompt, setCouncilPrompt] = useState('');
   const [councilGrounding, setCouncilGrounding] = useState(true);
+  const [councilSchedule, setCouncilSchedule] = useState<AutopilotScheduleFrequency>('once');
   const [councilRunning, setCouncilRunning] = useState(false);
   const [councilStage, setCouncilStage] = useState('');
   const [councilCitations, setCouncilCitations] = useState<CitationItem[]>([]);
@@ -183,6 +188,14 @@ export function AutopilotStudioPanel({
     if (clean.length < 4 || councilRunning) return;
 
     onError?.(null);
+    if (councilSchedule !== 'once') {
+      upsertAutopilotSchedule({
+        prompt: clean,
+        frequency: councilSchedule,
+        enableWebGrounding: councilGrounding,
+        ranJustNow: true,
+      });
+    }
     setCouncilRunning(true);
     setCouncilStage('Connecting 3 AI minds…');
     setCouncilCitations([]);
@@ -461,6 +474,20 @@ export function AutopilotStudioPanel({
                   />
                   <span>Live web search</span>
                 </label>
+                <span aria-hidden="true" className="opacity-40">
+                  ·
+                </span>
+                <select
+                  value={councilSchedule}
+                  onChange={(e) => setCouncilSchedule(e.target.value as AutopilotScheduleFrequency)}
+                  aria-label="Run schedule"
+                  className="bg-transparent text-xs text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] focus:outline-none cursor-pointer"
+                >
+                  <option value="once">Run once</option>
+                  <option value="hourly">Hourly</option>
+                  <option value="daily">Daily</option>
+                  <option value="weekly">Weekly</option>
+                </select>
                 <span aria-hidden="true" className="opacity-40">
                   ·
                 </span>

@@ -92,6 +92,17 @@ import {
   parseProjectBackupJson,
   triggerPrintablePdf,
 } from './lib/projectBackup';
+import {
+  buildNotebookContextForPrompt,
+  indexAttachmentPayloadIntoProjectNotebook,
+  removeProjectNotebookProject,
+} from './lib/projectNotebook';
+import {
+  detectScheduleIntentFromPrompt,
+  executeScheduledAutopilotTask,
+  loadAutopilotSchedules,
+  upsertAutopilotSchedule,
+} from './lib/autopilotScheduler';
 import type {
   ArtifactItem,
   AttachmentPayload,
@@ -686,6 +697,108 @@ export default function App() {
     );
     return unsub;
   }, [authReady, user, activeConversationId, creatingCloudConvId, unpersistedCloudConvIds]);
+
+  // Background Scheduled Autopilot Digest Runner (executes due recurring tasks silently into Recents)
+  const runningScheduleIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    let active = true;
+    const checkDueSchedules = async () => {
+      if (!active || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+      const now = Date.now();
+      const due = loadAutopilotSchedules().filter(
+        (task) => task.nextRunAtMs <= now && !runningScheduleIdsRef.current.has(task.id),
+      );
+      if (due.length === 0) return;
+      const task = due[0];
+      runningScheduleIdsRef.current.add(task.id);
+      try {
+        const result = await executeScheduledAutopilotTask(task);
+        if (!active || !result) return;
+        const ts = Date.now();
+        const digestConvId = generateRecordId('conv');
+        const digestTitle = `Digest · ${task.title}`.slice(0, 60);
+        const userRec: ChatMessageRecord = {
+          id: generateRecordId('msg_u'),
+          userId: user?.uid || 'guest',
+          role: 'user',
+          content: task.prompt,
+          mode: 'research',
+          detectedIntent: 'scheduled digest',
+          reasoningSummary: '',
+          citations: [],
+          attachments: [],
+          createdAtMs: ts,
+        };
+        const aiRec: ChatMessageRecord = {
+          id: generateRecordId('msg_a'),
+          userId: user?.uid || 'guest',
+          role: 'assistant',
+          content: result.verdict,
+          mode: 'research',
+          detectedIntent: 'scheduled digest',
+          reasoningSummary: '',
+          citations: [],
+          attachments: [],
+          createdAtMs: ts + 1,
+          modelUsed: result.modelUsed,
+        };
+        const convRec: ConversationRecord = {
+          id: digestConvId,
+          userId: user?.uid || 'guest',
+          title: digestTitle,
+          mode: 'research',
+          pinned: false,
+          messageCount: 2,
+          lastMessagePreview: result.verdict.slice(0, 200),
+          createdAtMs: ts,
+          updatedAtMs: ts,
+        };
+        if (user) {
+          setPendingCloudConvs((prev) => [convRec, ...prev]);
+          setPendingCloudMessages((prev) => ({ ...prev, [digestConvId]: [userRec, aiRec] }));
+          try {
+            await createConversation(user.uid, digestConvId, digestTitle, 'research');
+            await createChatMessage(user.uid, digestConvId, {
+              id: userRec.id,
+              role: 'user',
+              content: userRec.content,
+              mode: 'research',
+              attachments: [],
+            });
+            await createChatMessage(user.uid, digestConvId, {
+              id: aiRec.id,
+              role: 'assistant',
+              content: aiRec.content,
+              mode: 'research',
+              attachments: [],
+            });
+          } catch {
+            // Kept locally in pending state
+          }
+        } else {
+          setLocalConversations((prev) => [convRec, ...prev]);
+          setLocalMessagesByConv((prev) => ({ ...prev, [digestConvId]: [userRec, aiRec] }));
+        }
+        showToast(`Scheduled digest ready: ${task.title}`);
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          try {
+            new Notification('Clavion Scheduled Digest', { body: task.title });
+          } catch {
+            // Ignore notification errors
+          }
+        }
+      } finally {
+        runningScheduleIdsRef.current.delete(task.id);
+      }
+    };
+    const initialTimer = window.setTimeout(() => void checkDueSchedules(), 4500);
+    const interval = window.setInterval(() => void checkDueSchedules(), 60_000);
+    return () => {
+      active = false;
+      window.clearTimeout(initialTimer);
+      window.clearInterval(interval);
+    };
+  }, [user, showToast]);
 
   const conversations = useMemo(() => {
     if (!user) return localConversations;
@@ -1286,9 +1399,18 @@ export default function App() {
           return;
         }
 
-        const projectContext = activeProject?.instructions
-          ? `Project: ${activeProject.name}${activeProject.description ? ` — ${activeProject.description}` : ''}\n${activeProject.instructions}`
-          : undefined;
+        const notebookExcerpt = activeProject
+          ? buildNotebookContextForPrompt(activeProject.id, params.userPrompt)
+          : '';
+        const projectParts = [
+          activeProject?.instructions
+            ? `Project: ${activeProject.name}${activeProject.description ? ` — ${activeProject.description}` : ''}\n${activeProject.instructions}`
+            : activeProject
+              ? `Project: ${activeProject.name}${activeProject.description ? ` — ${activeProject.description}` : ''}`
+              : '',
+          notebookExcerpt,
+        ].filter(Boolean);
+        const projectContext = projectParts.length > 0 ? projectParts.join('\n\n') : undefined;
 
         const sensorContext = {
           timezone: edgeCaps.timezone,
@@ -1546,6 +1668,20 @@ export default function App() {
     overrideMode?: IntelligenceMode,
   ) => {
     const activeMode = overrideMode || mode;
+    if (activeProjectId && attachments.length > 0) {
+      for (const att of attachments.slice(0, 4)) {
+        void indexAttachmentPayloadIntoProjectNotebook(activeProjectId, att);
+      }
+    }
+    const detectedFreq = detectScheduleIntentFromPrompt(prompt);
+    if (detectedFreq) {
+      upsertAutopilotSchedule({
+        prompt,
+        frequency: detectedFreq,
+        enableWebGrounding: true,
+        ranJustNow: true,
+      });
+    }
     const attachmentMeta = attachments.map((a) => ({
       name: a.name,
       mimeType: a.mimeType,
@@ -2380,6 +2516,7 @@ export default function App() {
 
   const handleDeleteProject = (projectId: string) => {
     setProjects((prev) => prev.filter((p) => p.id !== projectId));
+    removeProjectNotebookProject(projectId);
     if (activeProjectId === projectId) {
       setActiveProjectId(null);
     }

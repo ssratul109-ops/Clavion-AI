@@ -545,7 +545,7 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
   const customInstructions =
     typeof body.customInstructions === 'string' ? body.customInstructions.slice(0, 2000) : '';
   const projectContext =
-    typeof body.projectContext === 'string' ? body.projectContext.trim().slice(0, 3000) : '';
+    typeof body.projectContext === 'string' ? body.projectContext.trim().slice(0, 18000) : '';
   const preferredModel =
     typeof body.preferredModel === 'string' &&
     body.preferredModel !== 'auto' &&
@@ -976,6 +976,132 @@ router.post('/memory/check-conflict', async (req: Request, res: Response) => {
       durationMs: Date.now() - startedAtMs,
     });
     res.status(502).json({ error: 'Unable to check memory conflict right now.' });
+  }
+});
+
+// Project Notebook PDF Page-by-Page Indexing Endpoint
+router.post('/project/index-document', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 20, 60_000)) {
+    res.status(429).json({ error: 'Too many document indexing requests.' });
+    return;
+  }
+
+  const { fileName, mimeType, dataBase64 } = (req.body || {}) as {
+    fileName?: unknown;
+    mimeType?: unknown;
+    dataBase64?: unknown;
+  };
+
+  if (typeof dataBase64 !== 'string' || dataBase64.length < 32 || dataBase64.length > 25_000_000) {
+    res.status(400).json({ error: 'Provide a valid PDF document up to 18 MB.' });
+    return;
+  }
+
+  const cleanName = typeof fileName === 'string' && fileName.trim() ? fileName.trim().slice(0, 160) : 'document.pdf';
+  const cleanMime = typeof mimeType === 'string' && mimeType === 'application/pdf' ? mimeType : 'application/pdf';
+
+  const exec = await prepareAiExecution(req, CLAVION_MODELS.helium, 'project_notebook_index');
+  if (!exec.allowed) {
+    res.status(exec.statusCode).json({ error: exec.error });
+    return;
+  }
+
+  const startedAtMs = Date.now();
+  try {
+    const ai = getAiClient();
+    const interaction = await ai.interactions.create({
+      model: CLAVION_MODELS.helium,
+      store: false,
+      generation_config: { thinking_level: 'low' },
+      system_instruction:
+        'You are a precise document indexer. Extract faithful, high-signal per-page text summaries and key facts/formulas/definitions preserving the document language (English, Bengali, Hindi, Arabic, etc.) so users can ask cited questions and generate accurate MCQ/flashcard quizzes. Respond strictly in JSON matching the schema.',
+      input: [
+        {
+          type: 'document',
+          mime_type: cleanMime,
+          data: dataBase64,
+        },
+        {
+          type: 'text',
+          text: `Index "${cleanName}" page by page. For each page containing meaningful content (up to 40 pages), return the exact 1-indexed page number and a rich faithful text extract/notes of all headings, definitions, numbers, facts, and examples on that page.`,
+        },
+      ],
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            pageCount: { type: 'integer', description: 'Total pages observed in the PDF.' },
+            pages: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  page: { type: 'integer', description: '1-indexed page number.' },
+                  text: { type: 'string', description: 'Extracted key facts, headings, equations, and faithful content from this page.' },
+                },
+                required: ['page', 'text'],
+              },
+            },
+          },
+          required: ['pageCount', 'pages'],
+        },
+      },
+    });
+
+    const rawText = (interaction.output_text ?? '').trim();
+    const parsed = rawText
+      ? (JSON.parse(rawText) as { pageCount?: number; pages?: Array<{ page: number; text: string }> })
+      : { pageCount: 0, pages: [] };
+
+    const pages = Array.isArray(parsed.pages)
+      ? parsed.pages
+          .filter((p) => p && typeof p.text === 'string' && p.text.trim().length > 0)
+          .slice(0, 60)
+          .map((p, idx) => ({
+            page: Math.max(1, Math.round(Number(p.page) || idx + 1)),
+            text: p.text.trim().slice(0, 1400),
+          }))
+      : [];
+
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/project/index-document',
+      model: CLAVION_MODELS.helium,
+      mode: 'project_notebook_index',
+      status: 'success',
+      inputTokens: null,
+      outputTokens: null,
+      usageAvailable: false,
+      durationMs: Date.now() - startedAtMs,
+    });
+
+    res.json({
+      fileName: cleanName,
+      pageCount: Math.max(pages.length, Number(parsed.pageCount) || pages.length),
+      pages,
+    });
+  } catch (error) {
+    const formatted = formatGeminiError(error);
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/project/index-document',
+      model: CLAVION_MODELS.helium,
+      mode: 'project_notebook_index',
+      status: 'failed',
+      inputTokens: null,
+      outputTokens: null,
+      usageAvailable: false,
+      durationMs: Date.now() - startedAtMs,
+      errorCategory: `http_${formatted.status}`,
+      errorMessage: formatted.message,
+    });
+    res.status(formatted.status || 502).json({ error: formatted.message || 'Unable to index document.' });
   }
 });
 

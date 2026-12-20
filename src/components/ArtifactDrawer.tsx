@@ -126,11 +126,25 @@ export function ArtifactDrawer({
   ]);
   const [activeVersionIdx, setActiveVersionIdx] = useState(0);
   const lastArtifactIdRef = useRef(artifact.id);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<{
+    selector: string;
+    outerHtml: string;
+    textSnippet: string;
+  } | null>(null);
+  const [codeSelection, setCodeSelection] = useState<{
+    startLine: number;
+    endLine: number;
+    snippet: string;
+  } | null>(null);
 
   useEffect(() => {
     setContent(artifact.content);
     setTab(artifact.kind === 'code' ? 'edit' : 'preview');
     setPreviewError(null);
+    setPreviewTarget(null);
+    setCodeSelection(null);
     if (lastArtifactIdRef.current !== artifact.id) {
       lastArtifactIdRef.current = artifact.id;
       setVersions([{ label: 'v1', content: artifact.content }]);
@@ -148,13 +162,19 @@ export function ArtifactDrawer({
   }, [artifact.id, artifact.content, artifact.kind]);
 
   useEffect(() => {
-    if (!fullscreen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setFullscreen(false);
+      if (e.key === 'Escape') {
+        if (previewTarget) {
+          setPreviewTarget(null);
+          iframeRef.current?.contentWindow?.postMessage({ source: 'clavion-clear-selection' }, '*');
+          return;
+        }
+        if (fullscreen) setFullscreen(false);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [fullscreen]);
+  }, [fullscreen, previewTarget]);
 
   const handleResizeStart = (startEvent: React.MouseEvent) => {
     startEvent.preventDefault();
@@ -181,17 +201,32 @@ export function ArtifactDrawer({
 
   useEffect(() => {
     setPreviewError(null);
+    setPreviewTarget(null);
     const onMessage = (ev: MessageEvent) => {
       const data = ev.data as {
         source?: string;
         previewId?: string;
         message?: string;
+        cleared?: boolean;
+        selector?: string;
+        outerHtml?: string;
+        textSnippet?: string;
       } | null;
-      if (!data || data.source !== 'clavion-preview-error' || data.previewId !== previewId) {
+      if (!data || data.previewId !== previewId) {
         return;
       }
-      if (data.message) {
+      if (data.source === 'clavion-preview-error' && data.message) {
         setPreviewError(data.message);
+      } else if (data.source === 'clavion-preview-select') {
+        if (data.cleared) {
+          setPreviewTarget(null);
+        } else if (data.selector) {
+          setPreviewTarget({
+            selector: data.selector,
+            outerHtml: data.outerHtml || '',
+            textSnippet: data.textSnippet || '',
+          });
+        }
       }
     };
     window.addEventListener('message', onMessage);
@@ -236,13 +271,44 @@ export function ArtifactDrawer({
     URL.revokeObjectURL(url);
   };
 
+  const captureTextareaSelection = () => {
+    const el = textareaRef.current;
+    if (!el) return;
+    const start = el.selectionStart ?? 0;
+    const end = el.selectionEnd ?? 0;
+    if (end - start < 3) {
+      setCodeSelection(null);
+      return;
+    }
+    const before = content.slice(0, start);
+    const startLine = before.split('\n').length;
+    const selectedText = content.slice(start, end);
+    const endLine = startLine + selectedText.split('\n').length - 1;
+    setCodeSelection({
+      startLine,
+      endLine,
+      snippet: selectedText.slice(0, 2400),
+    });
+  };
+
   const triggerRefine = (instruction: string) => {
     if (!onRefineArtifact || !instruction.trim()) return;
     const langTag = artifact.language || artifact.kind;
+    let targetBlock = '';
+    if (tab === 'preview' && previewTarget) {
+      targetBlock = `\n\nTARGETED CANVAS ELEMENT (modify ONLY this selected element and its direct styling/behavior, leaving all surrounding layout, scripts, and content intact):\n- Selector: \`${previewTarget.selector}\`${
+        previewTarget.textSnippet ? `\n- Visible text: "${previewTarget.textSnippet}"` : ''
+      }\n- Element markup:\n\`\`\`html\n${previewTarget.outerHtml}\n\`\`\``;
+    } else if (tab === 'edit' && codeSelection) {
+      targetBlock = `\n\nTARGETED CODE SELECTION (modify ONLY lines ${codeSelection.startLine}–${codeSelection.endLine} below cleanly, preserving everything outside that section):\n\`\`\`${langTag}\n${codeSelection.snippet}\n\`\`\``;
+    }
     onRefineArtifact(
-      `Update the "${artifact.title}" (${langTag}) Canvas artifact with this instruction: ${instruction.trim()}\n\nReturn the complete updated \`\`\`${langTag}\`\`\` block.\n\nCurrent code:\n\`\`\`${langTag}\n${content.slice(0, 14000)}\n\`\`\``,
+      `Update the "${artifact.title}" (${langTag}) Canvas artifact with this instruction: ${instruction.trim()}${targetBlock}\n\nReturn the complete updated \`\`\`${langTag}\`\`\` block.\n\nCurrent code:\n\`\`\`${langTag}\n${content.slice(0, 14000)}\n\`\`\``,
     );
     setRefineInput('');
+    setPreviewTarget(null);
+    setCodeSelection(null);
+    iframeRef.current?.contentWindow?.postMessage({ source: 'clavion-clear-selection' }, '*');
   };
 
   const handleRefineSubmit = (e: FormEvent) => {
@@ -540,11 +606,15 @@ export function ArtifactDrawer({
         })() : tab === 'edit' ? (
           <div className="h-full p-4 flex flex-col gap-2">
             <textarea
+              ref={textareaRef}
               value={content}
               onChange={(e) => {
                 setContent(e.target.value);
                 onChangeContent?.(e.target.value);
               }}
+              onSelect={captureTextareaSelection}
+              onMouseUp={captureTextareaSelection}
+              onKeyUp={captureTextareaSelection}
               spellCheck={false}
               aria-label="Canvas editor"
               className="flex-1 w-full min-h-[360px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 text-[13px] leading-relaxed font-mono-code text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)] resize-none"
@@ -565,6 +635,7 @@ export function ArtifactDrawer({
               }}
             >
               <iframe
+                ref={iframeRef}
                 title={artifact.title}
                 sandbox="allow-scripts"
                 referrerPolicy="no-referrer"
@@ -617,7 +688,13 @@ export function ArtifactDrawer({
               type="text"
               value={refineInput}
               onChange={(e) => setRefineInput(e.target.value)}
-              placeholder="Ask Clavion to refine this Canvas…"
+              placeholder={
+                tab === 'preview' && previewTarget
+                  ? `Edit selected ${previewTarget.selector.split(' > ').pop() || 'element'}…`
+                  : tab === 'edit' && codeSelection
+                    ? `Edit lines ${codeSelection.startLine}–${codeSelection.endLine}…`
+                    : 'Ask Clavion to refine this Canvas…'
+              }
               aria-label="Refine canvas instruction"
               className="flex-1 min-w-0 h-9 px-3 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
             />

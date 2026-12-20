@@ -882,7 +882,7 @@ export function buildSystemInstruction(params: {
 
   if (params.projectContext && params.projectContext.trim().length > 0) {
     sections.push(
-      `Active Project Workspace Instructions:\n${params.projectContext.trim().slice(0, 3000)}`,
+      `Active Project Workspace Instructions:\n${params.projectContext.trim().slice(0, 18000)}`,
     );
   }
 
