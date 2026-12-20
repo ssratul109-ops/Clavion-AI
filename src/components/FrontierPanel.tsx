@@ -13,7 +13,6 @@ import {
   RotateCcw,
   Send,
   ShieldCheck,
-  Sparkles,
   Square,
   Terminal,
   Wrench,
@@ -437,7 +436,7 @@ export function FrontierPanel({
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-[var(--clavion-border)]">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-[var(--clavion-accent-ink)]" />
+            <Brain className="w-4 h-4 text-[var(--clavion-accent-ink)]" />
             <h3 className="text-base font-semibold tracking-tight text-[var(--clavion-ink)]">
               Smart Assistant
             </h3>

@@ -1,12 +1,16 @@
 import {
   ArrowUp,
   Bookmark,
+  Brain,
   Check,
   ChevronDown,
+  Compass,
   Cpu,
+  Feather,
   FileText,
   FlaskConical,
   Globe,
+  Layers,
   Loader2,
   MapPin,
   Mic,
@@ -14,8 +18,8 @@ import {
   Plug,
   Radio,
   RotateCcw,
+  Search,
   SlidersHorizontal,
-  Sparkles,
   Square,
   Terminal,
   Upload,
@@ -57,7 +61,7 @@ const ENGINE_OPTIONS: EngineOption[] = [
   {
     id: 'auto',
     label: 'Clavion (Auto)',
-    shortLabel: 'Auto',
+    shortLabel: 'Model',
     badge: 'Best pick',
     hint: 'Picks the right model for each message automatically',
   },
@@ -102,14 +106,15 @@ interface ModeOption {
   id: IntelligenceMode;
   label: string;
   hint: string;
+  icon: typeof Compass;
 }
 
 const MODE_OPTIONS: ModeOption[] = [
-  { id: 'auto', label: 'Auto', hint: 'Automatically fits your question' },
-  { id: 'deep_think', label: 'Deep Think', hint: 'Takes extra time to think step by step' },
-  { id: 'research', label: 'Research', hint: 'Searches the web and shares sources' },
-  { id: 'expert', label: 'Expert', hint: 'Detailed help for tricky topics' },
-  { id: 'creative', label: 'Creative', hint: 'Warm, natural, human-sounding writing' },
+  { id: 'auto', label: 'Auto', hint: 'Adapts automatically to each question (Alt+M)', icon: Compass },
+  { id: 'deep_think', label: 'Deep Think', hint: 'Extra step-by-step reasoning and verification', icon: Brain },
+  { id: 'research', label: 'Research', hint: 'Searches the web and attaches verified sources', icon: Search },
+  { id: 'expert', label: 'Expert', hint: 'Principal-level depth for code, math, and strategy', icon: Layers },
+  { id: 'creative', label: 'Creative', hint: 'Warm, natural, human-sounding writing', icon: Feather },
 ];
 
 const TOOL_OPTIONS: Array<{
@@ -273,6 +278,49 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
     hint: 'Visual walkthrough of common security risks and how to stay safe',
     mode: 'expert',
     template: 'Teach me cybersecurity & penetration testing visually with interactive Canvas lab: ',
+  },
+  {
+    cmd: '/proof',
+    label: 'Rigorous Math & Logic Proof',
+    hint: 'Solve step by step with formal proof and counterexample check',
+    mode: 'deep_think',
+    template: 'Provide a complete, rigorous step-by-step proof (and check edge cases) for: ',
+  },
+  {
+    cmd: '/verify',
+    label: 'Fact-Check & Confidence Audit',
+    hint: 'Separate facts from opinions, cite sources, and state confidence %',
+    mode: 'research',
+    tool: 'search',
+    template: 'Fact-check this carefully. Separate verified facts from assumptions, cite sources, and give confidence levels: ',
+  },
+  {
+    cmd: '/plan',
+    label: 'Long-Term Execution Plan',
+    hint: 'Break a big goal into phases, milestones, risks, and exact next steps',
+    mode: 'expert',
+    template: 'Create a practical, phased execution plan with milestones, time/cost trade-offs, risks, and fallback paths for: ',
+  },
+  {
+    cmd: '/compare',
+    label: 'Trade-Off & Option Matrix',
+    hint: 'Compare options honestly with pros, cons, and a clear recommendation',
+    mode: 'deep_think',
+    template: 'Compare these options honestly in a structured trade-off table, including when NOT to pick each option: ',
+  },
+  {
+    cmd: '/eli5',
+    label: 'Explain Simply',
+    hint: 'Plain everyday language with one memorable real-life analogy',
+    mode: 'auto',
+    template: 'Explain this simply in plain everyday language with one clear real-life analogy: ',
+  },
+  {
+    cmd: '/summarize',
+    label: 'Executive Summary',
+    hint: 'Distill long notes into key facts, decisions, and action items',
+    mode: 'auto',
+    template: 'Summarize the following into key takeaways, open questions, and exact next actions:\n\n',
   },
   {
     cmd: '/intellect',
@@ -730,6 +778,19 @@ export function Composer({
   };
 
   useEffect(() => {
+    const onCycleModeShortcut = (e: globalThis.KeyboardEvent) => {
+      if (e.altKey && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        const currentIndex = MODE_OPTIONS.findIndex((o) => o.id === mode);
+        const nextIndex = (currentIndex + 1) % MODE_OPTIONS.length;
+        onModeChange(MODE_OPTIONS[nextIndex].id);
+      }
+    };
+    window.addEventListener('keydown', onCycleModeShortcut);
+    return () => window.removeEventListener('keydown', onCycleModeShortcut);
+  }, [mode, onModeChange]);
+
+  useEffect(() => {
     if (!lightboxAtt) return;
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       if (e.key === 'Escape') setLightboxAtt(null);
@@ -973,6 +1034,7 @@ export function Composer({
   const activeEngineObj =
     ENGINE_OPTIONS.find((e) => e.id === preferredModel) || ENGINE_OPTIONS[0];
   const activeModeObj = MODE_OPTIONS.find((m) => m.id === mode) || MODE_OPTIONS[0];
+  const ActiveModeIcon = activeModeObj.icon;
   const activeToolObj = TOOL_OPTIONS.find((t) => t.id === toolPreset) || TOOL_OPTIONS[0];
   const ActiveToolIcon = activeToolObj.icon;
 
@@ -1287,9 +1349,9 @@ export function Composer({
                       : 'text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)]'
                   }`}
                 >
-                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <ActiveModeIcon className="w-3.5 h-3.5 shrink-0" />
                   <span>{activeModeObj.label}</span>
-                  <ChevronDown className="w-3 h-3 opacity-70 shrink-0" />
+                  <ChevronDown className="w-3 h-3 opacity-60 shrink-0" />
                 </button>
 
                 {modeMenuOpen && (
@@ -1301,6 +1363,7 @@ export function Composer({
                   >
                     {MODE_OPTIONS.map((option) => {
                       const active = mode === option.id;
+                      const OptionIcon = option.icon;
                       return (
                         <button
                           key={option.id}
@@ -1318,10 +1381,13 @@ export function Composer({
                               : 'text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)]'
                           }`}
                         >
-                          <div className="min-w-0">
-                            <div className="text-xs font-medium leading-tight">{option.label}</div>
-                            <div className="text-[11px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
-                              {option.hint}
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <OptionIcon className="w-3.5 h-3.5 shrink-0 mt-0.5 opacity-80" />
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium leading-tight">{option.label}</div>
+                              <div className="text-[11px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
+                                {option.hint}
+                              </div>
                             </div>
                           </div>
                           {active && <Check className="w-3.5 h-3.5 shrink-0" />}
@@ -1513,10 +1579,9 @@ export function Composer({
                   onClick={onOpenPrompts}
                   aria-label="Open saved prompts library"
                   title="Saved Prompts & Workflows"
-                  className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 min-h-[34px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                  className="inline-flex items-center justify-center w-[34px] h-[34px] rounded-xl text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
                 >
                   <Bookmark className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden sm:inline">Prompts</span>
                 </button>
               )}
             </div>

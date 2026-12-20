@@ -1,5 +1,6 @@
 import {
   Bot,
+  Brain,
   Check,
   Compass,
   Copy,
@@ -16,10 +17,10 @@ import {
   Minimize2,
   Palette,
   PanelRightOpen,
+  PenTool,
   Plug,
   Scale,
   Search,
-  Sparkles,
   Table2,
   Volume2,
   X,
@@ -1140,7 +1141,7 @@ export function WorkbenchModal({
 
   const studioItems = [
     { id: 'autopilot', label: 'Multi-AI & Factory', icon: <Layers className="w-4 h-4 shrink-0" /> },
-    { id: 'frontier', label: 'Smart Assistant', icon: <Sparkles className="w-4 h-4 shrink-0" /> },
+    { id: 'frontier', label: 'Smart Assistant', icon: <Brain className="w-4 h-4 shrink-0" /> },
     { id: 'deep_research', label: 'Deep Research', icon: <Compass className="w-4 h-4 shrink-0" /> },
     { id: 'agents', label: 'Team Review', icon: <Bot className="w-4 h-4 shrink-0" /> },
     { id: 'decision', label: 'Decision Helper', icon: <Scale className="w-4 h-4 shrink-0" /> },
@@ -1975,7 +1976,7 @@ export function WorkbenchModal({
                       : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)]'
                   }`}
                 >
-                  <Sparkles className="w-3.5 h-3.5" />
+                  <PenTool className="w-3.5 h-3.5" />
                   <span>Text-to-Visual Vector</span>
                 </button>
                 <button

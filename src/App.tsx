@@ -9,7 +9,6 @@ import {
   RotateCcw,
   Search,
   Share2,
-  Sparkles,
   Upload,
   Volume2,
   VolumeX,

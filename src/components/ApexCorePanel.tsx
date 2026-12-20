@@ -12,7 +12,6 @@ import {
   Plus,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
   Trash2,
   Zap,
 } from 'lucide-react';
@@ -681,7 +680,7 @@ export function ApexCorePanel({
         <div className="rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-[var(--clavion-accent-ink)]" />
+              <Activity className="w-4 h-4 text-[var(--clavion-accent-ink)]" />
               <h3 className="text-xs font-semibold text-[var(--clavion-ink)]">
                 Predictive Synthesis (Anticipatory Next-Move Engine)
               </h3>

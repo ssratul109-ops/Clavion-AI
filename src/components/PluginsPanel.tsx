@@ -1,5 +1,6 @@
 import {
   Check,
+  Code2,
   Cpu,
   ExternalLink,
   FileText,
@@ -10,7 +11,6 @@ import {
   Power,
   RotateCcw,
   Search,
-  Sparkles,
   Terminal,
   Volume2,
   Youtube,
@@ -37,7 +37,7 @@ const CATEGORY_ICONS: Record<ClavionPluginCategory, ReactNode> = {
   youtube: <Youtube className="w-3.5 h-3.5 text-rose-500" />,
   audio: <Volume2 className="w-3.5 h-3.5 text-emerald-500" />,
   compute: <Terminal className="w-3.5 h-3.5 text-amber-500" />,
-  developer: <Sparkles className="w-3.5 h-3.5 text-indigo-500" />,
+  developer: <Code2 className="w-3.5 h-3.5 text-indigo-500" />,
   documents: <FileText className="w-3.5 h-3.5 text-cyan-500" />,
   apex: <Cpu className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />,
 };

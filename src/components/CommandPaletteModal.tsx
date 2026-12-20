@@ -17,7 +17,6 @@ import {
   Settings,
   Share2,
   Smartphone,
-  Sparkles,
   Volume2,
   X,
   Youtube,
@@ -184,7 +183,7 @@ export function CommandPaletteModal({
         section: 'Studios & Tools',
         label: 'Open Smart Assistant',
         hint: 'Back-and-forth thinking with web search, code & maps',
-        icon: <Sparkles className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
+        icon: <Brain className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
         onExecute: () => onOpenWorkbench('frontier'),
       },
       {

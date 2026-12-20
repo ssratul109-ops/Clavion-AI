@@ -13,8 +13,8 @@ import {
   Monitor,
   RotateCcw,
   Smartphone,
-  Sparkles,
   Tablet,
+  Wrench,
   X,
 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
@@ -481,7 +481,7 @@ export function ArtifactDrawer({
               }
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--clavion-error)] text-[var(--clavion-accent-contrast)] font-medium text-[11px] whitespace-nowrap shrink-0 hover:opacity-90 cursor-pointer"
             >
-              <Sparkles className="w-3 h-3" />
+              <Wrench className="w-3 h-3" />
               <span>Auto-Fix Error</span>
             </button>
           )}

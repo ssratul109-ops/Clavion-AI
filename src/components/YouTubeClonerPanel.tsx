@@ -11,7 +11,6 @@ import {
   MessageSquarePlus,
   PanelRightOpen,
   Search,
-  Sparkles,
   Tags,
   Trash2,
   Volume2,
@@ -227,7 +226,7 @@ export function YouTubeClonerPanel({
             onClick={() => void handleCloneChannel()}
             className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:opacity-50 text-[var(--clavion-accent-contrast)] text-xs font-medium whitespace-nowrap cursor-pointer"
           >
-            {cloning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+            {cloning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Clapperboard className="w-3.5 h-3.5" />}
             <span>{cloning ? 'Cloning Channel…' : 'Clone Channel'}</span>
           </button>
         </div>

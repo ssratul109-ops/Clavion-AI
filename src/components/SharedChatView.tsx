@@ -1,12 +1,12 @@
 import {
   ArrowLeft,
+  ArrowUpRight,
   Check,
   Copy,
   Download,
   ExternalLink,
   Loader2,
   Printer,
-  Sparkles,
 } from 'lucide-react';
 import { lazy, Suspense, useState, useEffect } from 'react';
 import { getSharedChat, type SharedChatRecord } from '../lib/clavionStore';
@@ -151,7 +151,7 @@ export function SharedChatView({ shareId, onStartOwnChat }: SharedChatViewProps)
             onClick={onStartOwnChat}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] text-xs font-medium cursor-pointer whitespace-nowrap"
           >
-            <Sparkles className="w-3.5 h-3.5" />
+            <ArrowUpRight className="w-3.5 h-3.5" />
             <span>Open Clavion</span>
           </button>
         </div>

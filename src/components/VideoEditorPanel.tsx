@@ -10,7 +10,6 @@ import {
   PanelRightOpen,
   Play,
   Plus,
-  Sparkles,
   Square,
   Subtitles,
   Trash2,
@@ -974,7 +973,7 @@ export function VideoEditorPanel({
                   </>
                 ) : (
                   <>
-                    <Sparkles className="w-4 h-4" />
+                    <Film className="w-4 h-4" />
                     <span>Blend All &amp; Make Video</span>
                   </>
                 )}

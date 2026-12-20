@@ -1,4 +1,4 @@
-import { Check, Loader2, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import { Check, Loader2, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { MemoryCategory, MemoryItemRecord } from '../types/clavion';
 import { authFetch } from '../lib/adminApi';
@@ -236,7 +236,7 @@ export function MemoryModal({
                 {semanticLoading ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : (
-                  <Sparkles className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
+                  <Search className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
                 )}
                 <span>Match</span>
               </button>

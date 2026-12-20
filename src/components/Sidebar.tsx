@@ -1,5 +1,6 @@
 import {
   AtSign,
+  Brain,
   Check,
   ChevronRight,
   Compass,
@@ -20,7 +21,6 @@ import {
   Search,
   Settings,
   Shield,
-  Sparkles,
   Trash2,
   Volume2,
   X,
@@ -185,7 +185,7 @@ export function Sidebar({
     },
     {
       label: 'Smart Assistant',
-      icon: Sparkles,
+      icon: Brain,
       onClick: () => {
         onOpenWorkbench('frontier');
         closeAllOverlays();

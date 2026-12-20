@@ -689,20 +689,20 @@ function MessageItemComponent({
           <span className="font-semibold text-[var(--clavion-ink)]">Clavion</span>
           {message.mode !== 'auto' && (
             <>
-              <span aria-hidden="true">·</span>
+              <span aria-hidden="true" className="opacity-45">·</span>
               <span>{MODE_LABELS[message.mode]}</span>
             </>
           )}
-          {message.modelUsed && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="text-[var(--clavion-ink-subtle)] font-mono-code text-[11px]">
-                {message.modelUsed}
-              </span>
-            </>
-          )}
-          <span aria-hidden="true">·</span>
-          <span className="tabular-nums text-[var(--clavion-ink-subtle)]">{formattedTime}</span>
+          <span className="inline-flex items-center gap-2 text-[var(--clavion-ink-subtle)] opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-150">
+            {message.modelUsed && (
+              <>
+                <span aria-hidden="true" className="opacity-45">·</span>
+                <span className="font-mono-code text-[11px]">{message.modelUsed}</span>
+              </>
+            )}
+            <span aria-hidden="true" className="opacity-45">·</span>
+            <span className="tabular-nums">{formattedTime}</span>
+          </span>
         </div>
 
         {isStreaming && !message.content && (
@@ -954,7 +954,7 @@ function MessageItemComponent({
         )}
 
         {!isStreaming && message.content && (
-          <div className="pt-2.5 flex flex-wrap items-center gap-x-1 gap-y-1 text-[12px] text-[var(--clavion-ink-subtle)]">
+          <div className="pt-2 flex flex-wrap items-center gap-x-1 gap-y-1 text-[12px] text-[var(--clavion-ink-subtle)] opacity-90 sm:opacity-75 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-150">
             <button
               type="button"
               onClick={handleCopy}
