@@ -160,6 +160,18 @@ interface SlashCommandOption {
 
 const SLASH_COMMANDS: SlashCommandOption[] = [
   {
+    cmd: '/council',
+    label: '3-AI Council & Consensus',
+    hint: 'Debate hard problems across 3 distinct AI minds with conflict check',
+    template: '__OPEN_AUTOPILOT__',
+  },
+  {
+    cmd: '/factory',
+    label: '1-Click Media Factory',
+    hint: 'Turn 1 topic into research, script, video, SRT & MP3 voiceover',
+    template: '__OPEN_AUTOPILOT__',
+  },
+  {
     cmd: '/frontier',
     label: 'Smart Assistant',
     hint: 'Open step-by-step chat with web search, code checks, and notes',
@@ -567,6 +579,13 @@ export function Composer({
   const slashMenuOpen = isSlashQuery && !slashDismissed && filteredSlashCommands.length > 0;
 
   const applySlashCommand = (item: SlashCommandOption) => {
+    if (item.template === '__OPEN_AUTOPILOT__') {
+      setText('');
+      setSlashDismissed(false);
+      setSlashIndex(0);
+      onOpenWorkbench('autopilot');
+      return;
+    }
     if (item.template === '__OPEN_FRONTIER__') {
       setText('');
       setSlashDismissed(false);
@@ -1596,30 +1615,11 @@ export function Composer({
           </div>
         </div>
 
-        <div className="px-1.5 flex items-center justify-center gap-4 text-[11px] text-[var(--clavion-ink-subtle)]">
-          {attachError ? (
-            <span className="text-[var(--clavion-error-accent)]">{attachError}</span>
-          ) : (
-            <div className="hidden sm:flex items-center gap-4">
-              <span className="inline-flex items-center gap-1.5">
-                <kbd className="clavion-kbd">↵</kbd>
-                <span>Send</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <kbd className="clavion-kbd">⇧↵</kbd>
-                <span>New line</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <kbd className="clavion-kbd">/</kbd>
-                <span>Shortcuts</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <kbd className="clavion-kbd">⌃V</kbd>
-                <span>Paste image</span>
-              </span>
-            </div>
-          )}
-        </div>
+        {attachError && (
+          <div className="px-2 pt-1 text-center text-[11.5px] text-[var(--clavion-error-accent)]">
+            {attachError}
+          </div>
+        )}
       </div>
 
       {lightboxAtt && lightboxAtt.previewUrl && (

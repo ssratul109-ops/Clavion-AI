@@ -10,6 +10,7 @@ import {
   FlaskConical,
   Headphones,
   Image as ImageIcon,
+  Layers,
   Loader2,
   Maximize2,
   Minimize2,
@@ -52,8 +53,12 @@ const PluginsPanel = lazy(() =>
 const FrontierPanel = lazy(() =>
   import('./FrontierPanel').then((m) => ({ default: m.FrontierPanel })),
 );
+const AutopilotStudioPanel = lazy(() =>
+  import('./AutopilotStudioPanel').then((m) => ({ default: m.AutopilotStudioPanel })),
+);
 
 export type LabTab =
+  | 'autopilot'
   | 'frontier'
   | 'plugins'
   | 'apex_core'
@@ -75,13 +80,17 @@ const LAB_GROUPS: Array<{
   label: string;
   tabs: LabTab[];
 }> = [
-  { id: 'intelligence', label: 'Assistant & Research', tabs: ['frontier', 'deep_research', 'agents', 'decision'] },
+  { id: 'intelligence', label: 'Assistant & Research', tabs: ['autopilot', 'frontier', 'deep_research', 'agents', 'decision'] },
   { id: 'creative', label: 'Video & Design', tabs: ['youtube', 'video_editor', 'visual_studio', 'vision_ui'] },
   { id: 'voice', label: 'Voice & Audio', tabs: ['tts', 'podcast'] },
   { id: 'core', label: 'Tools & Helpers', tabs: ['plugins', 'apex_core', 'structured'] },
 ];
 
 const STUDIO_TAB_META: Record<LabTab, { label: string; subtitle: string }> = {
+  autopilot: {
+    label: 'Multi-AI & Factory',
+    subtitle: 'Run 3 different AI minds together with fact-checking, or turn one idea into script, film, SRT & MP3 voiceover.',
+  },
   frontier: {
     label: 'Smart Assistant',
     subtitle: 'Have a deeper conversation with live web search, code checks, and maps.',
@@ -135,13 +144,6 @@ const STUDIO_TAB_META: Record<LabTab, { label: string; subtitle: string }> = {
     subtitle: 'Turn messy notes or transcripts into clean checklists, tables, or JSON.',
   },
 };
-
-function getGroupForTab(t: LabTab): LabGroupId {
-  for (const g of LAB_GROUPS) {
-    if (g.tabs.includes(t)) return g.id;
-  }
-  return 'intelligence';
-}
 
 const FALLBACK_STUDIO_VOICES: VoiceCatalogItem[] = [
   { id: 'kore', display_name: 'Kore', gender: 'female', language_code: 'en-US', accent: 'General American', persona: 'News & Podcast Host', description: 'Firm, direct, and authoritative voice.' },
@@ -1137,6 +1139,7 @@ export function WorkbenchModal({
   };
 
   const studioItems = [
+    { id: 'autopilot', label: 'Multi-AI & Factory', icon: <Layers className="w-4 h-4 shrink-0" /> },
     { id: 'frontier', label: 'Smart Assistant', icon: <Sparkles className="w-4 h-4 shrink-0" /> },
     { id: 'deep_research', label: 'Deep Research', icon: <Compass className="w-4 h-4 shrink-0" /> },
     { id: 'agents', label: 'Team Review', icon: <Bot className="w-4 h-4 shrink-0" /> },
@@ -1153,7 +1156,6 @@ export function WorkbenchModal({
   ] as const;
 
   const activeTabMeta = STUDIO_TAB_META[tab];
-  const activeGroupObj = LAB_GROUPS.find((g) => g.id === getGroupForTab(tab));
 
   return (
     <div
@@ -1175,61 +1177,49 @@ export function WorkbenchModal({
         }`}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Single-Row Top Studio Header Bar (Linear × Raycast frosted chrome) */}
-        <header className="flex items-center justify-between gap-4 px-4 sm:px-6 h-14 border-b border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)]/90 backdrop-blur-xl shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-7 h-7 rounded-lg border border-[var(--clavion-border-strong)] bg-[var(--clavion-accent-soft)] flex items-center justify-center shrink-0 shadow-[inset_0_1px_0_0_var(--clavion-specular)]">
-              <FlaskConical className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
-            </div>
-            <div className="flex items-center gap-2 min-w-0 text-[13px]">
-              <h2
-                id="workbench-title"
-                className="font-semibold tracking-[-0.015em] text-[var(--clavion-ink)] whitespace-nowrap shrink-0"
-              >
-                Clavion Studio
-              </h2>
-              <span className="hidden sm:inline text-[var(--clavion-ink-subtle)]/70 shrink-0" aria-hidden="true">
-                /
-              </span>
-              <span className="hidden md:inline text-xs font-medium text-[var(--clavion-ink-muted)] whitespace-nowrap shrink-0">
-                {activeGroupObj?.label}
-              </span>
-              <span className="hidden md:inline text-[var(--clavion-ink-subtle)]/70 shrink-0" aria-hidden="true">
-                /
-              </span>
-              <span className="hidden sm:inline text-xs font-semibold text-[var(--clavion-ink)] truncate">
-                {activeTabMeta.label}
-              </span>
-            </div>
+        {/* Calm Studio Header */}
+        <header className="flex items-center justify-between gap-4 px-5 sm:px-7 h-14 border-b border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0 text-[13.5px]">
+            <h2
+              id="workbench-title"
+              className="font-semibold tracking-[-0.015em] text-[var(--clavion-ink)] whitespace-nowrap shrink-0"
+            >
+              Clavion Studio
+            </h2>
+            <span className="hidden sm:inline text-[var(--clavion-ink-subtle)] shrink-0" aria-hidden="true">
+              ·
+            </span>
+            <span className="hidden sm:inline text-xs text-[var(--clavion-ink-muted)] truncate">
+              {activeTabMeta.label}
+            </span>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => setIsFullscreen((prev) => !prev)}
-              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:border-[var(--clavion-border-strong)] shadow-[inset_0_1px_0_0_var(--clavion-specular)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg text-xs text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               aria-label={isFullscreen ? 'Switch to windowed view' : 'Expand to full screen'}
               title={isFullscreen ? 'Compact window' : 'Full screen workspace'}
             >
               {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-              <span>{isFullscreen ? 'Windowed' : 'Full Screen'}</span>
+              <span>{isFullscreen ? 'Windowed' : 'Expand'}</span>
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="inline-flex items-center gap-2 px-2.5 h-8 rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:border-[var(--clavion-border-strong)] hover:bg-[var(--clavion-surface-hover)] shadow-[inset_0_1px_0_0_var(--clavion-specular)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               aria-label="Close intelligence lab"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-4 h-4" />
               <span className="hidden sm:inline">Close</span>
-              <kbd className="clavion-kbd hidden sm:inline-flex">ESC</kbd>
             </button>
           </div>
         </header>
 
         {/* Compact Horizontal Studio Navigation for Mobile & Tablet */}
-        <div className="lg:hidden px-4 py-2 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)] shrink-0">
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+        <div className="lg:hidden px-4 py-2 border-b border-[var(--clavion-border)] bg-[var(--clavion-bg)] shrink-0">
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
             {studioItems.map((item) => {
               const active = tab === item.id;
               return (
@@ -1240,15 +1230,12 @@ export function WorkbenchModal({
                     setTab(item.id);
                     setError(null);
                   }}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     active
-                      ? 'bg-[var(--clavion-surface)] border border-[var(--clavion-border-strong)] text-[var(--clavion-ink)] font-semibold shadow-[inset_0_1px_0_0_var(--clavion-specular)]'
-                      : 'border border-transparent text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]'
+                      ? 'bg-[var(--clavion-surface-hover)] text-[var(--clavion-ink)] font-semibold'
+                      : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/60'
                   }`}
                 >
-                  <span className={active ? 'text-[var(--clavion-accent-ink)]' : 'text-[var(--clavion-ink-subtle)]'}>
-                    {item.icon}
-                  </span>
                   <span>{item.label}</span>
                 </button>
               );
@@ -1256,21 +1243,21 @@ export function WorkbenchModal({
           </div>
         </div>
 
-        {/* Main 2-Zone Studio Body: Left Studio Rail + Spacious Main Canvas */}
+        {/* Main 2-Zone Studio Body: Calm Rail + Airy Canvas */}
         <div className="flex flex-1 min-h-0 overflow-hidden">
           <aside
             aria-label="Studio tools navigation"
-            className="hidden lg:flex w-60 shrink-0 flex-col border-r border-[var(--clavion-border)] bg-[var(--clavion-rail)] overflow-y-auto p-3.5 space-y-4"
+            className="hidden lg:flex w-56 shrink-0 flex-col border-r border-[var(--clavion-border)] bg-[var(--clavion-bg)] overflow-y-auto px-3 py-4 space-y-5"
           >
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <div className="relative px-1">
+              <Search className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={railFilter}
                 onChange={(e) => setRailFilter(e.target.value)}
                 placeholder="Find a tool…"
                 aria-label="Filter studio tools"
-                className="w-full h-8 pl-8 pr-2.5 rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
+                className="w-full h-8 pl-8 pr-2.5 rounded-lg bg-[var(--clavion-surface-subtle)]/75 text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:bg-[var(--clavion-surface)]"
               />
             </div>
 
@@ -1284,7 +1271,7 @@ export function WorkbenchModal({
               if (visibleTabs.length === 0) return null;
               return (
                 <div key={grp.id} className="space-y-1">
-                  <div className="px-2.5 pb-1 text-[11.5px] font-medium text-[var(--clavion-ink-subtle)]">
+                  <div className="px-2.5 pb-1 text-[11px] font-medium text-[var(--clavion-ink-subtle)]">
                     {grp.label}
                   </div>
                   <div className="space-y-0.5">
@@ -1301,13 +1288,13 @@ export function WorkbenchModal({
                             setTab(item.id);
                             setError(null);
                           }}
-                          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[12.5px] transition-all duration-150 whitespace-nowrap cursor-pointer border ${
+                          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[12.5px] transition-colors whitespace-nowrap cursor-pointer ${
                             active
-                              ? 'bg-[var(--clavion-surface)] border-[var(--clavion-border-strong)] text-[var(--clavion-ink)] font-semibold shadow-[inset_0_1px_0_0_var(--clavion-specular)]'
-                              : 'border-transparent text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] font-medium'
+                              ? 'bg-[var(--clavion-surface-hover)] text-[var(--clavion-ink)] font-semibold'
+                              : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/60'
                           }`}
                         >
-                          <span className={active ? 'text-[var(--clavion-accent-ink)]' : 'text-[var(--clavion-ink-subtle)]'}>
+                          <span className={active ? 'text-[var(--clavion-ink)]' : 'text-[var(--clavion-ink-subtle)]'}>
                             {item.icon}
                           </span>
                           <span className="truncate">{item.label}</span>
@@ -1321,28 +1308,16 @@ export function WorkbenchModal({
           </aside>
 
           <main className="relative flex-1 min-w-0 overflow-y-auto bg-[var(--clavion-bg)]">
-            {/* Subtle Vercel Hairline Coordinate Header Band */}
-            <div className="relative overflow-hidden border-b border-[var(--clavion-border)]">
-              <div
-                className="clavion-vercel-grid pointer-events-none absolute inset-0 opacity-65"
-                aria-hidden="true"
-              />
-              <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col sm:flex-row sm:items-end justify-between gap-2">
-                <div className="space-y-1">
-                  <div className="text-[11.5px] font-medium text-[var(--clavion-ink-subtle)]">
-                    {activeGroupObj?.label}
-                  </div>
-                  <h3 className="text-xl font-semibold tracking-[-0.02em] text-[var(--clavion-ink)]">
-                    {activeTabMeta.label}
-                  </h3>
-                  <p className="text-[12.5px] text-[var(--clavion-ink-muted)]">
-                    {activeTabMeta.subtitle}
-                  </p>
-                </div>
-              </div>
+            <div className="max-w-4xl mx-auto px-5 sm:px-8 lg:px-12 pt-8 pb-2 space-y-1">
+              <h3 className="text-xl sm:text-2xl font-semibold tracking-[-0.025em] text-[var(--clavion-ink)]">
+                {activeTabMeta.label}
+              </h3>
+              <p className="text-[13.5px] text-[var(--clavion-ink-muted)] leading-relaxed">
+                {activeTabMeta.subtitle}
+              </p>
             </div>
 
-            <div className="max-w-6xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
+            <div className="max-w-4xl mx-auto px-5 sm:px-8 lg:px-12 py-6 pb-14 space-y-6">
               {error && (
                 <div className="rounded-xl border border-[var(--clavion-error-border)] bg-[var(--clavion-error-bg)] px-4 py-3 text-xs text-[var(--clavion-error-ink)]">
                   {error}
@@ -1357,6 +1332,15 @@ export function WorkbenchModal({
               </div>
             }
           >
+          {tab === 'autopilot' && (
+            <AutopilotStudioPanel
+              onOpenArtifact={onOpenArtifact}
+              onClose={onClose}
+              onSendPromptToChat={onSendPromptToChat}
+              onError={setError}
+            />
+          )}
+
           {tab === 'frontier' && (
             <FrontierPanel
               memories={memories}

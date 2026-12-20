@@ -826,5 +826,76 @@ describe('Clavion AI Intelligence Engine Helpers', () => {
     });
     assert.equal(quotaRes.allowed, true);
   });
+
+  it('builds valid .srt subtitles and XSS-escaped interactive council HTML reports', async () => {
+    const { buildSrtFromScenes, buildCouncilCanvasHtml } = await import(
+      '../server/ai/autopilot.ts'
+    );
+
+    const srt = buildSrtFromScenes([
+      {
+        sceneNumber: 1,
+        timecode: '00:00 - 00:04',
+        assetType: 'image',
+        assetName: 'hook.png',
+        scriptSnippet: 'First 4 seconds hook',
+        voiceoverCue: 'Hook line',
+        selectedTransition: 'Whip Pan',
+        selectedEffect: 'Ken Burns',
+        colorGrade: 'deep-contrast',
+        motionInstruction: 'Scale 1.0 to 1.1',
+      },
+      {
+        sceneNumber: 2,
+        timecode: '00:04 - 00:10.5',
+        assetType: 'video',
+        assetName: 'proof.mp4',
+        scriptSnippet: 'Real-world proof follows right after.',
+        voiceoverCue: 'Body line',
+        selectedTransition: 'Smooth Dissolve',
+        selectedEffect: 'Film Grain',
+        colorGrade: 'warm-daylight',
+        motionInstruction: 'Slow push in',
+      },
+    ]);
+
+    assert.match(srt, /^1\n00:00:00,000 --> 00:00:04,000\nFirst 4 seconds hook/m);
+    assert.match(srt, /\n2\n00:00:04,000 --> 00:00:10,500\nReal-world proof follows right after\./m);
+
+    const html = buildCouncilCanvasHtml({
+      prompt: 'Test <script>alert(1)</script> strategy',
+      seats: [
+        {
+          role: 'architect',
+          title: 'Primary Strategist',
+          modelUsed: 'gemini-helium',
+          stanceSummary: 'Structured rollout',
+          content: 'Step 1: Verify metrics.',
+          durationMs: 1200,
+        },
+      ],
+      conflicts: [
+        {
+          topic: 'Database engine',
+          agreements: 'Use indexed WAL reads',
+          tensions: 'Single VPS scaling ceiling',
+          resolution: 'Plan migration trigger at 50k active users',
+        },
+      ],
+      verdictMarkdown: '**Unified Verdict:** Ship lean first.',
+      citations: [{ title: 'Source', url: 'https://example.com/ref' }],
+      audit: {
+        factuality: { score: 3, normalized: 1, confidence: 0.9, label: 'Highly rigorous' },
+        completeness: { score: 2, normalized: 1, confidence: 0.88, label: 'Thorough' },
+        groundedness: { probability: 0.92, confidence: 0.9 },
+      },
+    });
+
+    assert.equal(html.includes('<script>alert(1)</script>'), false);
+    assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+    assert.match(html, /Primary Strategist · gemini-helium/);
+    assert.match(html, /Single VPS scaling ceiling/);
+    assert.match(html, /92%/);
+  });
 });
 

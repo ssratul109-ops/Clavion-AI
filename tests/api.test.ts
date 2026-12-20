@@ -655,4 +655,25 @@ describe('Clavion API Security & Input Validation Integration Tests', () => {
       removeUploadedApkFile();
     }
   });
+
+  it('validates /api/autopilot/council/stream and /api/autopilot/factory/stream inputs cleanly', async () => {
+    const shortCouncil = await fetch(`${baseUrl}/api/autopilot/council/stream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'hi' }),
+    });
+    assert.equal(shortCouncil.status, 400);
+    const councilErr = (await shortCouncil.json()) as { error: string };
+    assert.match(councilErr.error, /between 4 and 16,000/);
+
+    const shortFactory = await fetch(`${baseUrl}/api/autopilot/factory/stream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ goal: 'no' }),
+    });
+    assert.equal(shortFactory.status, 400);
+    const factoryErr = (await shortFactory.json()) as { error: string };
+    assert.match(factoryErr.error, /4 to 8,000/);
+  });
 });
+

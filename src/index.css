@@ -178,52 +178,31 @@
   display: none;
 }
 
-/* Soft Organic Daylight / Warm Horizon Glow */
+/* Calm, minimalist architectural canvas — zero visual noise */
 .clavion-ambient-backdrop {
   background-color: var(--clavion-bg);
-  background-image:
-    radial-gradient(ellipse 75% 48% at 50% -14%, rgba(235, 190, 140, 0.16) 0%, transparent 64%),
-    radial-gradient(ellipse 52% 40% at 86% 14%, rgba(120, 128, 224, 0.07) 0%, transparent 62%),
-    radial-gradient(ellipse 46% 38% at 14% 86%, rgba(224, 165, 128, 0.08) 0%, transparent 62%);
-  background-attachment: fixed;
 }
 
 .dark .clavion-ambient-backdrop {
   background-color: var(--clavion-bg);
-  background-image:
-    radial-gradient(ellipse 72% 46% at 50% -14%, rgba(196, 144, 96, 0.12) 0%, transparent 62%),
-    radial-gradient(ellipse 52% 38% at 82% 16%, rgba(115, 122, 223, 0.14) 0%, transparent 64%),
-    radial-gradient(ellipse 50% 40% at 16% 86%, rgba(168, 118, 92, 0.08) 0%, transparent 64%);
-  background-attachment: fixed;
 }
 
 .golden .clavion-ambient-backdrop {
   background-color: var(--clavion-bg);
-  background-image:
-    radial-gradient(ellipse 80% 48% at 50% -14%, rgba(255, 255, 255, 0.42) 0%, transparent 62%),
-    radial-gradient(ellipse 50% 40% at 86% 86%, rgba(180, 128, 32, 0.14) 0%, transparent 60%);
-  background-attachment: fixed;
 }
 
-/* Soft Warm Paper Dot Texture (replaces cold CAD graph grid) */
 .clavion-vercel-grid {
-  background-image: radial-gradient(var(--clavion-grid-line) 1px, transparent 1px);
-  background-size: 28px 28px;
-  -webkit-mask-image: radial-gradient(ellipse 68% 62% at 50% 42%, #000 12%, transparent 82%);
-  mask-image: radial-gradient(ellipse 68% 62% at 50% 42%, #000 12%, transparent 82%);
+  display: none;
 }
 
-/* Warm Editorial Headline Tone */
+/* Clean Editorial Headline Tone */
 .clavion-hero-title {
   color: var(--clavion-ink);
   text-wrap: balance;
 }
 
 .dark .clavion-hero-title {
-  background: linear-gradient(180deg, #FAF8F5 18%, rgba(244, 242, 238, 0.78) 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--clavion-ink);
 }
 
 /* Linear Glass & Specular Top-Edge Surface */

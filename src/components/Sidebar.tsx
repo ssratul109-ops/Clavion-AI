@@ -2,7 +2,6 @@ import {
   Brain,
   Check,
   EyeOff,
-  Film,
   FlaskConical,
   FolderKanban,
   LogIn,
@@ -10,17 +9,14 @@ import {
   PanelLeftClose,
   Pencil,
   Pin,
-  Plug,
   Plus,
   Radio,
   Search,
   Settings,
   Shield,
-  Sparkles,
   Trash2,
   Volume2,
   X,
-  Youtube,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
@@ -185,17 +181,10 @@ export function Sidebar({
     return (
       <div
         key={conv.id}
-        style={
-          isActive
-            ? {
-                boxShadow: '0 1px 0 0 var(--clavion-specular) inset, var(--clavion-shadow)',
-              }
-            : undefined
-        }
         className={`group relative flex items-center rounded-lg transition-colors duration-150 ${
           isActive
-            ? 'bg-[var(--clavion-surface)] text-[var(--clavion-ink)] border border-[var(--clavion-border-strong)]'
-            : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] border border-transparent'
+            ? 'bg-[var(--clavion-surface-hover)] text-[var(--clavion-ink)]'
+            : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/65'
         }`}
       >
         {isEditing ? (
@@ -341,20 +330,18 @@ export function Sidebar({
           </button>
         </div>
 
-        <div className="px-2.5 py-2.5 space-y-1 border-b border-[var(--clavion-border)]">
-          <div className="flex items-center gap-1">
+        <div className="px-3 py-3 space-y-1">
+          <div className="flex items-center gap-1.5 mb-2">
             <button
               type="button"
               onClick={() => {
                 onNewChat();
                 onCloseMobile();
               }}
-              className="flex-1 flex items-center gap-2.5 px-2.5 py-1.5 min-h-[34px] rounded-lg border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface)] hover:bg-[var(--clavion-surface-elevated)] text-xs font-medium text-[var(--clavion-ink)] transition-colors cursor-pointer text-left"
-              style={{ boxShadow: '0 1px 0 0 var(--clavion-specular) inset' }}
+              className="flex-1 flex items-center gap-2 px-3 min-h-[38px] rounded-xl bg-[var(--clavion-surface)] border border-[var(--clavion-border)] hover:border-[var(--clavion-border-strong)] text-xs font-medium text-[var(--clavion-ink)] transition-colors cursor-pointer text-left"
             >
-              <Plus className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
-              <span className="flex-1 font-medium">New chat</span>
-              <kbd className="clavion-kbd">⌘⇧O</kbd>
+              <Plus className="w-3.5 h-3.5 text-[var(--clavion-ink-muted)] shrink-0" />
+              <span className="flex-1">New chat</span>
             </button>
             {onStartTemporaryChat && (
               <button
@@ -366,13 +353,13 @@ export function Sidebar({
                 aria-label="Start temporary private chat"
                 aria-pressed={isTemporaryChat}
                 title="Temporary private chat (not saved to history)"
-                className={`p-2 min-h-[34px] rounded-lg border transition-colors cursor-pointer shrink-0 ${
+                className={`p-2 min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl transition-colors cursor-pointer shrink-0 ${
                   isTemporaryChat
-                    ? 'border-[var(--clavion-accent)] bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
-                    : 'border-[var(--clavion-border)] text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]'
+                    ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                    : 'text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]'
                 }`}
               >
-                <EyeOff className="w-3.5 h-3.5" />
+                <EyeOff className="w-4 h-4" />
               </button>
             )}
           </div>
@@ -384,13 +371,24 @@ export function Sidebar({
                 onOpenCommandPalette();
                 onCloseMobile();
               }}
-              className="w-full flex items-center gap-2.5 px-2.5 py-1.5 min-h-[32px] rounded-lg text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer text-left"
+              className="w-full flex items-center gap-2.5 px-3 py-2 min-h-[36px] rounded-lg text-[13px] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer text-left"
             >
               <Search className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] shrink-0" />
               <span className="flex-1">Search</span>
-              <kbd className="clavion-kbd">⌘K</kbd>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => {
+              onOpenWorkbench('autopilot');
+              onCloseMobile();
+            }}
+            className="w-full flex items-center gap-2.5 px-3 py-2 min-h-[36px] rounded-lg text-[13px] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer text-left"
+          >
+            <FlaskConical className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] shrink-0" />
+            <span className="flex-1">Studios &amp; Tools</span>
+          </button>
 
           {onOpenProjects && (
             <button
@@ -399,9 +397,9 @@ export function Sidebar({
                 onOpenProjects();
                 onCloseMobile();
               }}
-              className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer text-left"
+              className="w-full flex items-center gap-2.5 px-3 py-2 min-h-[36px] rounded-lg text-[13px] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer text-left"
             >
-              <FolderKanban className="w-4 h-4 text-[var(--clavion-ink-subtle)] shrink-0" />
+              <FolderKanban className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] shrink-0" />
               <span className="flex-1">Projects</span>
             </button>
           )}
@@ -412,69 +410,30 @@ export function Sidebar({
               onOpenMemory();
               onCloseMobile();
             }}
-            className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer text-left"
+            className="w-full flex items-center justify-between px-3 py-2 min-h-[36px] rounded-lg text-[13px] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer text-left"
           >
-            <span className="inline-flex items-center gap-3 min-w-0">
-              <Brain className="w-4 h-4 text-[var(--clavion-ink-subtle)] shrink-0" />
+            <span className="inline-flex items-center gap-2.5 min-w-0">
+              <Brain className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] shrink-0" />
               <span className="truncate">Saved notes</span>
             </span>
-            <span className="text-[11px] text-[var(--clavion-ink-subtle)] tabular-nums shrink-0">
-              {memoryCount}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              onOpenLiveStudio();
-              onCloseMobile();
-            }}
-            className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer text-left"
-          >
-            <span className="inline-flex items-center gap-3 min-w-0">
-              <Radio className="w-4 h-4 text-[var(--clavion-ink-subtle)] shrink-0" />
-              <span className="truncate">Live Voice &amp; Cam</span>
-            </span>
-            <span className="text-[10.5px] font-medium text-[var(--clavion-ink-subtle)] shrink-0">
-              Live
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              onOpenWorkbench('frontier');
-              onCloseMobile();
-            }}
-            className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer text-left"
-          >
-            <Sparkles className="w-4 h-4 text-[var(--clavion-accent-ink)] shrink-0" />
-            <span className="flex-1">Smart Assistant</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              onOpenWorkbench('plugins');
-              onCloseMobile();
-            }}
-            className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer text-left"
-          >
-            <Plug className="w-4 h-4 text-[var(--clavion-ink-subtle)] shrink-0" />
-            <span className="flex-1">Plugins</span>
+            {memoryCount > 0 && (
+              <span className="text-[11px] text-[var(--clavion-ink-subtle)] tabular-nums shrink-0">
+                {memoryCount}
+              </span>
+            )}
           </button>
         </div>
 
-        {/* Inline thread filter wired to searchQuery */}
-        {conversations.length > 0 && (
-          <div className="px-3 pt-2.5 pb-1">
-            <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] focus-within:border-[var(--clavion-accent)] transition-colors">
+        {/* Inline thread filter only shown when user has several chats */}
+        {conversations.length > 6 && (
+          <div className="px-3 pt-1 pb-1">
+            <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--clavion-surface-subtle)]/70 focus-within:bg-[var(--clavion-surface)] transition-colors">
               <Search className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] shrink-0" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search chats…"
+                placeholder="Filter chats…"
                 aria-label="Filter conversation history"
                 className="flex-1 min-w-0 bg-transparent text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none"
               />
@@ -492,17 +451,17 @@ export function Sidebar({
           </div>
         )}
 
-        <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-6">
+        <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-5">
           {loadingConversations ? (
             <SidebarSkeleton />
           ) : (
             <>
               {pinnedList.length > 0 && (
-                <div className="space-y-2">
-                  <div className="px-3 text-[11px] font-semibold uppercase tracking-wider text-[var(--clavion-ink-subtle)]">
+                <div className="space-y-1">
+                  <div className="px-3 pb-1 text-[11px] font-medium text-[var(--clavion-ink-subtle)]">
                     Pinned
                   </div>
-                  <div className="space-y-1.5">{pinnedList.map(renderConversationRow)}</div>
+                  <div className="space-y-0.5">{pinnedList.map(renderConversationRow)}</div>
                 </div>
               )}
 
@@ -510,15 +469,15 @@ export function Sidebar({
                 <div className="px-3 py-6 text-xs text-[var(--clavion-ink-subtle)] leading-relaxed">
                   {searchQuery
                     ? 'Nothing matched your search.'
-                    : 'Your past chats will show up here whenever you need them.'}
+                    : 'Your chats will appear here.'}
                 </div>
               ) : (
                 chronologicalGroups.map((group) => (
-                  <div key={group.label} className="space-y-2">
-                    <div className="px-3 text-[11px] font-semibold text-[var(--clavion-ink-subtle)]">
+                  <div key={group.label} className="space-y-1">
+                    <div className="px-3 pb-1 text-[11px] font-medium text-[var(--clavion-ink-subtle)]">
                       {group.label}
                     </div>
-                    <div className="space-y-1.5">{group.items.map(renderConversationRow)}</div>
+                    <div className="space-y-0.5">{group.items.map(renderConversationRow)}</div>
                   </div>
                 ))
               )}
@@ -526,46 +485,19 @@ export function Sidebar({
           )}
         </nav>
 
-        <div className="p-3.5 border-t border-[var(--clavion-border)] space-y-2.5">
-          <div className="grid grid-cols-2 gap-1.5">
+        <div className="p-3 border-t border-[var(--clavion-border)] space-y-1.5">
+          <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => {
-                onOpenWorkbench('deep_research');
+                onOpenLiveStudio();
                 onCloseMobile();
               }}
-              className="flex items-center gap-2 px-2.5 py-2 min-h-[38px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
-              aria-label="Open Clavion Tools Lab"
-              title="Research, summaries & decision help"
+              className="flex-1 flex items-center gap-2 px-2.5 min-h-[36px] rounded-lg text-xs text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
+              title="Live Voice & Camera"
             >
-              <FlaskConical className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-              <span className="truncate">Tools Lab</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                onOpenWorkbench('youtube');
-                onCloseMobile();
-              }}
-              className="flex items-center gap-2 px-2.5 py-2 min-h-[38px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
-              title="YouTube ideas, scripts & titles"
-            >
-              <Youtube className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-              <span className="truncate">YouTube</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                onOpenWorkbench('video_editor');
-                onCloseMobile();
-              }}
-              className="flex items-center gap-2 px-2.5 py-2 min-h-[38px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
-              title="Edit videos with clips, voiceover & effects"
-            >
-              <Film className="w-3.5 h-3.5 text-purple-500 shrink-0" />
-              <span className="truncate">Video Editor</span>
+              <Radio className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] shrink-0" />
+              <span className="truncate">Live Voice</span>
             </button>
 
             <button
@@ -574,8 +506,8 @@ export function Sidebar({
                 onOpenSettings();
                 onCloseMobile();
               }}
-              className="flex items-center gap-2 px-2.5 py-2 min-h-[38px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
-              title="Workspace theme, voice & custom instructions"
+              className="flex-1 flex items-center gap-2 px-2.5 min-h-[36px] rounded-lg text-xs text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
+              title="Settings, theme & voice"
             >
               <Settings className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] shrink-0" />
               <span className="truncate">Settings</span>
@@ -589,14 +521,14 @@ export function Sidebar({
                 onOpenAdmin();
                 onCloseMobile();
               }}
-              className="w-full flex items-center gap-2 px-3 py-2 min-h-[40px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
+              className="w-full flex items-center gap-2 px-3 min-h-[36px] rounded-lg text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
             >
               <Shield className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
-              <span className="truncate">Super Admin Console</span>
+              <span className="truncate">Admin Console</span>
             </button>
           )}
 
-          <div className="pt-2 border-t border-[var(--clavion-border)]">
+          <div className="pt-1.5 border-t border-[var(--clavion-border)]">
             {user ? (
               <div className="flex items-center justify-between gap-2.5 px-2 py-1">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -605,7 +537,7 @@ export function Sidebar({
                       src={user.photoURL}
                       alt={user.displayName || 'User avatar'}
                       referrerPolicy="no-referrer"
-                      className="w-7 h-7 rounded-lg object-cover border border-[var(--clavion-border)] shrink-0"
+                      className="w-7 h-7 rounded-lg object-cover shrink-0"
                     />
                   ) : (
                     <div className="w-7 h-7 rounded-lg bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)] flex items-center justify-center text-xs font-semibold shrink-0">
@@ -617,7 +549,7 @@ export function Sidebar({
                       {user.displayName || 'Signed in'}
                     </div>
                     <div className="text-[11px] text-[var(--clavion-ink-subtle)] truncate">
-                      Saved to account
+                      {user.email || 'Synced'}
                     </div>
                   </div>
                 </div>
@@ -636,10 +568,10 @@ export function Sidebar({
                 type="button"
                 onClick={onSignIn}
                 disabled={signingIn}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2 min-h-[38px] rounded-xl bg-[var(--clavion-ink)] text-[var(--clavion-bg)] text-xs font-medium hover:opacity-90 disabled:opacity-60 transition-opacity whitespace-nowrap cursor-pointer"
+                className="w-full flex items-center justify-center gap-2 px-3 min-h-[38px] rounded-xl bg-[var(--clavion-ink)] text-[var(--clavion-bg)] text-xs font-medium hover:opacity-90 disabled:opacity-60 transition-opacity whitespace-nowrap cursor-pointer"
               >
                 <LogIn className="w-3.5 h-3.5" />
-                <span>{signingIn ? 'Signing in…' : 'Sign in with Google'}</span>
+                <span>{signingIn ? 'Signing in…' : 'Sign in'}</span>
               </button>
             )}
           </div>

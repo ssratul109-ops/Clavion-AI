@@ -28,6 +28,36 @@ export const FREE_CLAVION_PLUGINS: ClavionPluginDefinition[] = [
     isDefaultEnabled: true,
   },
   {
+    id: 'adversarial_multi_ai_council',
+    name: '3-AI Adversarial Council & Synthesis',
+    category: 'apex',
+    tagline: 'Concurrently debates 3 distinct AI minds & audits contradictions',
+    description:
+      'Runs Primary Strategist (Gemini Helium), Adversarial Skeptic (Gemini 4 Hydrogen), and Open-Weights Lateral Thinker (Gemma 4 31B) in parallel with live web grounding, conflict matrix, and calibrated Decision audit.',
+    badge: '1-of-1 Engine',
+    directive:
+      'Multi-AI Adversarial Council Active: Surface hidden assumptions, failure modes, and verifiable trade-offs clearly.',
+    quickPrompt:
+      'Stress-test my SaaS or YouTube product strategy by surfacing hidden technical, financial, and retention blind spots.',
+    targetTab: 'autopilot',
+    isDefaultEnabled: true,
+  },
+  {
+    id: 'one_click_creation_factory',
+    name: '1-Click Complete Media Factory',
+    category: 'video',
+    tagline: 'One prompt -> Research, Script, Video Player, .SRT & MP3 Voiceover',
+    description:
+      'Executes live web grounding, full high-retention script, scene timeline, interactive HyperFrames HTML5 video composition, .srt subtitles, and real narrator MP3 synthesis in a single automated run.',
+    badge: 'All-in-One',
+    directive:
+      'One-Click Media Factory Active: Package ideas directly into scenes, timecodes, clean narrator script, and SEO metadata.',
+    quickPrompt:
+      'Turn my topic into a complete short film bundle with script, subtitles, voiceover narration, and visual cuts.',
+    targetTab: 'autopilot',
+    isDefaultEnabled: true,
+  },
+  {
     id: 'hyperframes_studio',
     name: 'HyperFrames Video Engine',
     category: 'video',

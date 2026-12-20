@@ -4,7 +4,9 @@ import { Modality, ThinkingLevel, Type } from '@google/genai';
 import type {
   ApexMetaRule,
   AttachmentPayload,
+  CouncilStreamEvent,
   DecisionAuditResult,
+  FactoryStreamEvent,
   FrontierStreamEvent,
   FrontierThinkingDepth,
   FrontierToolProfile,
@@ -18,6 +20,10 @@ import type {
   YouTubeChannelProfile,
   YouTubePromptType,
 } from '../../src/types/clavion.ts';
+import {
+  runAdversarialCouncilStream,
+  runOneClickFactoryStream,
+} from '../ai/autopilot.ts';
 import { runFrontierInteractionStream } from '../ai/frontier.ts';
 import {
   CLAVION_FALLBACK_MODELS,
@@ -3910,6 +3916,221 @@ router.post('/frontier/interact', async (req: Request, res: Response) => {
       endpoint: '/api/frontier/interact',
       model: modelUsed,
       mode: `frontier_${toolProfile}`,
+      status: clientClosed ? 'cancelled' : 'failed',
+      inputTokens: null,
+      outputTokens: null,
+      usageAvailable: false,
+      durationMs: Date.now() - startedAtMs,
+      errorCategory: clientClosed ? 'client_aborted' : `http_${formatted.status}`,
+      errorMessage: formatted.message,
+      cancelled: clientClosed,
+    });
+    if (!clientClosed) {
+      emit({ type: 'error', error: formatted.message });
+    }
+  } finally {
+    clearTimeout(timeoutHandle);
+    req.off('aborted', onDisconnect);
+    res.off('close', onDisconnect);
+    if (!clientClosed && !res.writableEnded) {
+      res.end();
+    }
+  }
+});
+
+// 13. 3-AI Adversarial Council & Synthesis Stream
+router.post('/autopilot/council/stream', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 15, 60_000)) {
+    res.status(429).json({ error: 'Too many multi-AI council requests. Please wait a moment.' });
+    return;
+  }
+
+  const body = (req.body ?? {}) as {
+    prompt?: unknown;
+    enableWebGrounding?: unknown;
+    languageHint?: unknown;
+  };
+  const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+  if (prompt.length < 4 || prompt.length > 16_000) {
+    res.status(400).json({ error: 'Please enter a challenge or question between 4 and 16,000 characters.' });
+    return;
+  }
+
+  const exec = await prepareAiExecution(req, CLAVION_MODELS.helium, 'autopilot_council');
+  if (!exec.allowed) {
+    res.status(exec.statusCode).json({ error: exec.error });
+    return;
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  const startedAtMs = Date.now();
+  const abortController = new AbortController();
+  const timeoutHandle = setTimeout(() => {
+    abortController.abort(new Error('Multi-AI council timed out after 180s'));
+  }, 180_000);
+
+  let clientClosed = false;
+  const onDisconnect = () => {
+    if (res.writableFinished) return;
+    clientClosed = true;
+    abortController.abort(new Error('Client disconnected'));
+  };
+  req.on('aborted', onDisconnect);
+  res.on('close', onDisconnect);
+
+  const emit = (event: CouncilStreamEvent) => {
+    if (clientClosed || res.writableEnded) return;
+    res.write(`data: ${JSON.stringify(event)}\n\n`);
+  };
+
+  let modelUsed: string = CLAVION_MODELS.helium;
+  try {
+    const result = await runAdversarialCouncilStream({
+      prompt,
+      enableWebGrounding: body.enableWebGrounding !== false,
+      languageHint: typeof body.languageHint === 'string' ? body.languageHint.trim().slice(0, 40) : undefined,
+      signal: abortController.signal,
+      onEvent: emit,
+    });
+    modelUsed = result.modelUsed;
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/autopilot/council/stream',
+      model: modelUsed,
+      mode: 'autopilot_council',
+      status: 'success',
+      inputTokens: result.inputTokens || null,
+      outputTokens: result.outputTokens || null,
+      usageAvailable: result.inputTokens > 0 || result.outputTokens > 0,
+      durationMs: Date.now() - startedAtMs,
+    });
+  } catch (error) {
+    const formatted = formatGeminiError(error);
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/autopilot/council/stream',
+      model: modelUsed,
+      mode: 'autopilot_council',
+      status: clientClosed ? 'cancelled' : 'failed',
+      inputTokens: null,
+      outputTokens: null,
+      usageAvailable: false,
+      durationMs: Date.now() - startedAtMs,
+      errorCategory: clientClosed ? 'client_aborted' : `http_${formatted.status}`,
+      errorMessage: formatted.message,
+      cancelled: clientClosed,
+    });
+    if (!clientClosed) {
+      emit({ type: 'error', error: formatted.message });
+    }
+  } finally {
+    clearTimeout(timeoutHandle);
+    req.off('aborted', onDisconnect);
+    res.off('close', onDisconnect);
+    if (!clientClosed && !res.writableEnded) {
+      res.end();
+    }
+  }
+});
+
+// 14. 1-Click Complete Creation Factory Stream (Research -> Script -> Video/SRT/MP3 -> Audit)
+router.post('/autopilot/factory/stream', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 12, 60_000)) {
+    res.status(429).json({ error: 'Too many creation factory requests. Please wait a moment.' });
+    return;
+  }
+
+  const body = (req.body ?? {}) as {
+    goal?: unknown;
+    language?: unknown;
+    aspectRatio?: unknown;
+    styleVibe?: unknown;
+    voiceName?: unknown;
+    generateVoiceover?: unknown;
+  };
+  const goal = typeof body.goal === 'string' ? body.goal.trim() : '';
+  if (goal.length < 4 || goal.length > 8_000) {
+    res.status(400).json({ error: 'Please describe your goal or video topic (4 to 8,000 characters).' });
+    return;
+  }
+
+  const exec = await prepareAiExecution(req, CLAVION_MODELS.helium, 'autopilot_factory');
+  if (!exec.allowed) {
+    res.status(exec.statusCode).json({ error: exec.error });
+    return;
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  const startedAtMs = Date.now();
+  const abortController = new AbortController();
+  const timeoutHandle = setTimeout(() => {
+    abortController.abort(new Error('One-click creation factory timed out after 240s'));
+  }, 240_000);
+
+  let clientClosed = false;
+  const onDisconnect = () => {
+    if (res.writableFinished) return;
+    clientClosed = true;
+    abortController.abort(new Error('Client disconnected'));
+  };
+  req.on('aborted', onDisconnect);
+  res.on('close', onDisconnect);
+
+  const emit = (event: FactoryStreamEvent) => {
+    if (clientClosed || res.writableEnded) return;
+    res.write(`data: ${JSON.stringify(event)}\n\n`);
+  };
+
+  let modelUsed: string = CLAVION_MODELS.helium;
+  try {
+    const result = await runOneClickFactoryStream({
+      goal,
+      language: typeof body.language === 'string' && body.language.trim() ? body.language.trim().slice(0, 40) : 'English',
+      aspectRatio: typeof body.aspectRatio === 'string' && body.aspectRatio.trim() ? body.aspectRatio.trim().slice(0, 40) : '9:16 (Shorts / Reels)',
+      styleVibe: typeof body.styleVibe === 'string' && body.styleVibe.trim() ? body.styleVibe.trim().slice(0, 80) : 'Cinematic & High Retention',
+      voiceName: typeof body.voiceName === 'string' && body.voiceName.trim() ? body.voiceName.trim().slice(0, 40) : 'Kore',
+      generateVoiceover: body.generateVoiceover !== false,
+      signal: abortController.signal,
+      onEvent: emit,
+      synthesizeVoiceover: (ttsOpts) => synthesizeSpeechScript(ttsOpts),
+    });
+    modelUsed = result.modelUsed;
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/autopilot/factory/stream',
+      model: modelUsed,
+      mode: 'autopilot_factory',
+      status: 'success',
+      inputTokens: result.inputTokens || null,
+      outputTokens: result.outputTokens || null,
+      usageAvailable: result.inputTokens > 0 || result.outputTokens > 0,
+      durationMs: Date.now() - startedAtMs,
+    });
+  } catch (error) {
+    const formatted = formatGeminiError(error);
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/autopilot/factory/stream',
+      model: modelUsed,
+      mode: 'autopilot_factory',
       status: clientClosed ? 'cancelled' : 'failed',
       inputTokens: null,
       outputTokens: null,

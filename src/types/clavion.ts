@@ -367,7 +367,8 @@ export interface ClavionPluginDefinition {
     | 'vision_ui'
     | 'structured'
     | 'decision'
-    | 'podcast';
+    | 'podcast'
+    | 'autopilot';
   recommendedTool?: ToolPreset;
   isDefaultEnabled: boolean;
 }
@@ -480,4 +481,82 @@ export interface EdgeHardwareCapabilities {
   timezone: string;
   locale: string;
 }
+
+export type CouncilSeatRole = 'architect' | 'skeptic' | 'lateral';
+
+export interface CouncilSeatOutput {
+  role: CouncilSeatRole;
+  title: string;
+  modelUsed: string;
+  stanceSummary: string;
+  content: string;
+  durationMs: number;
+  failed?: boolean;
+}
+
+export interface CouncilConflictItem {
+  topic: string;
+  agreements: string;
+  tensions: string;
+  resolution: string;
+}
+
+export interface CouncilStreamEvent {
+  type:
+    | 'stage'
+    | 'citations'
+    | 'seat_ready'
+    | 'synthesis_delta'
+    | 'conflicts'
+    | 'audit'
+    | 'done'
+    | 'error';
+  stage?: string;
+  citations?: CitationItem[];
+  seat?: CouncilSeatOutput;
+  text?: string;
+  conflicts?: CouncilConflictItem[];
+  audit?: DecisionAuditResult;
+  canvasHtml?: string;
+  modelUsed?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  error?: string;
+}
+
+export interface FactoryBundleResult {
+  title: string;
+  language: string;
+  aspectRatio: string;
+  styleVibe: string;
+  estimatedDuration: string;
+  hooks: Array<{ angle: string; line: string }>;
+  fullScriptMarkdown: string;
+  cleanVoiceoverScript: string;
+  srtSubtitles: string;
+  seo: {
+    titles: string[];
+    description: string;
+    tags: string[];
+    thumbnailPrompt: string;
+  };
+  videoProject: VideoEditingProject;
+  citations: CitationItem[];
+  audioBase64?: string;
+  audioMimeType?: string;
+  audioModelUsed?: string;
+  audit?: DecisionAuditResult;
+  modelUsed: string;
+}
+
+export interface FactoryStreamEvent {
+  type: 'stage' | 'citations' | 'blueprint' | 'media_ready' | 'audit' | 'done' | 'error';
+  stage?: string;
+  percent?: number;
+  citations?: CitationItem[];
+  bundle?: FactoryBundleResult;
+  audit?: DecisionAuditResult;
+  error?: string;
+}
+
 

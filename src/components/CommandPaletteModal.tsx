@@ -7,6 +7,7 @@ import {
   Film,
   FlaskConical,
   FolderKanban,
+  Layers,
   MessageSquare,
   Monitor,
   Palette,
@@ -173,6 +174,14 @@ export function CommandPaletteModal({
             },
           ]
         : []),
+      {
+        id: 'studio_autopilot',
+        section: 'Studios & Tools',
+        label: 'Open Multi-AI Council & Creation Factory',
+        hint: 'Run 3 AI minds together or build full script, video, SRT & MP3 in 1 click',
+        icon: <Layers className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
+        onExecute: () => onOpenWorkbench('autopilot'),
+      },
       {
         id: 'studio_frontier',
         section: 'Studios & Tools',

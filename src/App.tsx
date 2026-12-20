@@ -2230,13 +2230,9 @@ export default function App() {
       <div className="relative flex-1 flex flex-col min-w-0 min-h-0 clavion-ambient-backdrop">
         <HauntedWorldBackdrop dimmed={displayedMessages.length > 0} />
 
-        {/* Linear × Vercel Architectural Workspace Header */}
-        <header className="relative z-20 h-[56px] shrink-0 flex items-center justify-between gap-3 sm:gap-6 px-4 sm:px-6 border-b border-[var(--clavion-border)]">
-          <div
-            className="pointer-events-none absolute inset-0 -z-10 bg-[var(--clavion-rail)] backdrop-blur-xl"
-            aria-hidden="true"
-          />
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+        {/* Calm, minimalist workspace header */}
+        <header className="relative z-20 h-[56px] shrink-0 flex items-center justify-between gap-3 px-4 sm:px-6">
+          <div className="flex items-center gap-2.5 min-w-0">
             {!sidebarOpen && (
               <button
                 type="button"
@@ -2250,38 +2246,31 @@ export default function App() {
             <div className="flex items-center gap-2 min-w-0">
               {!sidebarOpen && (
                 <span className="hidden sm:inline-flex shrink-0">
-                  <ClavionLogo size={20} />
+                  <ClavionLogo size={18} />
                 </span>
               )}
-              <span className="font-display text-[13.5px] sm:text-[14.5px] font-semibold tracking-tight text-[var(--clavion-ink)] truncate">
-                {isTemporaryChat ? (
-                  'Temporary Chat'
-                ) : activeConversation ? (
-                  activeConversation.title
-                ) : activeProject ? (
-                  `${activeProject.name} · Clavion`
-                ) : (
-                  <>
-                    <span className="sm:hidden">Clavion</span>
-                    <span className="hidden sm:inline">Clavion AI</span>
-                  </>
-                )}
+              <span className="font-display text-[13.5px] font-medium tracking-tight text-[var(--clavion-ink-muted)] truncate">
+                {isTemporaryChat
+                  ? 'Temporary Chat'
+                  : activeConversation
+                    ? activeConversation.title
+                    : activeProject
+                      ? activeProject.name
+                      : 'Clavion'}
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => setCommandPaletteOpen(true)}
               data-testid="header-command-btn"
-              className="hidden sm:inline-flex items-center gap-2 px-2.5 min-h-[34px] rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface)]/80 hover:border-[var(--clavion-border-strong)] text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+              className="hidden sm:inline-flex items-center justify-center w-9 h-9 rounded-lg text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
               aria-label="Open Command Center and quick search"
-              title="Command Center & Quick Search (⌘K)"
+              title="Search & jump (⌘K)"
             >
-              <Search className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden lg:inline text-[11.5px] text-[var(--clavion-ink-subtle)]">Search</span>
-              <kbd className="clavion-kbd hidden lg:inline-flex">⌘K</kbd>
+              <Search className="w-4 h-4 shrink-0" />
             </button>
 
             <PWAInstallButton variant="header" />
@@ -2290,7 +2279,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setThemeMenuOpen((prev) => !prev)}
-                className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 min-h-[38px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                className="inline-flex items-center gap-1.5 px-2.5 min-h-[36px] rounded-lg text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
                 aria-label="Select color theme"
                 aria-haspopup="menu"
                 aria-expanded={themeMenuOpen}
@@ -2300,7 +2289,7 @@ export default function App() {
                   <Monitor className="w-3.5 h-3.5 text-[var(--clavion-ink-muted)] shrink-0" />
                 ) : (
                   <span
-                    className="w-2.5 h-2.5 rounded-sm border border-[var(--clavion-border-strong)] shrink-0"
+                    className="w-2.5 h-2.5 rounded-full border border-[var(--clavion-border-strong)] shrink-0"
                     style={{
                       backgroundColor:
                         THEME_MENU_OPTIONS.find((o) => o.id === themePref)?.swatch || '#FAF8F4',
@@ -2308,10 +2297,7 @@ export default function App() {
                     aria-hidden="true"
                   />
                 )}
-                <span className="hidden md:inline">
-                  {THEME_MENU_OPTIONS.find((o) => o.id === themePref)?.label || 'Theme'}
-                </span>
-                <ChevronDown className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] shrink-0" />
+                <ChevronDown className="w-3 h-3 text-[var(--clavion-ink-subtle)] shrink-0" />
               </button>
 
               {themeMenuOpen && (
@@ -2391,26 +2377,25 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShareModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[38px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 min-h-[36px] rounded-lg text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 aria-label="Share or export conversation"
                 title="Share / Export (.md or .html)"
               >
-                <Share2 className="w-3.5 h-3.5 text-[var(--clavion-ink-muted)]" />
+                <Share2 className="w-3.5 h-3.5" />
                 <span className="hidden md:inline">Share</span>
               </button>
             )}
 
-            <div className="h-4 w-px bg-[var(--clavion-border)] mx-0.5 sm:mx-1 hidden sm:block" aria-hidden="true" />
-
-            <button
-              type="button"
-              onClick={handleNewChat}
-              className="inline-flex items-center gap-1 sm:gap-1.5 px-3 sm:px-3.5 min-h-[34px] rounded-lg bg-[var(--clavion-ink)] text-[var(--clavion-bg)] hover:opacity-90 text-xs font-medium transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">New chat</span>
-              <span className="sm:hidden">New</span>
-            </button>
+            {displayedMessages.length > 0 && (
+              <button
+                type="button"
+                onClick={handleNewChat}
+                className="inline-flex items-center gap-1.5 px-3 min-h-[34px] rounded-lg bg-[var(--clavion-ink)] text-[var(--clavion-bg)] hover:opacity-90 text-xs font-medium transition-opacity whitespace-nowrap shrink-0 cursor-pointer ml-1"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">New</span>
+              </button>
+            )}
           </div>
         </header>
 
