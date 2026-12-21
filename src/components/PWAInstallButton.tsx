@@ -41,10 +41,12 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
     isInstalled,
     isIOS,
     isAndroid,
+    isChromeAndroid,
     isMobile,
     isInIframe,
     isWebView,
     isProtectedPreviewHost,
+    swReady,
     androidChromeIntentUrl,
     install,
   } = usePWAInstall();
@@ -63,12 +65,12 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
     return null;
   }
 
-  const handleAction = async () => {
-    if (isInstallable) {
+  const handleAction = async (preferredTab?: 'install' | 'apk') => {
+    if (preferredTab !== 'apk' && isInstallable) {
       const accepted = await install();
       if (accepted) return;
     }
-    setInitialModalTab(apkStatus.available ? 'apk' : 'install');
+    setInitialModalTab(preferredTab ?? 'install');
     setShowGuideModal(true);
   };
 
@@ -82,7 +84,7 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
   };
 
   if (variant === 'banner') {
-    const needsChromeBreakout = isAndroid && (isInIframe || isWebView) && !apkStatus.available;
+    const needsChromeBreakout = isAndroid && (isInIframe || isWebView) && !isInstallable;
     const shouldShowBanner =
       !isInstalled &&
       !bannerDismissed &&
@@ -106,39 +108,32 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
             </div>
             <div className="min-w-0">
               <div className="font-semibold text-[var(--clavion-ink)] truncate">
-                {apkStatus.available ? 'Download Clavion App (.APK)' : 'Clavion Phone App'}
+                {isInstallable
+                  ? 'Install Clavion App'
+                  : apkStatus.available
+                    ? 'Clavion Android App (.APK)'
+                    : 'Install Clavion on Phone'}
               </div>
               <div className="text-[11px] text-[var(--clavion-ink-muted)] truncate">
-                {apkStatus.available && isAndroid
-                  ? 'Tap Download APK to install directly on your phone'
-                  : isInstallable
-                    ? 'Tap Install for 1-click home screen app'
-                    : needsChromeBreakout
-                      ? 'Open in Chrome to install app'
+                {isInstallable
+                  ? 'Tap Install for 1-tap home screen app'
+                  : needsChromeBreakout
+                    ? 'Open in Chrome to install Clavion'
+                    : apkStatus.available && isAndroid
+                      ? 'Tap Download APK or install via Chrome'
                       : isIOS
                         ? 'Add to iPhone Home Screen'
-                        : apkStatus.available
-                          ? 'Download Android .APK or install web app'
-                          : 'Install Clavion as a standalone app'}
+                        : 'Get standalone Clavion phone app'}
               </div>
             </div>
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            {apkStatus.available && apkStatus.downloadUrl && isAndroid ? (
-              <a
-                href={apkStatus.downloadUrl}
-                download={apkStatus.fileName}
-                data-testid="banner-direct-apk-btn"
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl font-medium bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] transition-colors"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Download APK</span>
-              </a>
-            ) : isInstallable ? (
+            {isInstallable ? (
               <button
                 type="button"
-                onClick={() => void handleAction()}
+                onClick={() => void handleAction('install')}
+                data-testid="banner-install-app-btn"
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl font-medium bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] transition-colors cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
@@ -153,6 +148,16 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
                 <ExternalLink className="w-3.5 h-3.5" />
                 <span>Chrome</span>
               </a>
+            ) : apkStatus.available && apkStatus.downloadUrl && isAndroid ? (
+              <a
+                href={apkStatus.downloadUrl}
+                download={apkStatus.fileName}
+                data-testid="banner-direct-apk-btn"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl font-medium bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download APK</span>
+              </a>
             ) : isInIframe ? (
               <a
                 href={currentUrl}
@@ -166,11 +171,11 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
             ) : (
               <button
                 type="button"
-                onClick={() => void handleAction()}
+                onClick={() => void handleAction('install')}
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl font-medium bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] transition-colors cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>{apkStatus.available ? 'Get APK' : 'Get App'}</span>
+                <span>Install App</span>
               </button>
             )}
 
@@ -193,9 +198,11 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
             onInstallPwa={() => void install()}
             isIOS={isIOS}
             isAndroid={isAndroid}
+            isChromeAndroid={isChromeAndroid}
             isInIframe={isInIframe}
             isWebView={isWebView}
             isProtectedPreviewHost={isProtectedPreviewHost}
+            swReady={swReady}
             androidChromeIntentUrl={androidChromeIntentUrl}
             onClose={() => setShowGuideModal(false)}
           />
@@ -260,11 +267,11 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
             <button
               type="button"
               data-testid="settings-apk-hub-btn"
-              onClick={() => void handleAction()}
+              onClick={() => void handleAction('apk')}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] hover:border-[var(--clavion-accent)] text-[var(--clavion-ink)] whitespace-nowrap transition-colors cursor-pointer"
             >
               <Download className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
-              <span>Download APK</span>
+              <span>Android .APK</span>
             </button>
           )}
         </div>
@@ -277,9 +284,11 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
             onInstallPwa={() => void install()}
             isIOS={isIOS}
             isAndroid={isAndroid}
+            isChromeAndroid={isChromeAndroid}
             isInIframe={isInIframe}
             isWebView={isWebView}
             isProtectedPreviewHost={isProtectedPreviewHost}
+            swReady={swReady}
             androidChromeIntentUrl={androidChromeIntentUrl}
             onClose={() => setShowGuideModal(false)}
           />
@@ -294,7 +303,7 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
         type="button"
         onClick={() => void handleAction()}
         aria-label="Install Clavion mobile app or download Android APK"
-        title={apkStatus.available ? 'Download Clavion App (.APK) or Install' : isInstallable ? 'Install Clavion App' : 'Get Clavion App'}
+        title={isInstallable ? 'Install Clavion App' : apkStatus.available ? 'Download Clavion App (.APK) or Install' : 'Get Clavion App'}
         className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 min-h-[36px] sm:min-h-[38px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
           isInstallable || apkStatus.available
             ? 'border border-[var(--clavion-accent)] bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)]'
@@ -307,7 +316,7 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
           <Smartphone className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
         )}
         <span className={isInstallable || apkStatus.available || isMobile ? 'inline' : 'hidden md:inline'}>
-          {apkStatus.available ? 'Download App' : isInstallable ? 'Install' : 'Get App'}
+          {isInstallable ? 'Install' : apkStatus.available ? 'Download App' : 'Get App'}
         </span>
       </button>
 
@@ -319,9 +328,11 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
           onInstallPwa={() => void install()}
           isIOS={isIOS}
           isAndroid={isAndroid}
+          isChromeAndroid={isChromeAndroid}
           isInIframe={isInIframe}
           isWebView={isWebView}
           isProtectedPreviewHost={isProtectedPreviewHost}
+          swReady={swReady}
           androidChromeIntentUrl={androidChromeIntentUrl}
           onClose={() => setShowGuideModal(false)}
         />
@@ -337,9 +348,11 @@ function GuideModal({
   onInstallPwa,
   isIOS,
   isAndroid,
+  isChromeAndroid,
   isInIframe,
   isWebView,
   isProtectedPreviewHost,
+  swReady,
   androidChromeIntentUrl,
   onClose,
 }: {
@@ -349,9 +362,11 @@ function GuideModal({
   onInstallPwa: () => void;
   isIOS: boolean;
   isAndroid: boolean;
+  isChromeAndroid: boolean;
   isInIframe: boolean;
   isWebView: boolean;
   isProtectedPreviewHost: boolean;
+  swReady: boolean;
   androidChromeIntentUrl: string;
   onClose: () => void;
 }) {
@@ -526,11 +541,13 @@ function GuideModal({
               </button>
             )}
 
-            {(isInIframe || isWebView) && appUrl && (
+            {(isInIframe || isWebView || (isAndroid && !isChromeAndroid && !isInstallable)) && appUrl && (
               <div className="rounded-xl border border-[var(--clavion-accent)]/40 bg-[var(--clavion-accent-soft)] p-3 space-y-2">
                 <p className="text-xs text-[var(--clavion-ink)] leading-relaxed">
                   {isAndroid
-                    ? 'You are viewing inside an in-app browser or preview frame. Tap below to open directly in Google Chrome:'
+                    ? isInIframe || isWebView
+                      ? 'You are inside an in-app browser (WhatsApp / Messenger / Facebook), where app install is hidden. Tap below to open directly in Google Chrome:'
+                      : 'App install works best in Google Chrome on Android. Tap below to open this page in Chrome:'
                     : 'This preview is inside an embedded frame. Open directly in a browser tab to install:'}
                 </p>
                 <a
@@ -568,19 +585,40 @@ function GuideModal({
                 </li>
               </ol>
             ) : (
-              <ol className="space-y-2.5 text-xs text-[var(--clavion-ink-muted)] leading-relaxed list-decimal list-inside">
-                <li>
-                  Open this URL directly in{' '}
-                  <strong className="text-[var(--clavion-ink)]">{isAndroid ? 'Google Chrome' : 'Chrome or Edge'}</strong>.
-                </li>
-                <li>
-                  Tap browser menu (<strong className="text-[var(--clavion-ink)]">⋮</strong>) in the top right corner.
-                </li>
-                <li>
-                  Tap <strong className="text-[var(--clavion-ink)]">Add to home screen</strong> &rarr;{' '}
-                  <strong className="text-[var(--clavion-ink)]">Install</strong>.
-                </li>
-              </ol>
+              <div className="space-y-3">
+                <ol className="space-y-2.5 text-xs text-[var(--clavion-ink-muted)] leading-relaxed list-decimal list-inside">
+                  <li>
+                    Open in a regular (non-Incognito) tab in{' '}
+                    <strong className="text-[var(--clavion-ink)]">{isAndroid ? 'Google Chrome' : 'Chrome or Edge'}</strong>.
+                  </li>
+                  <li>
+                    Tap browser menu (<strong className="text-[var(--clavion-ink)]">⋮</strong>) in the top-right corner.
+                  </li>
+                  <li>
+                    Tap <strong className="text-[var(--clavion-ink)]">Install app</strong>{' '}
+                    <span className="text-[var(--clavion-ink-subtle)]">(or</span>{' '}
+                    <strong className="text-[var(--clavion-ink)]">Add to home screen</strong> &rarr;{' '}
+                    <strong className="text-[var(--clavion-ink)]">Install</strong>
+                    <span className="text-[var(--clavion-ink-subtle)]">)</span>.
+                  </li>
+                </ol>
+
+                {isAndroid && !isInstallable && (
+                  <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-2.5 text-[11px] text-[var(--clavion-ink-muted)] flex items-center justify-between gap-2">
+                    <span>
+                      {swReady
+                        ? 'App engine ready — if menu shows neither option, open in regular Chrome (not Incognito).'
+                        : 'Preparing offline app engine…'}
+                    </span>
+                    <a
+                      href={androidChromeIntentUrl}
+                      className="shrink-0 font-semibold text-[var(--clavion-accent-ink)] hover:underline"
+                    >
+                      Open Chrome
+                    </a>
+                  </div>
+                )}
+              </div>
             )}
 
             {apkStatus.available && apkStatus.downloadUrl && (

@@ -16,7 +16,8 @@ export interface ApkDistributionStatus {
 
 const PUBLIC_APK_DOWNLOAD_PATH = '/downloads/clavion-ai.apk';
 const MAX_APK_BYTES = 150 * 1024 * 1024;
-const MIN_APK_BYTES = 256;
+const MIN_APK_BYTES = 64 * 1024;
+const ANDROID_MANIFEST_SIGNATURE = Buffer.from('AndroidManifest.xml', 'utf8');
 
 function getUploadedApkFilePath(): string {
   const dbPath = getClavionDbPath();
@@ -77,6 +78,26 @@ export function getConfiguredExternalApkUrl(): string | null {
   return null;
 }
 
+function isValidLocalApkFile(filePath: string): { sizeBytes: number; updatedAt: string } | null {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile() || stat.size < MIN_APK_BYTES || stat.size > MAX_APK_BYTES) {
+      return null;
+    }
+    const buf = fs.readFileSync(filePath);
+    if (!validateApkBuffer(buf).ok) {
+      return null;
+    }
+    return {
+      sizeBytes: stat.size,
+      updatedAt: stat.mtime.toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function resolveLocalApkFilePath(): {
   filePath: string;
   source: 'uploaded' | 'bundled';
@@ -84,71 +105,26 @@ export function resolveLocalApkFilePath(): {
   updatedAt: string;
 } | null {
   const uploadedPath = getUploadedApkFilePath();
-  try {
-    if (fs.existsSync(uploadedPath)) {
-      const stat = fs.statSync(uploadedPath);
-      if (stat.isFile() && stat.size >= MIN_APK_BYTES) {
-        return {
-          filePath: uploadedPath,
-          source: 'uploaded',
-          sizeBytes: stat.size,
-          updatedAt: stat.mtime.toISOString(),
-        };
-      }
-    }
-  } catch {
-    // Ignore unreadable uploaded path
+  const validUploaded = isValidLocalApkFile(uploadedPath);
+  if (validUploaded) {
+    return {
+      filePath: uploadedPath,
+      source: 'uploaded',
+      sizeBytes: validUploaded.sizeBytes,
+      updatedAt: validUploaded.updatedAt,
+    };
   }
 
   for (const candidate of getBundledApkCandidates()) {
-    try {
-      if (fs.existsSync(candidate)) {
-        const stat = fs.statSync(candidate);
-        if (stat.isFile() && stat.size >= MIN_APK_BYTES) {
-          return {
-            filePath: candidate,
-            source: 'bundled',
-            sizeBytes: stat.size,
-            updatedAt: stat.mtime.toISOString(),
-          };
-        }
-      }
-    } catch {
-      // Ignore unreadable candidate path
+    const validBundled = isValidLocalApkFile(candidate);
+    if (validBundled) {
+      return {
+        filePath: candidate,
+        source: 'bundled',
+        sizeBytes: validBundled.sizeBytes,
+        updatedAt: validBundled.updatedAt,
+      };
     }
-  }
-
-  // Auto-generate default valid stub APK in public/downloads/clavion-ai.apk if missing
-  try {
-    const defaultBundled = path.resolve(process.cwd(), 'public/downloads/clavion-ai.apk');
-    if (!fs.existsSync(defaultBundled)) {
-      fs.mkdirSync(path.dirname(defaultBundled), { recursive: true });
-      const minimalZipStub = Buffer.from([
-        0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x08, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x63, 0x61,
-        0x74, 0x50, 0x4b, 0x01, 0x02, 0x14, 0x00, 0x14, 0x00, 0x08, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x63,
-        0x61, 0x74, 0x50, 0x4b, 0x05, 0x06, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x51, 0x00,
-        0x00, 0x00, 0x3b, 0x00, 0x00, 0x00, 0x00, 0x00
-      ]);
-      // Pad to exceed MIN_APK_BYTES (256 bytes)
-      const paddedStub = Buffer.concat([minimalZipStub, Buffer.alloc(300, 0x00)]);
-      fs.writeFileSync(defaultBundled, paddedStub);
-    }
-    if (fs.existsSync(defaultBundled)) {
-      const stat = fs.statSync(defaultBundled);
-      if (stat.isFile() && stat.size >= MIN_APK_BYTES) {
-        return {
-          filePath: defaultBundled,
-          source: 'bundled',
-          sizeBytes: stat.size,
-          updatedAt: stat.mtime.toISOString(),
-        };
-      }
-    }
-  } catch {
-    // Ignore auto-generation failure
   }
 
   return null;
@@ -194,18 +170,27 @@ export function getApkDistributionStatus(): ApkDistributionStatus {
 
 export function validateApkBuffer(buffer: Buffer): { ok: true } | { ok: false; error: string } {
   if (!Buffer.isBuffer(buffer) || buffer.length < MIN_APK_BYTES) {
-    return { ok: false, error: 'APK file is empty or too small to be a valid Android package.' };
+    return {
+      ok: false,
+      error: 'APK file is empty or too small (<64 KB) to be a real compiled Android package.',
+    };
   }
   if (buffer.length > MAX_APK_BYTES) {
     return { ok: false, error: 'APK file exceeds the 150 MB upload limit.' };
   }
-  // Android APKs are ZIP archives starting with PK\x03\x04
+  // Android APKs are ZIP archives starting with PK\x03\x04 and must contain AndroidManifest.xml
   const isZipHeader =
     buffer[0] === 0x50 && buffer[1] === 0x4b && buffer[2] === 0x03 && buffer[3] === 0x04;
   if (!isZipHeader) {
     return {
       ok: false,
       error: 'Invalid APK binary: file must be a signed Android .apk archive (ZIP PK header).',
+    };
+  }
+  if (!buffer.includes(ANDROID_MANIFEST_SIGNATURE)) {
+    return {
+      ok: false,
+      error: 'Invalid APK archive: missing AndroidManifest.xml entry inside package.',
     };
   }
   return { ok: true };

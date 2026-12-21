@@ -85,7 +85,7 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
     ]);
   });
 
-  app.get('/manifest.json', (_req: Request, res: Response) => {
+  const sendWebManifest = (_req: Request, res: Response) => {
     res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache');
     res.json({
@@ -110,28 +110,30 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
           name: 'New Chat',
           short_name: 'New Chat',
           url: '/',
-          icons: [{ src: '/pwa-192x192.png?v=3', sizes: '192x192', type: 'image/png' }],
+          icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
         },
         {
           name: 'Web Research',
           short_name: 'Research',
           url: '/?mode=research',
-          icons: [{ src: '/pwa-192x192.png?v=3', sizes: '192x192', type: 'image/png' }],
+          icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
         },
         {
           name: 'Live Voice Studio',
           short_name: 'Live Studio',
           url: '/?studio=1',
-          icons: [{ src: '/pwa-192x192.png?v=3', sizes: '192x192', type: 'image/png' }],
+          icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
         },
       ],
       icons: [
-        { src: '/pwa-192x192.png?v=3', sizes: '192x192', type: 'image/png', purpose: 'any' },
-        { src: '/pwa-512x512.png?v=3', sizes: '512x512', type: 'image/png', purpose: 'any' },
-        { src: '/pwa-maskable-512x512.png?v=3', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+        { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+        { src: '/pwa-maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
       ],
     });
-  });
+  };
+
+  app.get('/manifest.json', sendWebManifest);
 
   app.get('/downloads/clavion-ai.apk', handleApkDownloadRequest);
 
@@ -225,6 +227,7 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
         },
       }),
     );
+    app.get('/manifest.webmanifest', sendWebManifest);
     app.use((_req, res) => {
       const indexPath = path.join(distDir, 'index.html');
       if (fs.existsSync(indexPath)) {

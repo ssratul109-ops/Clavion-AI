@@ -610,15 +610,23 @@ describe('Clavion API Security & Input Validation Integration Tests', () => {
     assert.equal(isValidSafeApkUrl('http://127.0.0.1:8080/test.apk'), false);
     assert.equal(isValidSafeApkUrl('javascript:alert(1)'), false);
 
-    // Rejects non-APK/non-ZIP payloads
+    // Rejects non-APK/non-ZIP payloads and small fake ZIP stubs without AndroidManifest.xml
     const invalidCheck = validateApkBuffer(Buffer.from('not-an-apk-binary'));
     assert.equal(invalidCheck.ok, false);
+    const tinyStub = Buffer.alloc(512, 0);
+    tinyStub[0] = 0x50;
+    tinyStub[1] = 0x4b;
+    tinyStub[2] = 0x03;
+    tinyStub[3] = 0x04;
+    assert.equal(validateApkBuffer(tinyStub).ok, false);
 
-    // Public status endpoint works for all visitors
+    // Public status endpoint works for all visitors and does not serve broken stubs
     const statusRes = await fetch(`${baseUrl}/api/app/apk-status`);
     assert.equal(statusRes.status, 200);
-    const statusData = (await statusRes.json()) as { available: boolean; fileName: string };
+    const statusData = (await statusRes.json()) as { available: boolean; fileName: string; source: string };
     assert.equal(statusData.fileName, 'Clavion-AI.apk');
+    assert.equal(statusData.available, false);
+    assert.equal(statusData.source, 'none');
 
     // Admin upload/url endpoints enforce RBAC
     const unauthUpload = await fetch(`${baseUrl}/api/admin/apk/upload`, {
@@ -635,14 +643,15 @@ describe('Clavion API Security & Input Validation Integration Tests', () => {
     });
     assert.equal(unauthUrl.status, 401);
 
-    // Simulate owner uploading a valid ZIP/APK buffer and verify public download + cleanup
-    const fakeApk = Buffer.alloc(512, 0);
-    fakeApk[0] = 0x50; // P
-    fakeApk[1] = 0x4b; // K
-    fakeApk[2] = 0x03;
-    fakeApk[3] = 0x04;
+    // Simulate owner uploading a valid ZIP/APK buffer (>=64KB with AndroidManifest.xml) and verify streaming + cleanup
+    const validApk = Buffer.alloc(70 * 1024, 0);
+    validApk[0] = 0x50; // P
+    validApk[1] = 0x4b; // K
+    validApk[2] = 0x03;
+    validApk[3] = 0x04;
+    Buffer.from('AndroidManifest.xml', 'utf8').copy(validApk, 30);
     try {
-      const savedStatus = saveUploadedApkBuffer(fakeApk);
+      const savedStatus = saveUploadedApkBuffer(validApk);
       assert.equal(savedStatus.available, true);
       assert.equal(savedStatus.source, 'uploaded');
       assert.equal(savedStatus.downloadUrl, '/downloads/clavion-ai.apk');

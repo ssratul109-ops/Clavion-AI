@@ -9,6 +9,7 @@ declare global {
   interface Window {
     __clavionInstallPrompt?: BeforeInstallPromptEvent | null;
     __clavionAppInstalled?: boolean;
+    __clavionSwReady?: boolean;
   }
 }
 
@@ -38,9 +39,13 @@ export function usePWAInstall() {
   });
   const [isIOS, setIsIOS] = useState(false);
   const [isAndroid, setIsAndroid] = useState(false);
+  const [isChromeAndroid, setIsChromeAndroid] = useState(false);
   const [isInIframe, setIsInIframe] = useState(false);
   const [isWebView, setIsWebView] = useState(false);
   const [isProtectedPreviewHost, setIsProtectedPreviewHost] = useState(false);
+  const [swReady, setSwReady] = useState(() =>
+    typeof window !== 'undefined' ? Boolean(window.__clavionSwReady) : false,
+  );
 
   useEffect(() => {
     const checkStandalone = () =>
@@ -52,6 +57,9 @@ export function usePWAInstall() {
 
     if (window.__clavionInstallPrompt) {
       setDeferredPrompt(window.__clavionInstallPrompt);
+    }
+    if (window.__clavionSwReady) {
+      setSwReady(true);
     }
 
     try {
@@ -68,15 +76,35 @@ export function usePWAInstall() {
     const ios = /iphone|ipad|ipod/.test(ua) || touchMac;
     const android = /android/.test(ua);
     const webView =
-      /\bwv\b|fbav|fban|instagram|line\/|micromessenger|snapchat|gsa\/|bytedance|whatsapp/i.test(
+      /\bwv\b|fbav|fban|instagram|line\/|micromessenger|snapchat|gsa\/|bytedance|tiktok|whatsapp|telegram/i.test(
         ua,
       ) ||
       (ios && !/safari/i.test(ua) && /applewebkit/i.test(ua));
+    const chromeAndroid =
+      android &&
+      !webView &&
+      /chrome\//.test(ua) &&
+      !/edga|opr\/|samsungbrowser|ucbrowser|miuibrowser|duckduckgo/i.test(ua);
 
     setIsIOS(ios);
     setIsAndroid(android);
+    setIsChromeAndroid(chromeAndroid);
     setIsWebView(webView);
     setIsProtectedPreviewHost(/ais-(?:dev|pre)-.*\.run\.app$/i.test(window.location.hostname));
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker
+        .getRegistration()
+        .then((reg) => {
+          if (reg?.active || navigator.serviceWorker.controller) {
+            window.__clavionSwReady = true;
+            setSwReady(true);
+          }
+        })
+        .catch(() => {
+          // Ignore service worker lookup errors
+        });
+    }
 
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
@@ -89,6 +117,10 @@ export function usePWAInstall() {
       if (window.__clavionInstallPrompt) {
         setDeferredPrompt(window.__clavionInstallPrompt);
       }
+    };
+
+    const handleSwReady = () => {
+      setSwReady(true);
     };
 
     const handleAppInstalled = () => {
@@ -108,6 +140,7 @@ export function usePWAInstall() {
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
     window.addEventListener('clavion:install-ready', handleEarlyPromptReady);
+    window.addEventListener('clavion:sw-ready', handleSwReady);
     window.addEventListener('appinstalled', handleAppInstalled);
     window.addEventListener('clavion:app-installed', handleAppInstalled);
     mediaQuery.addEventListener('change', handleDisplayModeChange);
@@ -115,6 +148,7 @@ export function usePWAInstall() {
     return () => {
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('clavion:install-ready', handleEarlyPromptReady);
+      window.removeEventListener('clavion:sw-ready', handleSwReady);
       window.removeEventListener('appinstalled', handleAppInstalled);
       window.removeEventListener('clavion:app-installed', handleAppInstalled);
       mediaQuery.removeEventListener('change', handleDisplayModeChange);
@@ -151,10 +185,12 @@ export function usePWAInstall() {
     isInstalled,
     isIOS,
     isAndroid,
+    isChromeAndroid,
     isMobile: isIOS || isAndroid,
     isInIframe,
     isWebView,
     isProtectedPreviewHost,
+    swReady,
     androidChromeIntentUrl,
     install,
   };

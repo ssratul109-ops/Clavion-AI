@@ -12,7 +12,6 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        useCredentials: true,
         includeAssets: [
           'favicon.ico',
           'favicon.svg',
@@ -21,7 +20,6 @@ export default defineConfig(() => {
           'pwa-192x192.png',
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
-          'assets/aistudio/1778423399229_d4ce1609.png',
         ],
         manifest: {
           id: '/',
@@ -45,36 +43,36 @@ export default defineConfig(() => {
               name: 'New Chat',
               short_name: 'New Chat',
               url: '/',
-              icons: [{ src: '/pwa-192x192.png?v=3', sizes: '192x192', type: 'image/png' }],
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
             },
             {
               name: 'Web Research',
               short_name: 'Research',
               url: '/?mode=research',
-              icons: [{ src: '/pwa-192x192.png?v=3', sizes: '192x192', type: 'image/png' }],
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
             },
             {
               name: 'Live Voice Studio',
               short_name: 'Live Studio',
               url: '/?studio=1',
-              icons: [{ src: '/pwa-192x192.png?v=3', sizes: '192x192', type: 'image/png' }],
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
             },
           ],
           icons: [
             {
-              src: '/pwa-192x192.png?v=3',
+              src: '/pwa-192x192.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png?v=3',
+              src: '/pwa-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png?v=3',
+              src: '/pwa-maskable-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -83,9 +81,41 @@ export default defineConfig(() => {
         },
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          navigateFallbackDenylist: [/^\/api\//, /^\/vendor\//],
+          cleanupOutdatedCaches: true,
+          clientsClaim: true,
+          skipWaiting: true,
+          navigateFallback: '/index.html',
+          globPatterns: [
+            'index.html',
+            'manifest.webmanifest',
+            'pwa-*.png',
+            'apple-touch-icon.png',
+            'icon.svg',
+            'favicon.ico',
+            'favicon.svg',
+            'assets/index-*.{js,css}',
+            'assets/ui-vendor-*.js',
+            'assets/rolldown-runtime-*.js',
+            'assets/workbox-window*.js',
+            'assets/MarkdownRenderer-*.js',
+          ],
+          globIgnores: ['**/assets/aistudio/**', '**/downloads/**'],
+          navigateFallbackDenylist: [/^\/api\//, /^\/vendor\//, /^\/downloads\//, /^\/\.well-known\//],
           runtimeCaching: [
+            {
+              urlPattern: /\/assets\/.*\.(?:js|css)$/i,
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'clavion-lazy-chunks',
+                expiration: {
+                  maxEntries: 80,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
