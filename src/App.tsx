@@ -233,7 +233,9 @@ export default function App() {
   const [voiceName, setVoiceName] = useState(initialPrefs.voiceName);
 
   // Layout state
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
+  );
   const [memoryModalOpen, setMemoryModalOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [liveStudioOpen, setLiveStudioOpen] = useState(false);
@@ -572,13 +574,6 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [themeMenuOpen]);
-
-  // Collapse sidebar automatically on narrow screens initially
-  useEffect(() => {
-    if (window.innerWidth < 1024) {
-      setSidebarOpen(false);
-    }
-  }, []);
 
   // Power keyboard shortcuts:
   // Cmd/Ctrl + K: Command Center | Cmd/Ctrl + Shift + O: New Chat | Cmd/Ctrl + Shift + C: Copy latest reply | Esc: Stop stream

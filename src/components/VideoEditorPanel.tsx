@@ -300,8 +300,11 @@ export function VideoEditorPanel({
           videos: videos.map(({ name, durationSec }) => ({ name, durationSec })),
         }),
       });
-      const editData = await editRes.json();
-      if (!editRes.ok) {
+      const editData = (await editRes.json().catch(() => ({}))) as {
+        project?: VideoEditingProject;
+        error?: string;
+      };
+      if (!editRes.ok || !editData.project) {
         throw new Error(editData.error || 'Failed to plan AI video timeline.');
       }
       const nextProject: VideoEditingProject = editData.project;
@@ -475,7 +478,10 @@ export function VideoEditorPanel({
           vfxId: nextVfx || undefined,
         }),
       });
-      const data = await res.json();
+      const data = (await res.json().catch(() => ({}))) as {
+        hyperframesHtml?: string;
+        hyperframesStats?: VideoEditingProject['hyperframesStats'];
+      };
       if (res.ok && data.hyperframesHtml) {
         setProjectResult((prev) =>
           prev

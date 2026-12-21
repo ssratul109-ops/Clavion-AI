@@ -1688,6 +1688,7 @@ router.post('/structured', async (req: Request, res: Response) => {
 
 // 4. Dynamic Gemini Preset Voice Directory (liveAi.voices.list — full paginated catalog)
 let cachedVoices: { items: VoiceCatalogItem[]; languages: string[]; fetchedAt: number } | null = null;
+let inflightVoicesFetch: Promise<{ items: VoiceCatalogItem[]; languages: string[]; fetchedAt: number }> | null = null;
 
 const FALLBACK_SIGNATURE_VOICES: VoiceCatalogItem[] = [
   { id: 'kore', display_name: 'Kore', gender: 'female', language_code: 'en-US', accent: 'General American', persona: 'News & Podcast Host', description: 'Firm, direct, and authoritative studio voice.' },
@@ -1700,19 +1701,16 @@ const FALLBACK_SIGNATURE_VOICES: VoiceCatalogItem[] = [
   { id: 'orus', display_name: 'Orus', gender: 'male', language_code: 'en-US', accent: 'General American', persona: 'Firm Advisor', description: 'Crisp, grounded, and decisive.' },
 ];
 
-router.get('/audio/voices', async (req: Request, res: Response) => {
-  if (!checkRateLimit(req, 40, 60_000)) {
-    res.status(429).json({ error: 'Too many voice catalog requests.' });
-    return;
+async function loadVoicesCatalog(): Promise<{ items: VoiceCatalogItem[]; languages: string[]; fetchedAt: number }> {
+  const now = Date.now();
+  if (cachedVoices && now - cachedVoices.fetchedAt <= 30 * 60_000) {
+    return cachedVoices;
   }
-
-  const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
-  const gender = typeof req.query.gender === 'string' ? req.query.gender.trim().toLowerCase() : '';
-  const lang = typeof req.query.lang === 'string' ? req.query.lang.trim().toLowerCase() : '';
-
-  try {
-    const now = Date.now();
-    if (!cachedVoices || now - cachedVoices.fetchedAt > 30 * 60_000) {
+  if (inflightVoicesFetch) {
+    return inflightVoicesFetch;
+  }
+  inflightVoicesFetch = (async () => {
+    try {
       const liveAi = getLiveClient();
       const byId = new Map<string, VoiceCatalogItem>();
       let pageToken: string | undefined;
@@ -1758,14 +1756,41 @@ router.get('/audio/voices', async (req: Request, res: Response) => {
         new Set(sorted.map((v) => v.language_code).filter((c): c is string => Boolean(c))),
       ).sort((a, b) => a.localeCompare(b));
 
-      cachedVoices = {
+      const next = {
         items: sorted.length > 0 ? sorted : FALLBACK_SIGNATURE_VOICES,
         languages: languages.length > 0 ? languages : ['en-US'],
-        fetchedAt: now,
+        fetchedAt: Date.now(),
       };
+      cachedVoices = next;
+      return next;
+    } catch {
+      if (cachedVoices) return cachedVoices;
+      return {
+        items: FALLBACK_SIGNATURE_VOICES,
+        languages: ['en-US'],
+        fetchedAt: Date.now(),
+      };
+    } finally {
+      inflightVoicesFetch = null;
     }
+  })();
+  return inflightVoicesFetch;
+}
 
-    const filtered = cachedVoices.items.filter((v) => {
+router.get('/audio/voices', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 40, 60_000)) {
+    res.status(429).json({ error: 'Too many voice catalog requests.' });
+    return;
+  }
+
+  const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+  const gender = typeof req.query.gender === 'string' ? req.query.gender.trim().toLowerCase() : '';
+  const lang = typeof req.query.lang === 'string' ? req.query.lang.trim().toLowerCase() : '';
+
+  try {
+    const catalog = await loadVoicesCatalog();
+
+    const filtered = catalog.items.filter((v) => {
       if (gender && (v.gender || '').toLowerCase() !== gender) return false;
       if (lang === 'signature') {
         if (v.id.includes('-')) return false;
@@ -1782,8 +1807,8 @@ router.get('/audio/voices', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
     res.json({
       voices: filtered,
-      total: cachedVoices.items.length,
-      languages: cachedVoices.languages,
+      total: catalog.items.length,
+      languages: catalog.languages,
     });
   } catch (error) {
     const formatted = formatGeminiError(error);

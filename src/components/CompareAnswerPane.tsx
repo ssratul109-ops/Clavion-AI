@@ -114,21 +114,20 @@ export function CompareAnswerPane({
           if (!line) return;
           const raw = line.slice(5).trim();
           if (!raw) return;
+          let event: StreamEvent;
           try {
-            const event = JSON.parse(raw) as StreamEvent;
-            if (event.type === 'token' && event.text) {
-              accumulated += event.text;
-              setContent(accumulated);
-            } else if (event.type === 'done' && event.modelUsed) {
-              finalModel = event.modelUsed;
-              setResolvedModel(event.modelUsed);
-            } else if (event.type === 'error') {
-              throw new Error(event.error || 'Unable to generate second opinion.');
-            }
-          } catch (innerErr) {
-            if (innerErr instanceof Error && innerErr.message && !innerErr.message.includes('JSON')) {
-              throw innerErr;
-            }
+            event = JSON.parse(raw) as StreamEvent;
+          } catch {
+            return;
+          }
+          if (event.type === 'token' && event.text) {
+            accumulated += event.text;
+            setContent(accumulated);
+          } else if (event.type === 'done' && event.modelUsed) {
+            finalModel = event.modelUsed;
+            setResolvedModel(event.modelUsed);
+          } else if (event.type === 'error') {
+            throw new Error(event.error || 'Unable to generate second opinion.');
           }
         };
 

@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { authFetch } from '../lib/adminApi';
+import { fetchVoiceCatalogCached } from '../lib/voiceCatalog';
 import type {
   ArtifactItem,
   CitationItem,
@@ -353,29 +354,25 @@ export function WorkbenchModal({
     if (!open) return;
     let active = true;
     setVoicesLoading(true);
-    fetch('/api/audio/voices')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { voices?: VoiceCatalogItem[]; languages?: string[] } | null) => {
-        if (!active || !data?.voices || data.voices.length === 0) return;
-        setVoices(data.voices);
-        if (data.languages && data.languages.length > 0) {
-          setVoiceLanguages(data.languages);
+    void fetchVoiceCatalogCached()
+      .then((catalog) => {
+        if (!active || !catalog || catalog.voices.length === 0) return;
+        setVoices(catalog.voices);
+        if (catalog.languages.length > 0) {
+          setVoiceLanguages(catalog.languages);
         }
         setTtsVoice((prev) => {
-          const found = data.voices!.find((v) => v.id.toLowerCase() === prev.toLowerCase());
-          return found ? found.id : data.voices![0].id;
+          const found = catalog.voices.find((v) => v.id.toLowerCase() === prev.toLowerCase());
+          return found ? found.id : catalog.voices[0].id;
         });
         setPodHostVoice((prev) => {
-          const found = data.voices!.find((v) => v.id.toLowerCase() === prev.toLowerCase());
-          return found ? found.id : data.voices![0].id;
+          const found = catalog.voices.find((v) => v.id.toLowerCase() === prev.toLowerCase());
+          return found ? found.id : catalog.voices[0].id;
         });
         setPodCoHostVoice((prev) => {
-          const found = data.voices!.find((v) => v.id.toLowerCase() === prev.toLowerCase());
-          return found ? found.id : data.voices![0].id;
+          const found = catalog.voices.find((v) => v.id.toLowerCase() === prev.toLowerCase());
+          return found ? found.id : catalog.voices[0].id;
         });
-      })
-      .catch(() => {
-        // Keep fallback studio voices
       })
       .finally(() => {
         if (active) setVoicesLoading(false);
@@ -561,7 +558,7 @@ export function WorkbenchModal({
         if (!line.startsWith('data:')) return null;
         const jsonStr = line.slice(5).trim();
         if (!jsonStr) return null;
-        const evt = JSON.parse(jsonStr) as TtsStreamDone & {
+        let evt: TtsStreamDone & {
           type?: string;
           completed?: number;
           total?: number;
@@ -569,6 +566,11 @@ export function WorkbenchModal({
           stage?: string;
           error?: string;
         };
+        try {
+          evt = JSON.parse(jsonStr) as typeof evt;
+        } catch {
+          return null;
+        }
 
         if (evt.type === 'progress') {
           setTtsProgress({
@@ -1102,7 +1104,7 @@ export function WorkbenchModal({
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const downloadGeneratedVisualPng = () => {

@@ -1,106 +1,101 @@
-import { Check } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Check, ChevronRight } from 'lucide-react';
+import { useState } from 'react';
 
 interface ActivityTimelineProps {
   stages: string[];
   activeStage: string;
   hasStreamingText: boolean;
-  startedAtMs: number;
+  startedAtMs?: number;
 }
 
-export function SupernaturalThinkingSigil({ size = 16 }: { size?: number }) {
+/**
+ * Minimal, Claude-inspired breathing starburst glyph.
+ * Calm monochrome/accent tone with zero harsh red or noisy spinning rings.
+ */
+export function SupernaturalThinkingSigil({ size = 15 }: { size?: number }) {
   return (
     <svg
       width={size}
       height={size}
       viewBox="0 0 24 24"
       fill="none"
-      className="shrink-0"
+      className="shrink-0 clavion-thinking-glyph text-[var(--clavion-accent-ink)]"
       aria-hidden="true"
     >
-      <circle
-        cx="12"
-        cy="12"
-        r="10"
-        stroke="var(--clavion-accent)"
-        strokeOpacity="0.55"
-        strokeWidth="1.2"
-        strokeDasharray="6 4"
-        className="animate-clavion-orbit"
-      />
       <path
-        d="M12 4.5 L19.5 12 L12 19.5 L4.5 12 Z"
-        stroke="var(--clavion-accent-ink)"
-        strokeOpacity="0.65"
-        strokeWidth="1.1"
-        className="animate-clavion-orbit-reverse"
-      />
-      <circle
-        cx="12"
-        cy="12"
-        r="2.6"
-        fill="var(--clavion-crimson, var(--clavion-accent))"
-        className="animate-clavion-breathe"
+        d="M12 2.5V8.5M12 15.5V21.5M2.5 12H8.5M15.5 12H21.5M5.28 5.28L9.52 9.52M14.48 14.48L18.72 18.72M18.72 5.28L14.48 9.52M9.52 14.48L5.28 18.72"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
       />
     </svg>
   );
 }
 
+function formatCalmStageLabel(rawStage: string, hasStreamingText: boolean): string {
+  if (hasStreamingText) return 'Writing…';
+  const stage = (rawStage || '').trim();
+  if (!stage || stage === 'Understanding request') return 'Thinking…';
+  return stage.endsWith('…') || stage.endsWith('...') ? stage : `${stage}…`;
+}
+
+/**
+ * Unboxed, whisper-quiet Claude-style thinking indicator.
+ * Renders as a single calm shimmering line with optional subtle step disclosure.
+ */
 export function ActivityTimeline({
   stages,
   activeStage,
   hasStreamingText,
-  startedAtMs,
 }: ActivityTimelineProps) {
-  const [elapsedTenths, setElapsedTenths] = useState(0);
+  const [expanded, setExpanded] = useState(false);
 
-  useEffect(() => {
-    const update = () => {
-      setElapsedTenths(Math.max(0, Math.floor((Date.now() - startedAtMs) / 100)));
-    };
-    update();
-    const id = window.setInterval(update, 100);
-    return () => window.clearInterval(id);
-  }, [startedAtMs]);
-
-  const elapsedFormatted = `${(elapsedTenths / 10).toFixed(1)}s`;
-
-  // Only render stages actually emitted by the live request/SSE stream
   const displayStages = stages.length > 0 ? stages : activeStage ? [activeStage] : [];
-  if (displayStages.length === 0) return null;
+  const label = formatCalmStageLabel(activeStage || displayStages[displayStages.length - 1] || '', hasStreamingText);
+  const canExpand = displayStages.length > 1;
 
   return (
-    <div
-      className="clavion-glass-card rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3.5 py-2.5 space-y-2"
-      aria-live="polite"
-    >
-      <div className="flex items-center justify-between gap-3 text-xs">
-        <div className="flex items-center gap-2 text-[var(--clavion-ink)] font-medium min-w-0">
-          <SupernaturalThinkingSigil size={16} />
-          <span className="truncate">
-            {hasStreamingText ? 'Writing reply…' : activeStage || 'Thinking through it…'}
-          </span>
+    <div className="py-0.5 select-none" aria-live="polite">
+      {canExpand ? (
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          aria-expanded={expanded}
+          className="group/think inline-flex items-center gap-2 py-0.5 text-[13.5px] font-medium leading-snug text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] rounded-md"
+        >
+          <SupernaturalThinkingSigil size={14} />
+          <span className="clavion-thinking-text">{label}</span>
+          <ChevronRight
+            className={`w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] opacity-60 group-hover/think:opacity-100 transition-transform duration-150 ${
+              expanded ? 'rotate-90' : ''
+            }`}
+            aria-hidden="true"
+          />
+        </button>
+      ) : (
+        <div className="inline-flex items-center gap-2 py-0.5 text-[13.5px] font-medium leading-snug">
+          <SupernaturalThinkingSigil size={14} />
+          <span className="clavion-thinking-text">{label}</span>
         </div>
-        <span className="text-[11.5px] font-mono-code text-[var(--clavion-ink-subtle)] tabular-nums shrink-0">
-          {elapsedFormatted}
-        </span>
-      </div>
+      )}
 
-      {displayStages.length > 1 && (
-        <ul className="space-y-1 pt-1 border-t border-[var(--clavion-border)]">
+      {canExpand && expanded && (
+        <ul className="mt-2 ml-1.5 pl-3.5 border-l border-[var(--clavion-border)] space-y-1.5">
           {displayStages.map((step, index) => {
             const isCurrent = index === displayStages.length - 1 && !hasStreamingText;
             return (
               <li
                 key={`${step}_${index}`}
-                className="flex items-center gap-2 text-xs text-[var(--clavion-ink-muted)]"
+                className="flex items-center gap-2 text-[12.5px] leading-snug text-[var(--clavion-ink-subtle)]"
               >
                 {isCurrent ? (
-                  <SupernaturalThinkingSigil size={13} />
+                  <SupernaturalThinkingSigil size={11} />
                 ) : (
-                  <Check className="w-3 h-3 text-[var(--clavion-success)] shrink-0" />
+                  <Check className="w-3 h-3 text-[var(--clavion-ink-subtle)] opacity-70 shrink-0" />
                 )}
-                <span className={isCurrent ? 'text-[var(--clavion-ink)]' : ''}>{step}</span>
+                <span className={isCurrent ? 'text-[var(--clavion-ink-muted)]' : ''}>
+                  {step}
+                </span>
               </li>
             );
           })}

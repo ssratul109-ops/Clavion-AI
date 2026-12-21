@@ -1,6 +1,7 @@
 import { Check, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { IntelligenceMode, ThemePreference, VoiceCatalogItem } from '../types/clavion';
+import { fetchVoiceCatalogCached } from '../lib/voiceCatalog';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsModalProps {
@@ -44,15 +45,15 @@ interface ThemeCardOption {
 const THEME_PREVIEWS: ThemeCardOption[] = [
   {
     id: 'dark',
-    name: 'The Unknown',
-    subtitle: 'Midnight void & crimson',
-    bg: '#050507',
-    rail: '#0B0A10',
-    surface: '#12101C',
-    border: '#2B253B',
-    ink: '#E4E1E9',
-    muted: '#A9A3B8',
-    accent: '#7654B8',
+    name: 'Warm Dark',
+    subtitle: 'Charcoal studio & indigo',
+    bg: '#121214',
+    rail: '#141417',
+    surface: '#1A1A1E',
+    border: '#2B2B31',
+    ink: '#F4F2EE',
+    muted: '#ABA69E',
+    accent: '#737ADF',
   },
   {
     id: 'light',
@@ -85,6 +86,7 @@ export function SettingsModal({
   const [draftVoice, setDraftVoice] = useState(voiceName);
   const [voices, setVoices] = useState<VoiceCatalogItem[]>(FALLBACK_VOICES);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -93,22 +95,19 @@ export function SettingsModal({
       setDraftInstructions(customInstructions);
       setDraftMemoryEnabled(memoryEnabled);
       setDraftVoice(voiceName);
+      setSaveError(null);
 
       let active = true;
-      fetch('/api/audio/voices')
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data: { voices?: VoiceCatalogItem[] } | null) => {
-          if (active && data?.voices && data.voices.length > 0) {
-            setVoices(data.voices);
-            const matched = data.voices.find(
-              (v) => v.id.toLowerCase() === voiceName.toLowerCase(),
-            );
-            if (matched) setDraftVoice(matched.id);
-          }
-        })
-        .catch(() => {
-          // Keep core preset voices
+      void fetchVoiceCatalogCached().then((catalog) => {
+        if (!active || !catalog) return;
+        setVoices(catalog.voices);
+        setDraftVoice((current) => {
+          const matched = catalog.voices.find(
+            (v) => v.id.toLowerCase() === current.toLowerCase(),
+          );
+          return matched ? matched.id : current;
         });
+      });
       return () => {
         active = false;
       };
@@ -128,6 +127,7 @@ export function SettingsModal({
 
   const handleSubmit = async () => {
     setSaving(true);
+    setSaveError(null);
     try {
       await onSave({
         theme: draftTheme,
@@ -137,6 +137,8 @@ export function SettingsModal({
         voiceName: draftVoice,
       });
       onClose();
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Unable to save preferences right now.');
     } finally {
       setSaving(false);
     }
@@ -338,6 +340,12 @@ export function SettingsModal({
           </div>
 
           <PWAInstallButton variant="settings" />
+
+          {saveError && (
+            <div className="rounded-xl border border-[var(--clavion-error-border)] bg-[var(--clavion-error-bg)] px-3.5 py-2.5 text-xs text-[var(--clavion-error-ink)]">
+              {saveError}
+            </div>
+          )}
         </div>
 
         <div className="px-6 py-4 border-t border-[var(--clavion-border)] flex items-center justify-end gap-2">

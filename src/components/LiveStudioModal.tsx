@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { VoiceCatalogItem } from '../types/clavion';
+import { fetchVoiceCatalogCached } from '../lib/voiceCatalog';
 
 type StudioTab = 'voice' | 'translate' | 'transcribe';
 type LiveThinking = 'minimal' | 'low' | 'medium' | 'high';
@@ -136,6 +137,7 @@ export function LiveStudioModal({
   const camStreamRef = useRef<MediaStream | null>(null);
   const videoElRef = useRef<HTMLVideoElement | null>(null);
   const frameIntervalRef = useRef<number | null>(null);
+  const videoAssignTimerRef = useRef<number | null>(null);
   const nextStartTimeRef = useRef(0);
   const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
 
@@ -147,16 +149,11 @@ export function LiveStudioModal({
   useEffect(() => {
     if (!open) return;
     let active = true;
-    fetch('/api/audio/voices')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { voices?: VoiceCatalogItem[] } | null) => {
-        if (active && data?.voices && data.voices.length > 0) {
-          setVoices(data.voices);
-        }
-      })
-      .catch(() => {
-        // Keep fallback core voices
-      });
+    void fetchVoiceCatalogCached().then((catalog) => {
+      if (active && catalog && catalog.voices.length > 0) {
+        setVoices(catalog.voices);
+      }
+    });
     return () => {
       active = false;
     };
@@ -184,6 +181,10 @@ export function LiveStudioModal({
     setConnecting(false);
     setInteractionBusy(false);
 
+    if (videoAssignTimerRef.current) {
+      window.clearTimeout(videoAssignTimerRef.current);
+      videoAssignTimerRef.current = null;
+    }
     if (frameIntervalRef.current) {
       window.clearInterval(frameIntervalRef.current);
       frameIntervalRef.current = null;
@@ -312,6 +313,10 @@ export function LiveStudioModal({
   };
 
   const stopVisionStream = useCallback(() => {
+    if (videoAssignTimerRef.current) {
+      window.clearTimeout(videoAssignTimerRef.current);
+      videoAssignTimerRef.current = null;
+    }
     if (frameIntervalRef.current) {
       window.clearInterval(frameIntervalRef.current);
       frameIntervalRef.current = null;
@@ -353,8 +358,9 @@ export function LiveStudioModal({
       camStreamRef.current = stream;
       setVisionMode(nextMode);
 
-      window.setTimeout(() => {
-        if (videoElRef.current) {
+      videoAssignTimerRef.current = window.setTimeout(() => {
+        videoAssignTimerRef.current = null;
+        if (videoElRef.current && camStreamRef.current === stream) {
           videoElRef.current.srcObject = stream;
         }
       }, 40);
@@ -404,10 +410,30 @@ export function LiveStudioModal({
       });
       micStreamRef.current = micStream;
 
-      const inputCtx = new AudioContext({ sampleRate: 16000 });
+      const AudioCtxCtor =
+        window.AudioContext ||
+        (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtxCtor) {
+        throw new Error('AudioContext is not supported in this browser.');
+      }
+      const createSafeAudioCtx = (sampleRate: number): AudioContext => {
+        try {
+          return new AudioCtxCtor({ sampleRate });
+        } catch {
+          return new AudioCtxCtor();
+        }
+      };
+
+      const inputCtx = createSafeAudioCtx(16000);
+      if (inputCtx.state === 'suspended') {
+        void inputCtx.resume().catch(() => {});
+      }
       inputCtxRef.current = inputCtx;
       if (tab !== 'transcribe') {
-        const outputCtx = new AudioContext({ sampleRate: 24000 });
+        const outputCtx = createSafeAudioCtx(24000);
+        if (outputCtx.state === 'suspended') {
+          void outputCtx.resume().catch(() => {});
+        }
         outputCtxRef.current = outputCtx;
         nextStartTimeRef.current = outputCtx.currentTime;
       }

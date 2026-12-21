@@ -25,7 +25,7 @@ function applyInitialThemeBeforeRender() {
 
 applyInitialThemeBeforeRender();
 
-if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+if (import.meta.env.PROD && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
   const hadController = Boolean(navigator.serviceWorker.controller);
   let refreshingForUpdate = false;
   let pendingUpdateReload = false;
@@ -58,38 +58,38 @@ if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
         .catch(() => undefined);
     }
   });
-}
 
-registerSW({
-  immediate: true,
-  onRegisteredSW(_swUrl, registration) {
-    if (registration) {
+  const markSwReadyIfActive = (registration?: ServiceWorkerRegistration) => {
+    if (registration?.active || navigator.serviceWorker.controller) {
       (window as Window & { __clavionSwReady?: boolean }).__clavionSwReady = true;
       window.dispatchEvent(new CustomEvent('clavion:sw-ready'));
-      registration.update().catch(() => undefined);
     }
-  },
-  onRegisterError() {
-    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  };
+
+  registerSW({
+    immediate: true,
+    onRegisteredSW(_swUrl, registration) {
+      if (registration) {
+        markSwReadyIfActive(registration);
+        registration.update().catch(() => undefined);
+      }
+    },
+    onRegisterError() {
       navigator.serviceWorker
         .register('/sw.js', { scope: '/' })
         .then((reg) => {
-          (window as Window & { __clavionSwReady?: boolean }).__clavionSwReady = true;
-          window.dispatchEvent(new CustomEvent('clavion:sw-ready'));
+          markSwReadyIfActive(reg);
           reg.update().catch(() => undefined);
         })
         .catch(() => {
           // Ignore registration errors in restricted contexts
         });
-    }
-  },
-});
+    },
+  });
 
-if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
   navigator.serviceWorker.ready
-    .then(() => {
-      (window as Window & { __clavionSwReady?: boolean }).__clavionSwReady = true;
-      window.dispatchEvent(new CustomEvent('clavion:sw-ready'));
+    .then((reg) => {
+      markSwReadyIfActive(reg);
     })
     .catch(() => {
       // Ignore in unsupported modes (e.g. private WebView)

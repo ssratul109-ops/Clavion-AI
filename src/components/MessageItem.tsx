@@ -37,7 +37,7 @@ import type {
   DecisionAuditResult,
   IntelligenceMode,
 } from '../types/clavion';
-import { ActivityTimeline, SupernaturalThinkingSigil } from './ActivityTimeline';
+import { ActivityTimeline } from './ActivityTimeline';
 import { ClavionLogo } from './ClavionLogo';
 import { CompareAnswerPane } from './CompareAnswerPane';
 import { authFetch } from '../lib/adminApi';
@@ -317,8 +317,10 @@ function MessageItemComponent({
     const a = document.createElement('a');
     a.href = url;
     a.download = `clavion-${message.id.slice(0, 12)}.md`;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleSaveEdit = () => {
@@ -730,26 +732,12 @@ function MessageItemComponent({
         </div>
 
         {isStreaming && !message.content && (
-          streamingStages.length <= 1 ? (
-            <div
-              className="inline-flex items-center gap-2.5 py-1 text-xs text-[var(--clavion-ink-muted)]"
-              aria-live="polite"
-            >
-              <SupernaturalThinkingSigil size={16} />
-              <span>
-                {streamingStage && streamingStage !== 'Understanding request'
-                  ? streamingStage
-                  : 'Thinking through it…'}
-              </span>
-            </div>
-          ) : (
-            <ActivityTimeline
-              stages={streamingStages}
-              activeStage={streamingStage}
-              hasStreamingText={Boolean(message.content)}
-              startedAtMs={streamingStartedAtMs || message.createdAtMs}
-            />
-          )
+          <ActivityTimeline
+            stages={streamingStages}
+            activeStage={streamingStage}
+            hasStreamingText={Boolean(message.content)}
+            startedAtMs={streamingStartedAtMs || message.createdAtMs}
+          />
         )}
 
         {message.toolSteps && message.toolSteps.length > 0 && (

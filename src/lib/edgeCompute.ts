@@ -136,6 +136,10 @@ function tryEvaluateLocalMath(input: string): number | null {
   if (!/^[0-9+\-*/().%\s^]+$/.test(cleaned)) return null;
   if (!/\d/.test(cleaned) || !/[+\-*/%^]/.test(cleaned)) return null;
   try {
+    const expCount = (cleaned.match(/\^|\*\*/g) || []).length;
+    if (expCount > 1) return null;
+    const hugeExp = /(?:\^|\*\*)\s*\(?\s*(\d+)/.exec(cleaned);
+    if (hugeExp && Number(hugeExp[1]) > 1000) return null;
     const jsExpr = cleaned.replace(/\^/g, '**');
     const fn = new Function(`"use strict"; return (${jsExpr});`);
     const val = fn();

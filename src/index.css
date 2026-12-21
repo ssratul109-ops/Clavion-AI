@@ -378,6 +378,52 @@
   animation: clavion-overlay-in 180ms ease-out both;
 }
 
+@keyframes clavion-shimmer-text {
+  0% {
+    background-position: 180% 50%;
+  }
+  100% {
+    background-position: -80% 50%;
+  }
+}
+
+.clavion-thinking-text {
+  color: var(--clavion-ink-muted);
+  background: linear-gradient(
+    95deg,
+    var(--clavion-ink-subtle) 0%,
+    var(--clavion-ink-subtle) 35%,
+    var(--clavion-ink) 50%,
+    var(--clavion-ink-subtle) 65%,
+    var(--clavion-ink-subtle) 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: clavion-shimmer-text 2.2s linear infinite;
+}
+
+@keyframes clavion-star-turn {
+  0% {
+    transform: rotate(0deg) scale(0.96);
+    opacity: 0.78;
+  }
+  50% {
+    transform: rotate(90deg) scale(1.04);
+    opacity: 1;
+  }
+  100% {
+    transform: rotate(180deg) scale(0.96);
+    opacity: 0.78;
+  }
+}
+
+.clavion-thinking-glyph {
+  animation: clavion-star-turn 3.2s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+  transform-origin: center;
+}
+
 /* Intelligence orbital animations */
 @keyframes clavion-spin-slow {
   from {

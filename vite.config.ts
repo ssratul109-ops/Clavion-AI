@@ -96,7 +96,6 @@ export default defineConfig(() => {
             'assets/index-*.{js,css}',
             'assets/ui-vendor-*.js',
             'assets/rolldown-runtime-*.js',
-            'assets/workbox-window*.js',
             'assets/MarkdownRenderer-*.js',
           ],
           globIgnores: ['**/assets/aistudio/**', '**/downloads/**'],
@@ -161,7 +160,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: false,
           type: 'classic',
         },
       }),

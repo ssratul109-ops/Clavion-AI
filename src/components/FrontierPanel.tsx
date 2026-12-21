@@ -426,8 +426,10 @@ export function FrontierPanel({
     const a = document.createElement('a');
     a.href = url;
     a.download = `clavion-frontier-${turn.id}.md`;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (

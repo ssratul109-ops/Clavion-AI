@@ -257,7 +257,7 @@ function ExportableTable({ children }: { children: ReactNode }) {
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     setDownloaded(true);
     setTimeout(() => setDownloaded(false), 1800);
   };

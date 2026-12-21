@@ -637,6 +637,10 @@ export function Composer({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const lastAppendIdRef = useRef<number>(0);
   const lastDropIdRef = useRef<number>(0);
+  const unmountedRef = useRef(false);
+  const processFilesRef = useRef<(files: FileList | File[] | null | undefined) => Promise<void>>(
+    async () => {},
+  );
 
   useEffect(() => {
     if (externalDropFiles && externalDropFiles.id !== lastDropIdRef.current) {
@@ -747,10 +751,22 @@ export function Composer({
   }, [text]);
 
   useEffect(() => {
+    unmountedRef.current = false;
     return () => {
-      if (timerRef.current) window.clearInterval(timerRef.current);
+      unmountedRef.current = true;
+      if (timerRef.current) {
+        window.clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-        mediaRecorderRef.current.stop();
+        mediaRecorderRef.current.onstop = () => {
+          mediaRecorderRef.current?.stream?.getTracks().forEach((track) => track.stop());
+        };
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // Ignore recorder stop errors on unmount
+        }
       }
     };
   }, []);
@@ -839,33 +855,19 @@ export function Composer({
       const pastedFiles = extractClipboardFiles(e.clipboardData);
       if (pastedFiles.length > 0) {
         e.preventDefault();
-        void processFiles(pastedFiles);
+        void processFilesRef.current(pastedFiles);
         textareaRef.current?.focus();
       }
     };
     window.addEventListener('paste', onWindowPaste);
     return () => window.removeEventListener('paste', onWindowPaste);
-  });
+  }, []);
 
   const processFiles = async (fileList: FileList | File[] | null | undefined) => {
     if (!fileList || fileList.length === 0) return;
     setAttachError(null);
-    const remainingSlots = 50 - attachments.length;
-    if (remainingSlots <= 0) {
-      setAttachError('Maximum 50 attachments per message.');
-      return;
-    }
-
     const allIncoming = Array.isArray(fileList) ? fileList : Array.from(fileList);
-    if (allIncoming.length > remainingSlots) {
-      setAttachError(`Attached first ${remainingSlots} file(s); maximum 50 per message.`);
-    }
-    const incomingFiles = allIncoming.slice(0, remainingSlots);
-
-    let runningBinaryBytes = attachments.reduce(
-      (sum, att) => sum + (att.dataBase64 ? att.size : 0),
-      0,
-    );
+    const incomingFiles = allIncoming.slice(0, 50);
 
     const added: AttachmentPayload[] = [];
     for (const file of incomingFiles) {
@@ -875,22 +877,56 @@ export function Composer({
       }
       try {
         const parsed = await readFileAsAttachment(file);
-        if (parsed.dataBase64) {
-          if (runningBinaryBytes + parsed.size > MAX_TOTAL_BINARY_BYTES) {
-            setAttachError('Total binary attachments exceed 250 MB limit for one message.');
-            continue;
-          }
-          runningBinaryBytes += parsed.size;
-        }
         added.push(parsed);
       } catch (err) {
         setAttachError(err instanceof Error ? err.message : 'Unable to attach file.');
       }
     }
-    if (added.length > 0) {
-      setAttachments((prev) => [...prev, ...added].slice(0, 50));
-    }
+    if (added.length === 0 || unmountedRef.current) return;
+
+    let pendingError: string | null = null;
+    setAttachments((prev) => {
+      if (prev.length >= 50) {
+        pendingError = 'Maximum 50 attachments per message.';
+        return prev;
+      }
+      let runningBinaryBytes = prev.reduce(
+        (sum, att) => sum + (att.dataBase64 ? att.size : 0),
+        0,
+      );
+      const accepted: AttachmentPayload[] = [];
+      let truncatedByCount = allIncoming.length > 50 - prev.length;
+      let truncatedByBytes = false;
+
+      for (const att of added) {
+        if (prev.length + accepted.length >= 50) {
+          truncatedByCount = true;
+          break;
+        }
+        if (att.dataBase64) {
+          if (runningBinaryBytes + att.size > MAX_TOTAL_BINARY_BYTES) {
+            truncatedByBytes = true;
+            continue;
+          }
+          runningBinaryBytes += att.size;
+        }
+        accepted.push(att);
+      }
+
+      if (truncatedByBytes) {
+        pendingError = 'Total binary attachments exceed 250 MB limit for one message.';
+      } else if (truncatedByCount) {
+        pendingError = 'Maximum 50 attachments per message.';
+      }
+      return accepted.length > 0 ? [...prev, ...accepted] : prev;
+    });
+    queueMicrotask(() => {
+      if (pendingError && !unmountedRef.current) {
+        setAttachError(pendingError);
+      }
+    });
   };
+  processFilesRef.current = processFiles;
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     void processFiles(e.target.files);
@@ -989,26 +1025,41 @@ export function Composer({
 
   const startRecording = async () => {
     setAttachError(null);
+    let stream: MediaStream | null = null;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm')
-        ? 'audio/webm'
-        : 'audio/mp4';
-      const recorder = new MediaRecorder(stream, { mimeType });
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+        setAttachError('Voice recording is not supported in this browser.');
+        return;
+      }
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferredMime =
+        ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find((candidate) => {
+          try {
+            return MediaRecorder.isTypeSupported(candidate);
+          } catch {
+            return false;
+          }
+        }) || '';
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
+      const effectiveMime = (recorder.mimeType || preferredMime || 'audio/webm').split(';')[0];
+      const activeStream = stream;
       chunksRef.current = [];
       recorder.ondataavailable = (ev) => {
         if (ev.data.size > 0) chunksRef.current.push(ev.data);
       };
       recorder.onstop = async () => {
-        stream.getTracks().forEach((track) => track.stop());
+        activeStream.getTracks().forEach((track) => track.stop());
         if (timerRef.current) {
           window.clearInterval(timerRef.current);
           timerRef.current = null;
         }
+        if (unmountedRef.current) return;
         setRecording(false);
         setRecordSeconds(0);
 
-        const blob = new Blob(chunksRef.current, { type: mimeType });
+        const blob = new Blob(chunksRef.current, { type: effectiveMime });
         if (blob.size < 200) return;
         setTranscribing(true);
         try {
@@ -1022,20 +1073,24 @@ export function Composer({
           const res = await authFetch('/api/audio/transcribe', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ audioBase64, mimeType }),
+            body: JSON.stringify({ audioBase64, mimeType: effectiveMime }),
           });
           const payload = (await res.json()) as { text?: string; error?: string };
           if (!res.ok) {
             throw new Error(payload.error || 'Transcription failed.');
           }
-          if (payload.text) {
+          if (payload.text && !unmountedRef.current) {
             setText((prev) => (prev ? `${prev.trimEnd()} ${payload.text}` : payload.text || ''));
             textareaRef.current?.focus();
           }
         } catch (err) {
-          setAttachError(err instanceof Error ? err.message : 'Voice transcription failed.');
+          if (!unmountedRef.current) {
+            setAttachError(err instanceof Error ? err.message : 'Voice transcription failed.');
+          }
         } finally {
-          setTranscribing(false);
+          if (!unmountedRef.current) {
+            setTranscribing(false);
+          }
         }
       };
 
@@ -1047,6 +1102,7 @@ export function Composer({
         setRecordSeconds((s) => s + 1);
       }, 1000);
     } catch {
+      stream?.getTracks().forEach((track) => track.stop());
       setAttachError('Microphone access was denied or is unavailable.');
     }
   };

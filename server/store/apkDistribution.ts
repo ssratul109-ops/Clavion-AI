@@ -78,21 +78,36 @@ export function getConfiguredExternalApkUrl(): string | null {
   return null;
 }
 
+const localApkValidationCache = new Map<
+  string,
+  { size: number; mtimeMs: number; valid: boolean; updatedAt: string }
+>();
+
 function isValidLocalApkFile(filePath: string): { sizeBytes: number; updatedAt: string } | null {
   try {
-    if (!fs.existsSync(filePath)) return null;
+    if (!fs.existsSync(filePath)) {
+      localApkValidationCache.delete(filePath);
+      return null;
+    }
     const stat = fs.statSync(filePath);
     if (!stat.isFile() || stat.size < MIN_APK_BYTES || stat.size > MAX_APK_BYTES) {
+      localApkValidationCache.delete(filePath);
       return null;
+    }
+    const cached = localApkValidationCache.get(filePath);
+    if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) {
+      return cached.valid ? { sizeBytes: cached.size, updatedAt: cached.updatedAt } : null;
     }
     const buf = fs.readFileSync(filePath);
-    if (!validateApkBuffer(buf).ok) {
-      return null;
-    }
-    return {
-      sizeBytes: stat.size,
-      updatedAt: stat.mtime.toISOString(),
-    };
+    const valid = validateApkBuffer(buf).ok;
+    const updatedAt = stat.mtime.toISOString();
+    localApkValidationCache.set(filePath, {
+      size: stat.size,
+      mtimeMs: stat.mtimeMs,
+      valid,
+      updatedAt,
+    });
+    return valid ? { sizeBytes: stat.size, updatedAt } : null;
   } catch {
     return null;
   }

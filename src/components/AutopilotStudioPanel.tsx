@@ -235,7 +235,12 @@ export function AutopilotStudioPanel({
         if (!trimmed.startsWith('data:')) return;
         const raw = trimmed.slice(5).trim();
         if (!raw) return;
-        const evt = JSON.parse(raw) as CouncilStreamEvent;
+        let evt: CouncilStreamEvent;
+        try {
+          evt = JSON.parse(raw) as CouncilStreamEvent;
+        } catch {
+          return;
+        }
 
         if (evt.type === 'stage' && evt.stage) {
           setCouncilStage(evt.stage);
@@ -339,7 +344,12 @@ export function AutopilotStudioPanel({
         if (!trimmed.startsWith('data:')) return;
         const raw = trimmed.slice(5).trim();
         if (!raw) return;
-        const evt = JSON.parse(raw) as FactoryStreamEvent;
+        let evt: FactoryStreamEvent;
+        try {
+          evt = JSON.parse(raw) as FactoryStreamEvent;
+        } catch {
+          return;
+        }
 
         if (evt.type === 'stage') {
           if (evt.stage) setFactoryStage(evt.stage);
@@ -350,7 +360,7 @@ export function AutopilotStudioPanel({
           setFactoryBundle(evt.bundle);
           setFactoryPercent(100);
           setFactoryStage('Bundle ready');
-          if (evt.bundle.audioBase64 && evt.bundle.audioMimeType) {
+          if (!controller.signal.aborted && evt.bundle.audioBase64 && evt.bundle.audioMimeType) {
             setFactoryAudioUrl(
               createAudioBlobUrlFromBase64(evt.bundle.audioBase64, evt.bundle.audioMimeType),
             );

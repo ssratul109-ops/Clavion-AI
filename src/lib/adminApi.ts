@@ -68,7 +68,7 @@ export async function downloadAuthorizedFile(url: string, filename: string): Pro
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  URL.revokeObjectURL(objectUrl);
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }
 
 export async function syncUserSession(): Promise<{
