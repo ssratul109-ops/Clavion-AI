@@ -166,7 +166,7 @@ export async function indexFileIntoProjectNotebook(
       throw new Error(errData.error || `Failed to index PDF (${res.status})`);
     }
 
-    const parsed = (await res.json()) as {
+    const parsed = (await res.json().catch(() => ({}))) as {
       pages?: Array<{ page: number; text: string }>;
       pageCount?: number;
     };
@@ -268,7 +268,7 @@ export async function indexAttachmentPayloadIntoProjectNotebook(
       }),
     });
     if (!res.ok) return null;
-    const parsed = (await res.json()) as {
+    const parsed = (await res.json().catch(() => ({}))) as {
       pages?: Array<{ page: number; text: string }>;
       pageCount?: number;
     };

@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { getClavionDbPath, listSystemConfiguration } from './biStore.ts';
@@ -40,17 +41,29 @@ export function isValidSafeApkUrl(rawUrl: string): boolean {
   if (!trimmed || trimmed.length > 2000) return false;
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
-    const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    const isIpv6Private =
+      host.includes(':') &&
+      (host === '::1' ||
+        host === '::' ||
+        host.startsWith('fc') ||
+        host.startsWith('fd') ||
+        host.startsWith('fe80:') ||
+        host.startsWith('::ffff:'));
     if (
+      !host ||
       host === 'localhost' ||
+      host.endsWith('.localhost') ||
       host === '127.0.0.1' ||
       host === '0.0.0.0' ||
-      host === '::1' ||
+      isIpv6Private ||
       host.startsWith('10.') ||
       host.startsWith('192.168.') ||
+      /^127\./.test(host) ||
       /^169\.254\./.test(host) ||
-      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+      /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host)
     ) {
       return false;
     }
@@ -218,9 +231,19 @@ export function saveUploadedApkBuffer(buffer: Buffer): ApkDistributionStatus {
   }
   const targetPath = getUploadedApkFilePath();
   fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-  const tmpPath = `${targetPath}.tmp`;
-  fs.writeFileSync(tmpPath, buffer);
-  fs.renameSync(tmpPath, targetPath);
+  const tmpPath = `${targetPath}.${crypto.randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, buffer);
+    fs.renameSync(tmpPath, targetPath);
+    localApkValidationCache.delete(targetPath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // Ignore temp cleanup errors
+    }
+    throw err;
+  }
   return getApkDistributionStatus();
 }
 
@@ -229,5 +252,6 @@ export function removeUploadedApkFile(): ApkDistributionStatus {
   if (fs.existsSync(targetPath)) {
     fs.unlinkSync(targetPath);
   }
+  localApkValidationCache.delete(targetPath);
   return getApkDistributionStatus();
 }

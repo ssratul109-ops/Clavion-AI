@@ -123,7 +123,7 @@ export function ApexCorePanel({
     try {
       const res = await authFetch('/api/apex/health');
       if (res.ok) {
-        const data = (await res.json()) as {
+        const data = (await res.json().catch(() => ({}))) as {
           circuits?: ApexModelCircuitState[];
           overallStatus?: 'optimal' | 'self_healing' | 'degraded';
         };
@@ -156,7 +156,7 @@ export function ApexCorePanel({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ problem: dagProblem.trim() }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Next-Gen DAG solver failed.');
       setDagResult(data);
     } catch (err) {
@@ -179,7 +179,7 @@ export function ApexCorePanel({
           difficulty: synDifficulty,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Synthetic dataset synthesis failed.');
       setSynSamples(data.samples || []);
     } catch (err) {
@@ -228,7 +228,7 @@ export function ApexCorePanel({
           memories: memories.map((m) => ({ content: m.content, category: m.category })),
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Vector search failed.');
       setMemHits(data.hits || []);
     } catch (err) {
@@ -248,7 +248,7 @@ export function ApexCorePanel({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ recentTurns, activeYoutubeContext }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Predictive synthesis failed.');
       setPredResult(data);
     } catch (err) {
@@ -267,7 +267,7 @@ export function ApexCorePanel({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ input: safetyInput.trim(), deepCheck: true }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Safety audit failed.');
       setSafetyReport(data);
     } catch (err) {
@@ -281,7 +281,7 @@ export function ApexCorePanel({
     setHealing(true);
     try {
       const res = await authFetch('/api/apex/heal', { method: 'POST' });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Failed to reset circuits.');
       if (data.snapshot) {
         setCircuits(data.snapshot.circuits || []);
@@ -307,7 +307,7 @@ export function ApexCorePanel({
           feedbackNote: metaFeedback.trim(),
         }),
       });
-      const data = (await res.json()) as {
+      const data = (await res.json().catch(() => ({}))) as {
         lesson?: string;
         category?: ApexMetaRule['category'];
         confidence?: number;

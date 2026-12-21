@@ -307,7 +307,6 @@ export function AutopilotStudioPanel({
     setFactoryCitations([]);
     setFactoryBundle(null);
     if (factoryAudioUrl) {
-      URL.revokeObjectURL(factoryAudioUrl);
       setFactoryAudioUrl(null);
     }
 
@@ -587,7 +586,7 @@ export function AutopilotStudioPanel({
                   <button
                     type="button"
                     onClick={() => {
-                      void navigator.clipboard.writeText(councilVerdict);
+                      void navigator.clipboard.writeText(councilVerdict).catch(() => {});
                       setCouncilCopied(true);
                       window.setTimeout(() => setCouncilCopied(false), 1800);
                     }}
@@ -1039,7 +1038,7 @@ export function AutopilotStudioPanel({
                   <button
                     type="button"
                     onClick={() => {
-                      void navigator.clipboard.writeText(factoryBundle.fullScriptMarkdown);
+                      void navigator.clipboard.writeText(factoryBundle.fullScriptMarkdown).catch(() => {});
                       setFactoryCopiedScript(true);
                       window.setTimeout(() => setFactoryCopiedScript(false), 1800);
                     }}

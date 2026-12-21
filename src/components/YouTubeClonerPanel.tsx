@@ -92,7 +92,7 @@ export function YouTubeClonerPanel({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const copyText = (key: string, value: string) => {
-    void navigator.clipboard.writeText(value);
+    void navigator.clipboard.writeText(value).catch(() => {});
     setCopiedKey(key);
     setTimeout(() => {
       setCopiedKey((prev) => (prev === key ? null : prev));
@@ -109,7 +109,7 @@ export function YouTubeClonerPanel({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ channelUrl: channelInput.trim() }),
       });
-      const data = (await res.json()) as {
+      const data = (await res.json().catch(() => ({}))) as {
         profile?: YouTubeChannelProfile;
         error?: string;
       };
@@ -157,7 +157,7 @@ export function YouTubeClonerPanel({
           customDemand: customDemand.trim(),
         }),
       });
-      const data = (await res.json()) as {
+      const data = (await res.json().catch(() => ({}))) as {
         production?: YouTubeProductionPackage;
         error?: string;
       };

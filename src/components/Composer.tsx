@@ -719,7 +719,7 @@ export function Composer({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt: trimmed, mode }),
       });
-      const data = (await res.json()) as { enhancedPrompt?: string; error?: string };
+      const data = (await res.json().catch(() => ({}))) as { enhancedPrompt?: string; error?: string };
       if (!res.ok || !data.enhancedPrompt) {
         throw new Error(data.error || 'Unable to enhance prompt.');
       }
@@ -1075,7 +1075,7 @@ export function Composer({
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ audioBase64, mimeType: effectiveMime }),
           });
-          const payload = (await res.json()) as { text?: string; error?: string };
+          const payload = (await res.json().catch(() => ({}))) as { text?: string; error?: string };
           if (!res.ok) {
             throw new Error(payload.error || 'Transcription failed.');
           }

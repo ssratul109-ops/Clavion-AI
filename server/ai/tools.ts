@@ -873,17 +873,35 @@ export async function inspectChannelOrBusiness(rawUrl: string): Promise<{
             const oe = (await oeRes.json()) as { title?: string; author_name?: string; author_url?: string };
             oembedInfo = oe;
             if (!channelId && oe.author_url) {
-              const chHtmlRes = await fetch(oe.author_url, {
-                signal: AbortSignal.timeout(5000),
-                headers: { 'User-Agent': 'Mozilla/5.0' },
-              });
-              if (chHtmlRes.ok) {
-                const chHtml = (await chHtmlRes.text()).slice(0, 600_000);
-                const m =
-                  chHtml.match(/"externalId":"(UC[a-zA-Z0-9_-]{18,})"/) ||
-                  chHtml.match(/"channelId":"(UC[a-zA-Z0-9_-]{18,})"/) ||
-                  chHtml.match(/channel_id=(UC[a-zA-Z0-9_-]{18,})/);
-                if (m) channelId = m[1];
+              let safeAuthorUrl: string | null = null;
+              try {
+                const authorParsed = new URL(oe.author_url);
+                const authorHost = authorParsed.hostname.toLowerCase();
+                if (
+                  (authorParsed.protocol === 'https:' || authorParsed.protocol === 'http:') &&
+                  (authorHost === 'www.youtube.com' ||
+                    authorHost === 'youtube.com' ||
+                    authorHost === 'm.youtube.com')
+                ) {
+                  safeAuthorUrl = authorParsed.toString();
+                }
+              } catch {
+                safeAuthorUrl = null;
+              }
+              if (safeAuthorUrl) {
+                const chHtmlRes = await fetch(safeAuthorUrl, {
+                  signal: AbortSignal.timeout(5000),
+                  redirect: 'manual',
+                  headers: { 'User-Agent': 'Mozilla/5.0' },
+                });
+                if (chHtmlRes.ok) {
+                  const chHtml = (await chHtmlRes.text()).slice(0, 600_000);
+                  const m =
+                    chHtml.match(/"externalId":"(UC[a-zA-Z0-9_-]{18,})"/) ||
+                    chHtml.match(/"channelId":"(UC[a-zA-Z0-9_-]{18,})"/) ||
+                    chHtml.match(/channel_id=(UC[a-zA-Z0-9_-]{18,})/);
+                  if (m) channelId = m[1];
+                }
               }
             }
           }

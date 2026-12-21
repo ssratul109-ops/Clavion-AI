@@ -382,7 +382,11 @@ export function LiveStudioModal({
         const dataUrl = canvas.toDataURL('image/jpeg', nextMode === 'screen' ? 0.78 : 0.72);
         const base64 = dataUrl.split(',')[1];
         if (base64) {
-          ws.send(JSON.stringify({ video: base64 }));
+          try {
+            ws.send(JSON.stringify({ video: base64 }));
+          } catch {
+            // Socket closed concurrently before frame flush
+          }
         }
       }, 1000);
     } catch {

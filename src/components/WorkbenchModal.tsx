@@ -447,7 +447,7 @@ export function WorkbenchModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ input: structInput, preset: structPreset }),
       });
-      const data = (await res.json()) as { data?: Record<string, unknown>; error?: string };
+      const data = (await res.json().catch(() => ({}))) as { data?: Record<string, unknown>; error?: string };
       if (!res.ok || !data.data) {
         throw new Error(data.error || 'Structured extraction failed.');
       }
@@ -485,7 +485,7 @@ export function WorkbenchModal({
           rubric,
         }),
       });
-      const data = (await res.json()) as { answer?: Record<string, unknown>; error?: string };
+      const data = (await res.json().catch(() => ({}))) as { answer?: Record<string, unknown>; error?: string };
       if (!res.ok || !data.answer) {
         throw new Error(data.error || 'Decision evaluation failed.');
       }
@@ -651,7 +651,7 @@ export function WorkbenchModal({
           format: 'mp3',
         }),
       });
-      const data = (await res.json()) as {
+      const data = (await res.json().catch(() => ({}))) as {
         audioBase64?: string;
         mimeType?: string;
         format?: 'mp3' | 'wav';
@@ -953,7 +953,7 @@ export function WorkbenchModal({
           aspect: visualAspect,
         }),
       });
-      const data = (await res.json()) as { svg?: string; modelUsed?: string; error?: string };
+      const data = (await res.json().catch(() => ({}))) as { svg?: string; modelUsed?: string; error?: string };
       if (!res.ok || !data.svg) {
         throw new Error(data.error || 'Visual generation failed.');
       }
@@ -1908,7 +1908,7 @@ export function WorkbenchModal({
                       <button
                         type="button"
                         onClick={() => {
-                          void navigator.clipboard.writeText(researchReport);
+                          void navigator.clipboard.writeText(researchReport).catch(() => {});
                           setResearchCopied(true);
                           setTimeout(() => setResearchCopied(false), 1600);
                         }}
@@ -2302,7 +2302,7 @@ export function WorkbenchModal({
                       <button
                         type="button"
                         onClick={() => {
-                          void navigator.clipboard.writeText(JSON.stringify(structResult, null, 2));
+                          void navigator.clipboard.writeText(JSON.stringify(structResult, null, 2)).catch(() => {});
                           setStructCopied(true);
                           setTimeout(() => setStructCopied(false), 1600);
                         }}

@@ -45,7 +45,10 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
     express.json({
       limit: '300mb',
       verify: (req, _res, buf) => {
-        (req as Request & { rawBody?: string }).rawBody = buf.toString('utf8');
+        const originalUrl = (req as Request).originalUrl || req.url || '';
+        if (originalUrl.startsWith('/api/payments/webhook')) {
+          (req as Request & { rawBody?: string }).rawBody = buf.toString('utf8');
+        }
       },
     }),
   );

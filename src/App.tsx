@@ -1663,7 +1663,7 @@ export default function App() {
                   : accumulatedText,
               }),
             });
-            const titleData = (await titleRes.json()) as { title?: string };
+            const titleData = (await titleRes.json().catch(() => ({}))) as { title?: string };
             if (titleData.title) generatedTitle = titleData.title;
           } catch {
             // Keep default title

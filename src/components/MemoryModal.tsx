@@ -129,7 +129,7 @@ export function MemoryModal({
           texts: [q, ...targetMemories.map((m) => m.content)],
         }),
       });
-      const data = (await res.json()) as { embeddings?: number[][]; error?: string };
+      const data = (await res.json().catch(() => ({}))) as { embeddings?: number[][]; error?: string };
       if (!res.ok || !data.embeddings || data.embeddings.length < 2) {
         throw new Error(data.error || 'Semantic search failed.');
       }

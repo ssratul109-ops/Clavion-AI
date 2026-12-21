@@ -22,7 +22,7 @@ export async function fetchVoiceCatalogCached(): Promise<VoiceCatalogResponse | 
   inflightCatalog = fetch('/api/audio/voices')
     .then(async (res) => {
       if (!res.ok) return null;
-      const data = (await res.json()) as {
+      const data = (await res.json().catch(() => null)) as {
         voices?: VoiceCatalogItem[];
         languages?: string[];
       } | null;

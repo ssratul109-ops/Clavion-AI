@@ -187,6 +187,7 @@ export function attachLiveWebSocketServer(httpServer: Server): WebSocketServer {
               sendJson(clientWs, { type: 'ready', mode: 'translate', targetLang });
             },
             onmessage: (message: LiveServerMessage) => {
+              if (closed) return;
               captureUsage(message);
               const content = message.serverContent;
               if (content?.inputTranscription?.text) {
@@ -247,6 +248,7 @@ export function attachLiveWebSocketServer(httpServer: Server): WebSocketServer {
               sendJson(clientWs, { type: 'ready', mode: 'transcribe' });
             },
             onmessage: (message: LiveServerMessage) => {
+              if (closed) return;
               captureUsage(message);
               const content = message.serverContent as
                 | (LiveServerMessage['serverContent'] & {
@@ -321,6 +323,7 @@ export function attachLiveWebSocketServer(httpServer: Server): WebSocketServer {
               sendJson(clientWs, { type: 'ready', mode: 'voice' });
             },
             onmessage: (message: LiveServerMessage) => {
+              if (closed) return;
               captureUsage(message);
               const content = message.serverContent;
 
@@ -391,7 +394,11 @@ export function attachLiveWebSocketServer(httpServer: Server): WebSocketServer {
                   }
                   if (responses.length > 0 && session && !closed) {
                     // Do NOT set `scheduling` when thinkingLevel is LOW/MEDIUM/HIGH
-                    session.sendToolResponse({ functionResponses: responses });
+                    try {
+                      session.sendToolResponse({ functionResponses: responses });
+                    } catch {
+                      // Session may have closed concurrently while tool ran
+                    }
                   }
                 })();
               }
@@ -422,7 +429,14 @@ export function attachLiveWebSocketServer(httpServer: Server): WebSocketServer {
       }
 
       if (closed) {
-        cleanup();
+        if (session) {
+          try {
+            session.close();
+          } catch {
+            // Ignore close errors
+          }
+          session = null;
+        }
         return;
       }
 

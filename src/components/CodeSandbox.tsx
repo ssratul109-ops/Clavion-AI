@@ -1,5 +1,5 @@
 import { BarChart3, Play, Terminal, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 export function parseCsvRows(raw: string): string[][] {
   const lines = raw
@@ -34,7 +34,7 @@ export function parseCsvRows(raw: string): string[][] {
 }
 
 export function buildHtmlPreviewDoc(code: string, isSvg: boolean, previewId?: string): string {
-  const safeId = JSON.stringify(previewId || 'preview');
+  const safeId = JSON.stringify(previewId || 'preview').replace(/</g, '\\u003c');
   const origin =
     typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
   const errorBridge = `<script>(function(){var pid=${safeId};function sendErr(msg){try{parent.postMessage({source:'clavion-preview-error',previewId:pid,message:String(msg||'Runtime error')},'*');}catch(_){}}window.addEventListener('error',function(e){sendErr((e.message||'Script error')+(e.lineno?' (line '+e.lineno+')':''));});window.addEventListener('unhandledrejection',function(e){var r=e.reason;sendErr(r&&r.message?r.message:String(r||'Unhandled promise rejection'));});var selEl=null;function clearSel(){if(selEl){try{selEl.style.outline='';selEl.style.outlineOffset='';}catch(_){}selEl=null;}}function cssPath(el){var parts=[];var cur=el;while(cur&&cur.nodeType===1&&parts.length<5){var tag=cur.tagName.toLowerCase();if(cur.id){parts.unshift(tag+'#'+cur.id);break;}var cls=(cur.getAttribute('class')||'').trim().split(/\\s+/).filter(Boolean).slice(0,2).join('.');parts.unshift(cls?tag+'.'+cls:tag);cur=cur.parentElement;}return parts.join(' > ');}function selectTarget(el){if(!el||el.tagName==='HTML'||el.tagName==='BODY'){clearSel();try{parent.postMessage({source:'clavion-preview-select',previewId:pid,cleared:true},'*');}catch(_){}return;}clearSel();selEl=el;try{el.style.outline='2px dashed #6366f1';el.style.outlineOffset='3px';}catch(_){}var clone=el.cloneNode(true);try{clone.style.outline='';clone.style.outlineOffset='';}catch(_){}var outer=(clone.outerHTML||'').slice(0,1400);var txt=(el.innerText||el.textContent||'').replace(/\\s+/g,' ').trim().slice(0,160);try{parent.postMessage({source:'clavion-preview-select',previewId:pid,selector:cssPath(el),outerHtml:outer,textSnippet:txt},'*');}catch(_){}}document.addEventListener('contextmenu',function(e){e.preventDefault();selectTarget(e.target);});document.addEventListener('click',function(e){if(e.altKey){e.preventDefault();e.stopPropagation();selectTarget(e.target);}});window.addEventListener('keydown',function(e){if(e.key==='Escape'&&selEl){clearSel();try{parent.postMessage({source:'clavion-preview-select',previewId:pid,cleared:true},'*');}catch(_){}}});window.addEventListener('message',function(e){if(e.data&&e.data.source==='clavion-clear-selection'){clearSel();}});})();</script>`;
@@ -50,7 +50,7 @@ export function buildHtmlPreviewDoc(code: string, isSvg: boolean, previewId?: st
           three: `${origin}/vendor/three/build/three.module.js`,
           'three/addons/': `${origin}/vendor/three/examples/jsm/`,
         },
-      })}</script>`
+      }).replace(/</g, '\\u003c')}</script>`
     : '';
   const needsChartAuto =
     origin &&
@@ -80,10 +80,10 @@ export function buildHtmlPreviewDoc(code: string, isSvg: boolean, previewId?: st
   const hasHtmlShell = /<html[\s>]/i.test(processed) || /<!doctype/i.test(processed);
   if (hasHtmlShell) {
     if (/<head[^>]*>/i.test(processed)) {
-      return processed.replace(/<head([^>]*)>/i, `<head$1>${headInject}`);
+      return processed.replace(/<head([^>]*)>/i, (_match, attrs: string) => `<head${attrs}>${headInject}`);
     }
     if (/<body[^>]*>/i.test(processed)) {
-      return processed.replace(/<body([^>]*)>/i, `<body$1>${headInject}`);
+      return processed.replace(/<body([^>]*)>/i, (_match, attrs: string) => `<body${attrs}>${headInject}`);
     }
     return `${headInject}${processed}`;
   }
@@ -91,8 +91,8 @@ export function buildHtmlPreviewDoc(code: string, isSvg: boolean, previewId?: st
 }
 
 export function buildJsRunnerDoc(code: string, runId: string): string {
-  const safeRunId = JSON.stringify(runId);
-  const safeCode = JSON.stringify(code);
+  const safeRunId = JSON.stringify(runId).replace(/</g, '\\u003c');
+  const safeCode = JSON.stringify(code).replace(/</g, '\\u003c');
   return `<!doctype html><html><head><meta charset="utf-8"></head><body><script>
 (function(){
   const runId = ${safeRunId};
@@ -179,6 +179,7 @@ export function CodeSandboxPanel({
   onClose: () => void;
 }) {
   const [runNonce, setRunNonce] = useState(1);
+  const jsIframeRef = useRef<HTMLIFrameElement | null>(null);
   const [jsOutput, setJsOutput] = useState<{
     running: boolean;
     ok?: boolean;
@@ -195,6 +196,9 @@ export function CodeSandboxPanel({
     setJsOutput({ running: true, logs: [] });
 
     const onMessage = (ev: MessageEvent) => {
+      if (jsIframeRef.current?.contentWindow && ev.source !== jsIframeRef.current.contentWindow) {
+        return;
+      }
       const data = ev.data as {
         source?: string;
         runId?: string;
@@ -295,6 +299,7 @@ export function CodeSandboxPanel({
       {kind === 'js' && (
         <div className="p-3.5 space-y-2 text-xs font-mono-code">
           <iframe
+            ref={jsIframeRef}
             key={runId}
             title="Clavion Isolated JS Worker"
             sandbox="allow-scripts"

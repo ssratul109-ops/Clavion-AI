@@ -382,7 +382,7 @@ export function FrontierPanel({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mode: 'response_audit', input: turn.answer }),
       });
-      const data = (await res.json()) as { audit?: DecisionAuditResult };
+      const data = (await res.json().catch(() => ({}))) as { audit?: DecisionAuditResult };
       if (res.ok && data.audit) {
         setTurns((prev) =>
           prev.map((t) => (t.id === turn.id ? { ...t, audit: data.audit } : t)),

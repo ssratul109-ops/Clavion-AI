@@ -28,6 +28,7 @@ interface CertCache {
 }
 
 let cachedCerts: CertCache | null = null;
+let inflightCertsFetch: Promise<Record<string, string>> | null = null;
 let overridePublicKeyResolver: ((kid: string) => Promise<string | null>) | null = null;
 let overrideProjectId: string | null = null;
 
@@ -88,28 +89,41 @@ async function fetchGooglePublicKey(kid: string): Promise<string | null> {
   }
 
   const now = Date.now();
-  if (cachedCerts && now < cachedCerts.expiresAtMs && cachedCerts.certs[kid]) {
+  if (
+    cachedCerts &&
+    now < cachedCerts.expiresAtMs &&
+    Object.prototype.hasOwnProperty.call(cachedCerts.certs, kid)
+  ) {
     return cachedCerts.certs[kid];
   }
 
-  const response = await fetch(FIREBASE_CERT_URL, {
-    headers: { Accept: 'application/json' },
-  });
-  if (!response.ok) {
-    throw new Error(`Failed to fetch Firebase public certificates (${response.status}).`);
+  if (!inflightCertsFetch) {
+    inflightCertsFetch = (async () => {
+      const response = await fetch(FIREBASE_CERT_URL, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) {
+        throw new Error(`Failed to fetch Firebase public certificates (${response.status}).`);
+      }
+
+      const cacheControl = response.headers.get('cache-control') || '';
+      const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+      const ttlMs = maxAgeMatch ? Math.max(60, Number(maxAgeMatch[1])) * 1000 : 300_000;
+      const certs = (await response.json()) as Record<string, string>;
+
+      cachedCerts = {
+        certs,
+        expiresAtMs: Date.now() + ttlMs,
+      };
+      return certs;
+    })().finally(() => {
+      inflightCertsFetch = null;
+    });
   }
 
-  const cacheControl = response.headers.get('cache-control') || '';
-  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
-  const ttlMs = maxAgeMatch ? Math.max(60, Number(maxAgeMatch[1])) * 1000 : 300_000;
-  const certs = (await response.json()) as Record<string, string>;
-
-  cachedCerts = {
-    certs,
-    expiresAtMs: now + ttlMs,
-  };
-
-  return certs[kid] ?? null;
+  const certs = await inflightCertsFetch;
+  return Object.prototype.hasOwnProperty.call(certs, kid) ? certs[kid] : null;
 }
 
 export async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFirebaseUser> {

@@ -4561,7 +4561,13 @@ export function handleApkDownloadRequest(_req: Request, res: Response): void {
     res.setHeader('Content-Type', 'application/vnd.android.package-archive');
     res.setHeader('Content-Disposition', 'attachment; filename="Clavion-AI.apk"');
     res.setHeader('Cache-Control', 'no-cache');
-    res.sendFile(localApk.filePath);
+    res.sendFile(localApk.filePath, (err) => {
+      if (err && !res.headersSent) {
+        res.status(404).json({
+          error: 'Clavion-AI.apk is temporarily unavailable. Please retry in a moment.',
+        });
+      }
+    });
     return;
   }
 

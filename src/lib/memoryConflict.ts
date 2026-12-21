@@ -282,7 +282,7 @@ export async function checkMemoryConflictRemote(
     if (!res.ok) {
       throw new Error(`Conflict API returned ${res.status}`);
     }
-    const data = (await res.json()) as {
+    const data = (await res.json().catch(() => ({}))) as {
       isDuplicate?: boolean;
       conflictId?: string | null;
       slot?: string;

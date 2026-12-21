@@ -363,7 +363,7 @@ function MessageItemComponent({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: getReadableText(), voiceName, format: 'mp3' }),
       });
-      const data = (await response.json()) as {
+      const data = (await response.json().catch(() => ({}))) as {
         audioBase64?: string;
         mimeType?: string;
         format?: 'mp3' | 'wav';
@@ -415,7 +415,7 @@ function MessageItemComponent({
           format: 'mp3',
         }),
       });
-      const data = (await response.json()) as {
+      const data = (await response.json().catch(() => ({}))) as {
         audioBase64?: string;
         mimeType?: string;
         format?: 'mp3' | 'wav';
@@ -451,7 +451,7 @@ function MessageItemComponent({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mode: 'response_audit', input: message.content }),
       });
-      const data = (await res.json()) as { audit?: DecisionAuditResult; error?: string };
+      const data = (await res.json().catch(() => ({}))) as { audit?: DecisionAuditResult; error?: string };
       if (!res.ok || !data.audit) {
         throw new Error(data.error || 'Quality audit failed.');
       }
