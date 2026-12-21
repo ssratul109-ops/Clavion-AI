@@ -100,7 +100,7 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
           role="region"
           aria-label="Install Clavion mobile app"
           style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
-          className="fixed top-[64px] right-3 left-3 sm:left-auto sm:right-6 sm:w-[372px] z-40 flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl border border-[var(--clavion-accent)]/40 bg-[var(--clavion-surface-elevated)] text-xs"
+          className="fixed top-[60px] right-3.5 left-3.5 sm:top-[64px] sm:left-auto sm:right-6 sm:w-[372px] z-40 flex items-center justify-between gap-2.5 px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-2xl border border-[var(--clavion-border-strong)] sm:border-[var(--clavion-accent)]/40 bg-[var(--clavion-surface-elevated)]/95 backdrop-blur-md text-xs"
         >
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-7 h-7 rounded-xl bg-[var(--clavion-accent-soft)] flex items-center justify-center shrink-0">
@@ -304,18 +304,18 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
         onClick={() => void handleAction()}
         aria-label="Install Clavion mobile app or download Android APK"
         title={isInstallable ? 'Install Clavion App' : apkStatus.available ? 'Download Clavion App (.APK) or Install' : 'Get Clavion App'}
-        className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 min-h-[36px] sm:min-h-[38px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
+        className={`inline-flex items-center justify-center gap-1.5 w-10 h-10 sm:w-auto sm:h-auto sm:px-2.5 sm:min-h-[38px] rounded-full sm:rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
           isInstallable || apkStatus.available
-            ? 'border border-[var(--clavion-accent)] bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)]'
+            ? 'sm:border sm:border-[var(--clavion-accent)] sm:bg-[var(--clavion-accent)] sm:hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-ink)] sm:text-[var(--clavion-accent-contrast)] hover:bg-[var(--clavion-surface-hover)]'
             : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]'
         }`}
       >
         {isInstallable || apkStatus.available ? (
-          <Download className="w-3.5 h-3.5 shrink-0" />
+          <Download className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
         ) : (
-          <Smartphone className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
+          <Smartphone className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
         )}
-        <span className={isInstallable || apkStatus.available || isMobile ? 'inline' : 'hidden md:inline'}>
+        <span className={isInstallable || apkStatus.available ? 'hidden sm:inline' : 'hidden md:inline'}>
           {isInstallable ? 'Install' : apkStatus.available ? 'Download App' : 'Get App'}
         </span>
       </button>

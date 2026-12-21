@@ -1,9 +1,11 @@
 import {
   ArrowUp,
+  AudioLines,
   Bookmark,
   Brain,
   Check,
   ChevronDown,
+  ChevronRight,
   Compass,
   Cpu,
   Feather,
@@ -16,6 +18,7 @@ import {
   Mic,
   Paperclip,
   Plug,
+  Plus,
   Radio,
   RotateCcw,
   Search,
@@ -39,6 +42,7 @@ import {
   type DragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
+import { createPortal } from 'react-dom';
 import type {
   AttachmentPayload,
   ClavionEngineId,
@@ -593,9 +597,31 @@ export function Composer({
   const [engineMenuOpen, setEngineMenuOpen] = useState(false);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 639px)').matches : false,
+  );
   const engineMenuRef = useRef<HTMLDivElement | null>(null);
   const modeMenuRef = useRef<HTMLDivElement | null>(null);
   const toolsMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 639px)');
+    const sync = () => setIsMobileViewport(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  useEffect(() => {
+    if (!mobileSheetOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileSheetOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mobileSheetOpen]);
 
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
@@ -1038,8 +1064,23 @@ export function Composer({
   const activeToolObj = TOOL_OPTIONS.find((t) => t.id === toolPreset) || TOOL_OPTIONS[0];
   const ActiveToolIcon = activeToolObj.icon;
 
+  const hasCustomSelection =
+    mode !== 'auto' || toolPreset !== 'auto' || preferredModel !== 'auto';
+  const mobileActiveLabel =
+    toolPreset !== 'auto'
+      ? activeToolObj.shortLabel
+      : mode !== 'auto'
+        ? activeModeObj.label
+        : preferredModel !== 'auto'
+          ? activeEngineObj.shortLabel
+          : null;
+  const mobileActiveCount =
+    (mode !== 'auto' ? 1 : 0) +
+    (toolPreset !== 'auto' ? 1 : 0) +
+    (preferredModel !== 'auto' ? 1 : 0);
+
   return (
-    <div className="relative z-10 shrink-0 px-4 sm:px-10 pb-4 sm:pb-6 pt-3 bg-transparent">
+    <div className="relative z-10 shrink-0 px-3.5 sm:px-10 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:pb-6 pt-2 sm:pt-3 bg-transparent">
       <div className="max-w-[920px] mx-auto space-y-2">
         <div
           onDragEnter={(e) => {
@@ -1204,7 +1245,7 @@ export function Composer({
             </div>
           )}
 
-          <div className="px-5 sm:px-6 pt-4 pb-2.5">
+          <div className="px-4 sm:px-6 pt-3.5 sm:pt-4 pb-1.5 sm:pb-2.5">
             <textarea
               ref={textareaRef}
               value={text}
@@ -1218,21 +1259,125 @@ export function Composer({
                 transcribing
                   ? 'Turning your voice into text…'
                   : toolPreset === 'python'
-                    ? 'Ask a math, code, or data question…'
+                    ? isMobileViewport
+                      ? 'Ask a code or math question…'
+                      : 'Ask a math, code, or data question…'
                     : toolPreset === 'maps'
-                      ? 'Ask about places, cafes, or routes…'
-                      : 'Write a message, drop a file, or paste an image…'
+                      ? isMobileViewport
+                        ? 'Ask about places or routes…'
+                        : 'Ask about places, cafes, or routes…'
+                      : isMobileViewport
+                        ? 'Ask Clavion anything…'
+                        : 'Write a message, drop a file, or paste an image…'
               }
               rows={1}
               disabled={transcribing}
               aria-label="Message input"
-              className="w-full resize-none bg-transparent text-[14.5px] sm:text-[15px] leading-relaxed text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none max-h-[200px]"
+              className="w-full resize-none bg-transparent text-[16px] sm:text-[15px] leading-[1.45] sm:leading-relaxed text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none max-h-[168px] sm:max-h-[200px]"
             />
+          </div>
+
+          {/* Dedicated spacious mobile action bar (<= 639px) — 3 calm thumb-sized buttons */}
+          <div
+            data-testid="mobile-composer-toolbar"
+            className="flex sm:hidden items-center justify-between gap-2 px-2.5 pb-2 pt-0.5"
+          >
+            <div className="flex items-center gap-1.5 min-w-0">
+              <button
+                type="button"
+                data-testid="mobile-plus-btn"
+                onClick={() => setMobileSheetOpen(true)}
+                aria-haspopup="dialog"
+                aria-expanded={mobileSheetOpen}
+                aria-label="Open attachments, models, modes, and tools"
+                className={`relative w-10 h-10 rounded-full flex items-center justify-center transition-colors shrink-0 active:scale-95 cursor-pointer ${
+                  hasCustomSelection
+                    ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                    : 'bg-[var(--clavion-surface-subtle)]/80 text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)]'
+                }`}
+              >
+                <Plus className="w-[19px] h-[19px]" strokeWidth={2} />
+              </button>
+
+              {mobileActiveLabel && !recording && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (toolPreset !== 'auto') handleSelectTool('auto');
+                    else if (mode !== 'auto') onModeChange('auto');
+                    else if (preferredModel !== 'auto' && onPreferredModelChange) {
+                      onPreferredModelChange('auto');
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 h-8 rounded-full text-[12px] font-medium text-[var(--clavion-accent-ink)] bg-[var(--clavion-accent-soft)]/70 min-w-0 max-w-[140px] cursor-pointer active:scale-95 transition-transform"
+                  aria-label={`Active ${mobileActiveLabel}. Tap to reset`}
+                >
+                  <span className="truncate">
+                    {mobileActiveLabel}
+                    {mobileActiveCount > 1 ? ` +${mobileActiveCount - 1}` : ''}
+                  </span>
+                  <X className="w-3 h-3 opacity-75 shrink-0" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={recording ? stopRecording : startRecording}
+                disabled={transcribing}
+                className={`inline-flex items-center justify-center gap-1.5 h-10 rounded-full text-[12.5px] font-medium transition-colors cursor-pointer active:scale-95 ${
+                  recording
+                    ? 'px-3.5 bg-[var(--clavion-error-bg)] text-[var(--clavion-error-accent)]'
+                    : 'w-10 text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)]'
+                }`}
+                aria-label={recording ? 'Stop voice recording' : 'Start voice input'}
+              >
+                {recording ? (
+                  <>
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                    <span className="tabular-nums">{recordSeconds}s</span>
+                  </>
+                ) : (
+                  <Mic className="w-[19px] h-[19px]" />
+                )}
+              </button>
+
+              {isStreaming ? (
+                <button
+                  type="button"
+                  onClick={onStopStreaming}
+                  className="w-10 h-10 flex items-center justify-center rounded-full bg-[var(--clavion-ink)] text-[var(--clavion-bg)] active:scale-95 transition-transform cursor-pointer"
+                  aria-label="Stop generating"
+                >
+                  <Square className="w-3.5 h-3.5 fill-current" />
+                </button>
+              ) : text.trim() || attachments.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={handleSubmit}
+                  disabled={transcribing}
+                  className="w-10 h-10 flex items-center justify-center rounded-full bg-[var(--clavion-accent)] text-[var(--clavion-accent-contrast)] disabled:opacity-40 active:scale-95 transition-transform cursor-pointer"
+                  aria-label="Send message"
+                >
+                  <ArrowUp className="w-[19px] h-[19px]" strokeWidth={2.2} />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onOpenLiveStudio}
+                  className="w-10 h-10 flex items-center justify-center rounded-full bg-[var(--clavion-ink)] text-[var(--clavion-bg)] active:scale-95 transition-transform cursor-pointer"
+                  aria-label="Open Clavion Live Voice Studio"
+                >
+                  <AudioLines className="w-[18px] h-[18px]" strokeWidth={2} />
+                </button>
+              )}
+            </div>
           </div>
 
           <div
             data-testid="composer-toolbar"
-            className="flex flex-wrap items-center justify-between gap-x-1 gap-y-1 px-2 sm:px-4 py-1.5 sm:py-2 border-t border-[var(--clavion-border)]/70"
+            className="hidden sm:flex flex-wrap items-center justify-between gap-x-1 gap-y-1 px-2 sm:px-4 py-1.5 sm:py-2 border-t border-[var(--clavion-border)]/70"
           >
             {/* Left controls: Attach + Brain Engine + Mode selector + Tools selector + Prompts */}
             <div className="flex items-center gap-0.5 sm:gap-1 min-w-0">
@@ -1724,6 +1869,315 @@ export function Composer({
           </div>
         </div>
       )}
+
+      {mobileSheetOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Composer options"
+            data-testid="mobile-composer-sheet"
+            onClick={() => setMobileSheetOpen(false)}
+            className="sm:hidden fixed inset-0 z-[90] flex items-end justify-center clavion-overlay-enter"
+            style={{ backgroundColor: 'var(--clavion-overlay)', backdropFilter: 'blur(4px)' }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
+              className="w-full max-h-[84dvh] flex flex-col rounded-t-[28px] border-t border-[var(--clavion-border-strong)] bg-[var(--clavion-surface-elevated)] clavion-sheet-enter"
+            >
+              <div className="shrink-0 pt-2.5 pb-1 px-5">
+                <div className="w-9 h-1 rounded-full bg-[var(--clavion-border-strong)] mx-auto mb-3" />
+                <div className="flex items-center justify-between">
+                  <h2 className="text-[15px] font-semibold tracking-tight text-[var(--clavion-ink)]">
+                    Add &amp; Customize
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setMobileSheetOpen(false)}
+                    aria-label="Close options"
+                    className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto overscroll-y-contain px-5 pt-2 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-6">
+                {/* Quick Actions */}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileSheetOpen(false);
+                      fileInputRef.current?.click();
+                    }}
+                    className="min-h-[68px] rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-subtle)]/65 px-3.5 py-3 flex flex-col items-start justify-center gap-1.5 text-left active:scale-[0.98] transition-transform cursor-pointer"
+                  >
+                    <Paperclip className="w-[18px] h-[18px] text-[var(--clavion-accent-ink)]" />
+                    <span className="text-[13px] font-medium text-[var(--clavion-ink)]">
+                      Attach files
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileSheetOpen(false);
+                      onOpenLiveStudio();
+                    }}
+                    className="min-h-[68px] rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-subtle)]/65 px-3.5 py-3 flex flex-col items-start justify-center gap-1.5 text-left active:scale-[0.98] transition-transform cursor-pointer"
+                  >
+                    <Radio className="w-[18px] h-[18px] text-[var(--clavion-accent-ink)]" />
+                    <span className="text-[13px] font-medium text-[var(--clavion-ink)]">
+                      Live studio
+                    </span>
+                  </button>
+                </div>
+
+                {/* Contextual prompt helpers */}
+                {(onOpenPrompts || text.trim().length >= 8 || enhancedUndoText !== null) && (
+                  <div className="rounded-2xl border border-[var(--clavion-border)] divide-y divide-[var(--clavion-border)]/70 overflow-hidden">
+                    {text.trim().length >= 8 && !isStreaming && !recording && (
+                      <button
+                        type="button"
+                        disabled={enhancing || transcribing}
+                        onClick={() => {
+                          setMobileSheetOpen(false);
+                          void handleEnhancePrompt();
+                        }}
+                        className="w-full min-h-[50px] px-4 flex items-center justify-between text-left active:bg-[var(--clavion-surface-subtle)] disabled:opacity-50 cursor-pointer"
+                      >
+                        <span className="flex items-center gap-3 text-[13.5px] font-medium text-[var(--clavion-accent-ink)]">
+                          {enhancing ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Wand2 className="w-4 h-4" />
+                          )}
+                          <span>{enhancing ? 'Enhancing prompt…' : 'Enhance prompt'}</span>
+                        </span>
+                        <ChevronRight className="w-4 h-4 text-[var(--clavion-ink-subtle)]" />
+                      </button>
+                    )}
+
+                    {enhancedUndoText !== null && !enhancing && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setText(enhancedUndoText);
+                          setEnhancedUndoText(null);
+                          setMobileSheetOpen(false);
+                        }}
+                        className="w-full min-h-[50px] px-4 flex items-center justify-between text-left active:bg-[var(--clavion-surface-subtle)] cursor-pointer"
+                      >
+                        <span className="flex items-center gap-3 text-[13.5px] font-medium text-[var(--clavion-ink)]">
+                          <RotateCcw className="w-4 h-4 text-[var(--clavion-ink-muted)]" />
+                          <span>Restore original prompt</span>
+                        </span>
+                      </button>
+                    )}
+
+                    {onOpenPrompts && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileSheetOpen(false);
+                          onOpenPrompts();
+                        }}
+                        className="w-full min-h-[50px] px-4 flex items-center justify-between text-left active:bg-[var(--clavion-surface-subtle)] cursor-pointer"
+                      >
+                        <span className="flex items-center gap-3 text-[13.5px] font-medium text-[var(--clavion-ink)]">
+                          <Bookmark className="w-4 h-4 text-[var(--clavion-ink-muted)]" />
+                          <span>Saved prompts</span>
+                        </span>
+                        <ChevronRight className="w-4 h-4 text-[var(--clavion-ink-subtle)]" />
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Mode selector */}
+                <section className="space-y-2.5">
+                  <div className="text-[11.5px] font-medium text-[var(--clavion-ink-subtle)] px-0.5">
+                    Thinking Mode
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {MODE_OPTIONS.map((option) => {
+                      const active = mode === option.id;
+                      const OptionIcon = option.icon;
+                      return (
+                        <button
+                          key={option.id}
+                          type="button"
+                          onClick={() => {
+                            onModeChange(option.id);
+                            setMobileSheetOpen(false);
+                          }}
+                          className={`min-h-[46px] px-3.5 rounded-2xl border flex items-center justify-between gap-2 text-left transition-colors active:scale-[0.98] cursor-pointer ${
+                            active
+                              ? 'border-[var(--clavion-accent)]/40 bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                              : 'border-[var(--clavion-border)] bg-transparent text-[var(--clavion-ink)]'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <OptionIcon className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                            <span className="text-[13px] font-medium truncate">{option.label}</span>
+                          </span>
+                          {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                {/* Built-in tools */}
+                <section className="space-y-2.5">
+                  <div className="text-[11.5px] font-medium text-[var(--clavion-ink-subtle)] px-0.5">
+                    Web &amp; Utilities
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {TOOL_OPTIONS.map((tool) => {
+                      const Icon = tool.icon;
+                      const active = toolPreset === tool.id;
+                      return (
+                        <button
+                          key={tool.id}
+                          type="button"
+                          onClick={() => {
+                            handleSelectTool(tool.id);
+                            setMobileSheetOpen(false);
+                          }}
+                          className={`min-h-[46px] px-3.5 rounded-2xl border flex items-center justify-between gap-2 text-left transition-colors active:scale-[0.98] cursor-pointer ${
+                            active
+                              ? 'border-[var(--clavion-accent)]/40 bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                              : 'border-[var(--clavion-border)] bg-transparent text-[var(--clavion-ink)]'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <Icon className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                            <span className="text-[13px] font-medium truncate">{tool.label}</span>
+                          </span>
+                          {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                {/* AI Model selector */}
+                {onPreferredModelChange && (
+                  <section className="space-y-2.5">
+                    <div className="text-[11.5px] font-medium text-[var(--clavion-ink-subtle)] px-0.5">
+                      AI Model
+                    </div>
+                    <div className="rounded-2xl border border-[var(--clavion-border)] divide-y divide-[var(--clavion-border)]/70 overflow-hidden">
+                      {ENGINE_OPTIONS.map((option) => {
+                        const active = preferredModel === option.id;
+                        return (
+                          <button
+                            key={option.id}
+                            type="button"
+                            onClick={() => {
+                              onPreferredModelChange(option.id);
+                              setMobileSheetOpen(false);
+                            }}
+                            className={`w-full min-h-[54px] px-4 py-2.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[var(--clavion-accent-soft)]/70 text-[var(--clavion-accent-ink)]'
+                                : 'text-[var(--clavion-ink)] active:bg-[var(--clavion-surface-subtle)]'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 text-[13px] font-medium">
+                                <span className="truncate">{option.label}</span>
+                                <span className="text-[11px] text-[var(--clavion-ink-subtle)] shrink-0">
+                                  {option.badge}
+                                </span>
+                              </div>
+                              <div className="text-[11.5px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
+                                {option.hint}
+                              </div>
+                            </div>
+                            {active && <Check className="w-4 h-4 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                {/* Studios & Workbench */}
+                <section className="space-y-2.5">
+                  <div className="text-[11.5px] font-medium text-[var(--clavion-ink-subtle)] px-0.5">
+                    Studios
+                  </div>
+                  <div className="rounded-2xl border border-[var(--clavion-border)] divide-y divide-[var(--clavion-border)]/70 overflow-hidden">
+                    {[
+                      {
+                        tab: 'youtube' as LabTab,
+                        icon: Youtube,
+                        title: 'YouTube Helper',
+                        hint: 'Ideas, scripts, titles & descriptions',
+                      },
+                      {
+                        tab: 'video_editor' as LabTab,
+                        icon: Video,
+                        title: 'Video Editor',
+                        hint: 'Clips, images, voiceover & cuts',
+                      },
+                      {
+                        tab: 'tts' as LabTab,
+                        icon: Volume2,
+                        title: 'Voice Studio',
+                        hint: 'Natural voices with MP3 export',
+                      },
+                      {
+                        tab: 'plugins' as LabTab,
+                        icon: Plug,
+                        title: 'Free Tools',
+                        hint: 'Docs, books & media helpers',
+                      },
+                      {
+                        tab: 'deep_research' as LabTab,
+                        icon: FlaskConical,
+                        title: 'Tools Lab',
+                        hint: 'Research, summaries & podcasts',
+                      },
+                    ].map((studio) => {
+                      const StudioIcon = studio.icon;
+                      return (
+                        <button
+                          key={studio.tab}
+                          type="button"
+                          onClick={() => {
+                            setMobileSheetOpen(false);
+                            onOpenWorkbench(studio.tab);
+                          }}
+                          className="w-full min-h-[54px] px-4 py-2.5 flex items-center justify-between gap-3 text-left text-[var(--clavion-ink)] active:bg-[var(--clavion-surface-subtle)] cursor-pointer"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <StudioIcon className="w-[18px] h-[18px] text-[var(--clavion-accent-ink)] shrink-0" />
+                            <div className="min-w-0">
+                              <div className="text-[13px] font-medium leading-tight">
+                                {studio.title}
+                              </div>
+                              <div className="text-[11.5px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
+                                {studio.hint}
+                              </div>
+                            </div>
+                          </div>
+                          <ChevronRight className="w-4 h-4 text-[var(--clavion-ink-subtle)] shrink-0" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
