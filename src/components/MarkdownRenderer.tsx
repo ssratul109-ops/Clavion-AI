@@ -321,7 +321,10 @@ function isSafeImageSrc(src?: string): boolean {
 }
 
 export function MarkdownRenderer({ content, onOpenArtifact }: MarkdownRendererProps) {
-  const displayContent = useMemo(() => formatNotebookMathMarkdown(content), [content]);
+  const displayContent = useMemo(
+    () => formatNotebookMathMarkdown(content, { hardBreaks: true }),
+    [content],
+  );
   return (
     <div className="text-[15.5px] leading-[1.74] text-[var(--clavion-ink)] dark:tracking-[0.008em] space-y-4 break-words">
       <ReactMarkdown

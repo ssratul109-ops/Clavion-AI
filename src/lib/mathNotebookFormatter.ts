@@ -331,7 +331,81 @@ function isLikelyInlineLatexMath(inner: string): boolean {
   return false;
 }
 
-function transformPlainTextSegment(segment: string): string {
+const NOTEBOOK_LINE_START_RE =
+  /^\s*(?:\*\*?)?(?:(?:দেওয়া আছে|দেওয়া আছে|আমরা জানি|সমাধান|ধরি|প্রমাণ|প্রশ্ন|সুতরাং|অতএব|যেখানে|এখানে|Deya ache|Amra jani|Somadhan|Sutotang|Sutorang|Given|Formula|Solution|Let|Therefore|Thus|Hence)(?=\s*[:*,]|$|\s)|(?:বা|Ba|Or),|∴|∵)/i;
+
+const NOTEBOOK_HEADER_LINE_RE =
+  /^\s*(?:\*\*)?(?:দেওয়া আছে|দেওয়া আছে|আমরা জানি|সমাধান|ধরি|প্রমাণ|Deya ache|Amra jani|Somadhan|Given|Formula|Solution):?(?:\*\*)?\s*$/i;
+
+function isMathLikeLine(line: string): boolean {
+  return (
+    /[=²³⁴⁵⁶⁷⁸⁹⁰₀₁₂₃₄₅₆₇₈₉√∛÷×±−≤≥≠≈⇒∴∵]/.test(line) ||
+    /(?:^|\s)(?:বা,|Ba,|Or,|∴)/.test(line)
+  );
+}
+
+function polishNotebookLines(segment: string, hardBreaks: boolean): string {
+  let out = segment;
+
+  // 1) Simplify √(3) -> √3, √(x) -> √x (keep compound expressions like √(b² − 4ac) wrapped)
+  out = out.replace(/√\(\s*([a-zA-Z0-9\u0980-\u09FFπθ]+)\s*\)/g, '√$1');
+
+  // 2) Clean each line: replace spaced * multiplication on math lines & split crammed inline steps
+  const expandedLines: string[] = [];
+  for (const rawLine of out.split('\n')) {
+    let line = rawLine;
+
+    // Skip Markdown tables, headings, blockquotes, horizontal rules
+    if (/^\s*(?:\||#{1,6}\s|>\s|---+$|\*\*\*+$)/.test(line)) {
+      expandedLines.push(line);
+      continue;
+    }
+
+    if (isMathLikeLine(line)) {
+      // Replace spaced single-asterisk multiplication (never bullets or **bold** / *italic*)
+      line = line.replace(/([a-zA-Z0-9\u0980-\u09FF²³⁴⁵⁶⁷⁸⁹⁰₀₁₂₃₄₅₆₇₈₉)\]])[ \t]+\*[ \t]+(?=[a-zA-Z0-9\u0980-\u09FF√∛(−-])/g, '$1 × ');
+
+      // Split "সমাধান: বা, ..." onto its own vertical line
+      line = line.replace(
+        /((?:\*\*)?(?:সমাধান|Somadhan|Solution):(?:\*\*)?)[ \t]+((?:বা,|Ba,|Or,)\s+)/g,
+        '$1\n$2',
+      );
+
+      // Split crammed inline "বা, ... বা, ..." / "Or, ... Or, ..." / "∴ উত্তর: ..." when equations are present
+      if (line.includes('=')) {
+        line = line.replace(/[ \t]+(বা,|Ba,|Or,|∴\s*(?:উত্তর|Uttor|Answer)\s*:)/g, '\n$1');
+      }
+    }
+
+    expandedLines.push(...line.split('\n'));
+  }
+
+  if (!hardBreaks) {
+    return expandedLines.join('\n');
+  }
+
+  // 3) Convert single newlines inside notebook math sequences into Markdown hard breaks (  \n)
+  // so ReactMarkdown displays every step vertically beneath the previous one.
+  const finalLines = expandedLines.map((line, idx) => {
+    if (idx === expandedLines.length - 1) return line;
+    const next = expandedLines[idx + 1];
+    if (!line.trim() || !next.trim()) return line;
+    if (/  $/.test(line)) return line;
+    // Do not break list items, headings, tables, or blockquotes
+    if (/^\s*(?:[-*+]\s|\d+[.)]\s|\||#{1,6}\s|>\s)/.test(next)) return line;
+
+    const shouldBreak =
+      NOTEBOOK_HEADER_LINE_RE.test(line) ||
+      NOTEBOOK_LINE_START_RE.test(next) ||
+      (NOTEBOOK_LINE_START_RE.test(line) && isMathLikeLine(next));
+
+    return shouldBreak ? `${line}  ` : line;
+  });
+
+  return finalLines.join('\n');
+}
+
+function transformPlainTextSegment(segment: string, hardBreaks: boolean): string {
   let out = segment;
 
   // 1) Display math $$ ... $$
@@ -362,6 +436,9 @@ function transformPlainTextSegment(segment: string): string {
     out = convertLatexExprToNotebook(out, { preserveProse: true });
   }
 
+  // 6) Teacher-style vertical notebook polish (handles plain non-LaTeX math too)
+  out = polishNotebookLines(out, hardBreaks);
+
   return out;
 }
 
@@ -369,10 +446,30 @@ function transformPlainTextSegment(segment: string): string {
  * Formats Markdown text so math appears cleanly like a handwritten notebook page,
  * while leaving fenced code blocks and inline code spans completely untouched.
  */
-export function formatNotebookMathMarkdown(content: string): string {
-  if (!content || (!content.includes('$') && !content.includes('\\'))) {
+export function formatNotebookMathMarkdown(
+  content: string,
+  options?: { hardBreaks?: boolean },
+): string {
+  if (!content) return content;
+
+  const hasMathCue =
+    content.includes('$') ||
+    content.includes('\\') ||
+    content.includes('√(') ||
+    content.includes('বা,') ||
+    content.includes('∴') ||
+    content.includes('সমাধান:') ||
+    content.includes('দেওয়া আছে:') ||
+    content.includes('দেওয়া আছে:') ||
+    content.includes('আমরা জানি:') ||
+    content.includes(' * ') ||
+    /\b(?:Somadhan|Deya ache|Amra jani|Or,):?/i.test(content);
+
+  if (!hasMathCue) {
     return content;
   }
+
+  const hardBreaks = Boolean(options?.hardBreaks);
 
   // Split by fenced code blocks first (``` ... ```)
   const fenceParts = content.split(/(```[\s\S]*?```)/g);
@@ -384,7 +481,7 @@ export function formatNotebookMathMarkdown(content: string): string {
       return inlineParts
         .map((sub, sIdx) => {
           if (sIdx % 2 === 1) return sub; // Inside inline code span
-          return transformPlainTextSegment(sub);
+          return transformPlainTextSegment(sub, hardBreaks);
         })
         .join('');
     })

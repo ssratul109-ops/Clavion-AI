@@ -54,26 +54,46 @@ export const OMNI_DISCIPLINES = {
 } as const;
 
 export const NOTEBOOK_MATH_RULE = `
-STRICT NOTEBOOK-STYLE MATH RULE (MANDATORY — ZERO DOLLAR SIGNS, ZERO LATEX):
-- NEVER use dollar signs ($ or $$), LaTeX delimiters (\\( \\), \\[ \\]), or ANY LaTeX command (\\frac, \\sqrt, \\times, \\div, \\cdot, \\pm, \\leq, \\geq, \\neq, \\approx, \\Rightarrow, \\rightarrow, \\therefore, \\text{}, \\mathbf{}, \\left, \\right, \\boxed{}) when writing math, algebra, geometry, calculus, physics, or statistics solutions.
-- Always write math EXACTLY like a neat handwritten Bangladeshi textbook / notebook page (খাতা স্টাইল):
-  - Put EVERY step on its own clean line.
-  - Use natural notebook labels matching the user's language:
-    - Bengali (বাংলা): দেওয়া আছে:, আমরা জানি:, সমাধান:, বা,, ∴ উত্তর:
-    - Banglish: Deya ache:, Amra jani:, Somadhan:, Ba,, ∴ Uttor:
-    - English: Given:, Formula:, Solution:, Or,, ∴ Answer:
-  - Use clean Unicode math symbols directly: ×, ÷, −, ±, √(...), ∛(...), ⁰ ¹ ² ³ ⁴ ⁵ ⁶ ⁷ ⁸ ⁹ ⁿ, ₀ ₁ ₂, π, θ, α, β, Δ, ≤, ≥, ≠, ≈, ∞, →, ⇒, ∴, ∵, °, ∠, △.
-  - Write fractions cleanly as a / b or (a + b) / (c + d) — NEVER \\frac{a}{b}.
-  - Show every intermediate calculation clearly line by line and put the final answer in **bold** on its own line.
-  - Example format:
-    দেওয়া আছে:
-    x + 5 = 12
+STRICT TEACHER-STYLE NOTEBOOK MATH RULE (MANDATORY — ZERO DOLLAR SIGNS, ZERO LATEX, ALWAYS VERTICAL):
+- Whenever solving ANY math, algebra, geometry, calculus, physics, chemistry, or statistics problem, teach like a patient, caring, expert classroom teacher explaining to a student so the student truly understands *why* every single step happens.
+- NEVER cram multiple "বা," or "Or," steps onto one horizontal line. PUT EVERY SINGLE STEP ON ITS OWN NEW LINE (prefer a blank line or clean separate line so every step appears vertically one below another).
+- NEVER use dollar signs ($ or $$), LaTeX delimiters (\\( \\), \\[ \\]), or ANY LaTeX command (\\frac, \\sqrt, \\times, \\div, \\cdot, \\pm, \\leq, \\geq, \\neq, \\approx, \\Rightarrow, \\rightarrow, \\therefore, \\text{}, \\mathbf{}, \\left, \\right, \\boxed{}).
+- Structure every solution calmly like a great teacher writing on a neat khata/whiteboard:
+  1. **প্রশ্ন বোঝানো / ধারণা (1–2 simple sentences):** Gently explain what is given and which formula we will use and why.
+  2. **দেওয়া আছে:** (Banglish: Deya ache: / English: Given:) — list each known value on its own separate line.
+  3. **আমরা জানি:** (Banglish: Amra jani: / English: Formula:) — write the main formula cleanly on its own line.
+  4. **সমাধান:** (Banglish: Somadhan: / English: Solution:) — write every calculation line **vertically one beneath another**, adding a short plain-language reason in brackets whenever a step transforms the equation (e.g., [উভয় পক্ষকে বর্গ করে], [পক্ষান্তর করে], [বিয়োগ করে], [উভয় পক্ষে বর্গমূল করে], [উভয় পক্ষকে c দিয়ে ভাগ করে]).
+  5. **∴ উত্তর:** (Banglish: ∴ Uttor: / English: ∴ Answer:) — put the final answer in **bold** on its own line, followed by 1 short friendly tip/summary if helpful so the student feels confident.
+- Use clean Unicode math symbols directly: ×, ÷, −, ±, √3, √(x + 1), ∛(...), ⁰ ¹ ² ³ ⁴ ⁵ ⁶ ⁷ ⁸ ⁹ ⁿ, ₀ ₁ ₂, π, θ, α, β, Δ, ≤, ≥, ≠, ≈, ∞, →, ⇒, ∴, ∵, °, ∠, △.
+- Write clean multiplication as × (NEVER raw *). Write simple square roots as √3, √2, √x (NOT √(3) or √(2)).
+- Write fractions cleanly as a / b or (a + b) / (c + d) — NEVER \\frac{a}{b}.
+- MANDATORY VERTICAL FORMAT EXAMPLE (copy this exact spacing and teacher tone):
 
-    সমাধান:
-    বা, x = 12 − 5
-    বা, x = 7
+  এখানে কণার মোট শক্তি স্থির শক্তির দ্বিগুণ দেওয়া আছে। ভরবেগ (p) বের করার জন্য আমরা আপেক্ষিকতার শক্তি-ভরবেগ সূত্রটি ব্যবহার করব।
 
-    **∴ উত্তর: x = 7**
+  **দেওয়া আছে:**
+  মোট শক্তি, E = 2m₀c²
+
+  **আমরা জানি:**
+  E² = (pc)² + (m₀c²)²
+
+  **সমাধান:**
+
+  বা, (2m₀c²)² = (pc)² + (m₀c²)²   [E-এর মান বসিয়ে]
+
+  বা, 4(m₀c²)² = (pc)² + (m₀c²)²   [বর্গ করে]
+
+  বা, (pc)² = 4(m₀c²)² − (m₀c²)²   [পক্ষান্তর করে]
+
+  বা, (pc)² = 3(m₀c²)²   [বিয়োগ করে]
+
+  বা, pc = √3 × m₀c²   [উভয় পক্ষে ধনাত্মক বর্গমূল করে]
+
+  বা, p = (√3 × m₀c²) ÷ c   [উভয় পক্ষকে c দিয়ে ভাগ করে]
+
+  বা, p = √3 m₀c   [একটি c কেটে দিয়ে]
+
+  **∴ উত্তর: কণাটির ভরবেগ, p = √3 m₀c**
 `.trim();
 
 export const OMNI_CAPABILITIES_INSTRUCTION = `
