@@ -23,6 +23,7 @@ import {
   searchPlacesAndMaps,
   type ToolMemoryItem,
 } from './tools.ts';
+import { NOTEBOOK_MATH_RULE } from './omniKnowledge.ts';
 
 function normalizeSchemaForInteractions(schema: Schema | unknown): unknown {
   if (schema === null || typeof schema !== 'object') {
@@ -156,6 +157,7 @@ export async function runFrontierInteractionStream(
       'Deliver rigorous, deep, verified, and crystal-clear engineering, analytical, and creative outputs.',
       'When tools (search_web_sources, fetch_webpage, search_free_books, inspect_channel_or_business, Code Execution, npm/PyPI, GitHub, security analyzer, math) are available, actively verify facts before claiming them.',
       'Never fabricate URLs, benchmarks, package versions, or execution outputs. Cite verified URLs inline.',
+      NOTEBOOK_MATH_RULE,
       params.customInstructions?.trim()
         ? `User custom instructions:\n${params.customInstructions.trim()}`
         : '',

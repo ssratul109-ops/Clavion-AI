@@ -42,6 +42,7 @@ import { ClavionLogo } from './ClavionLogo';
 import { CompareAnswerPane } from './CompareAnswerPane';
 import { authFetch } from '../lib/adminApi';
 import { extractLiveDocFromMessage, stripStreamingMarkers } from '../lib/liveDocUtils';
+import { formatNotebookMathMarkdown } from '../lib/mathNotebookFormatter';
 
 const LazyMarkdownRenderer = lazy(() =>
   import('./MarkdownRenderer').then((mod) => ({ default: mod.MarkdownRenderer })),
@@ -279,13 +280,20 @@ function MessageItemComponent({
   }, [generatedAudio]);
 
   const getReadableText = () => {
+    const isAssistant = message.role === 'assistant';
     const parsed = extractLiveDocFromMessage(message.content);
     if (parsed.artifact) {
-      return [stripStreamingMarkers(parsed.artifact.content), parsed.proseContent]
-        .filter(Boolean)
-        .join('\n\n');
+      const rawArtifact = stripStreamingMarkers(parsed.artifact.content);
+      const artifactText =
+        isAssistant && parsed.artifact.kind === 'markdown'
+          ? formatNotebookMathMarkdown(rawArtifact)
+          : rawArtifact;
+      const proseText = isAssistant
+        ? formatNotebookMathMarkdown(parsed.proseContent)
+        : parsed.proseContent;
+      return [artifactText, proseText].filter(Boolean).join('\n\n');
     }
-    return message.content;
+    return isAssistant ? formatNotebookMathMarkdown(message.content) : message.content;
   };
 
   const handleCopy = async () => {

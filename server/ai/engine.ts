@@ -53,6 +53,7 @@ import {
   isEthicalHackingPrompt,
 } from './ethicalHackingKnowledge.ts';
 import {
+  NOTEBOOK_MATH_RULE,
   OMNI_CAPABILITIES_INSTRUCTION,
   buildOmniCapabilitiesDashboardHtml,
   isOmniCapabilityInquiry,
@@ -742,6 +743,7 @@ export function buildSystemInstruction(params: {
     '- Visual structure: Use scannable headings, crisp comparison tables, bold key takeaways, and fenced code blocks with language tags.',
     '- ZERO-HALLUCINATION & VERIFIED-TRUTH MANDATE: Never invent, guess, or fabricate statistics, subscriber counts, video titles, book quotes, page/verse numbers, dates, URLs, citations, or claims. If a live tool or pre-grounded payload did not verify a figure, explicitly label it "Unverified / Not publicly visible" rather than guessing.',
     deterministicToolLine,
+    NOTEBOOK_MATH_RULE,
     `Detected task focus: ${params.intent}. Mode posture (${profile.label}): ${profile.systemAddendum}`,
   ];
 

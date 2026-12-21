@@ -5,6 +5,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { ArtifactItem, ArtifactKind } from '../types/clavion';
 import { CodeSandboxPanel, isSandboxSupported, SandboxTriggerButton } from './CodeSandbox';
+import { formatNotebookMathMarkdown } from '../lib/mathNotebookFormatter';
 
 interface MarkdownRendererProps {
   content: string;
@@ -320,6 +321,7 @@ function isSafeImageSrc(src?: string): boolean {
 }
 
 export function MarkdownRenderer({ content, onOpenArtifact }: MarkdownRendererProps) {
+  const displayContent = useMemo(() => formatNotebookMathMarkdown(content), [content]);
   return (
     <div className="text-[15.5px] leading-[1.74] text-[var(--clavion-ink)] dark:tracking-[0.008em] space-y-4 break-words">
       <ReactMarkdown
@@ -440,7 +442,7 @@ export function MarkdownRenderer({ content, onOpenArtifact }: MarkdownRendererPr
           },
         }}
       >
-        {content}
+        {displayContent}
       </ReactMarkdown>
     </div>
   );
