@@ -103,14 +103,22 @@ import {
   loadAutopilotSchedules,
   upsertAutopilotSchedule,
 } from './lib/autopilotScheduler';
+import {
+  applyLiveDocPatchToArtifact,
+  normalizeArtifactTabs,
+  serializeLiveDocMessage,
+  stripStreamingMarkers,
+} from './lib/liveDocUtils';
 import type {
   ArtifactItem,
   AttachmentPayload,
+  CanvasContextPayload,
   ChatMessageRecord,
   CitationItem,
   ClavionEngineId,
   CodeExecutionBlock,
   ConversationRecord,
+  DocActivityOp,
   IntelligenceMode,
   MemoryCategory,
   MemoryItemRecord,
@@ -321,6 +329,7 @@ export default function App() {
         codeExecutions?: CodeExecutionBlock[];
         places?: PlaceCitationItem[];
         toolSteps?: ToolExecutionStep[];
+        docOps?: DocActivityOp[];
         modelUsed?: string;
         attachmentPreviews?: Array<string | undefined>;
       }
@@ -843,6 +852,7 @@ export default function App() {
         codeExecutions: active.codeExecutions ?? extras.codeExecutions,
         places: active.places ?? extras.places,
         toolSteps: active.toolSteps ?? extras.toolSteps,
+        docOps: active.docOps ?? extras.docOps,
         modelUsed: active.modelUsed ?? extras.modelUsed,
       };
     },
@@ -1107,6 +1117,9 @@ export default function App() {
       let places: PlaceCitationItem[] = [];
       let codeExecutions: CodeExecutionBlock[] = [];
       let toolSteps: ToolExecutionStep[] = [];
+      const liveDocArtifactRef: { current: ArtifactItem | null } = { current: null };
+      let liveDocOps: DocActivityOp[] = [];
+      let liveArtifactShouldUpdateDrawer = false;
 
       const initialStreamingMsg: ChatMessageRecord = {
         id: assistantId,
@@ -1122,6 +1135,7 @@ export default function App() {
         codeExecutions: [],
         places: [],
         toolSteps: [],
+        docOps: [],
       };
       setStreamingMessage(initialStreamingMsg);
 
@@ -1136,11 +1150,21 @@ export default function App() {
         }
         if (!streamDirty) return;
         streamDirty = false;
+        const currentLiveDoc = liveDocArtifactRef.current;
+        const nextMsgContent = currentLiveDoc
+          ? serializeLiveDocMessage(accumulatedText, currentLiveDoc, liveDocOps)
+          : accumulatedText;
+        if (currentLiveDoc && liveArtifactShouldUpdateDrawer) {
+          const snapshot = { ...currentLiveDoc, docOps: [...liveDocOps] };
+          setActiveArtifact((prev) =>
+            prev && prev.id !== snapshot.id && !params.canvasContext ? prev : snapshot,
+          );
+        }
         setStreamingMessage((prev) =>
           prev
             ? {
                 ...prev,
-                content: accumulatedText,
+                content: nextMsgContent,
                 reasoningSummary: briefText,
                 mode: resolvedMode,
                 detectedIntent: resolvedIntent,
@@ -1148,6 +1172,7 @@ export default function App() {
                 places,
                 codeExecutions,
                 toolSteps,
+                docOps: liveDocOps,
               }
             : prev,
         );
@@ -1220,6 +1245,80 @@ export default function App() {
           scheduleStreamingFlush();
         } else if (event.type === 'tool_call' && event.toolCall) {
           toolSteps = [...toolSteps, event.toolCall];
+          scheduleStreamingFlush();
+        } else if (event.type === 'artifact_open' && event.artifact) {
+          if (!canvasPreloadTriggered) {
+            canvasPreloadTriggered = true;
+            void import('./components/ArtifactDrawer');
+          }
+          liveDocArtifactRef.current = {
+            id: event.artifact.id,
+            title: event.artifact.title,
+            kind: event.artifact.kind,
+            language: event.artifact.language,
+            content: event.artifact.content || '',
+            tabs: event.artifact.tabs,
+            activeTabId: event.artifact.activeTabId,
+            isStreaming: true,
+            docOps: liveDocOps,
+          };
+          liveArtifactShouldUpdateDrawer =
+            Boolean(params.canvasContext) ||
+            (typeof window !== 'undefined' && window.innerWidth >= 1024);
+          if (liveArtifactShouldUpdateDrawer) {
+            setActiveArtifact({ ...liveDocArtifactRef.current });
+          }
+          scheduleStreamingFlush();
+        } else if (event.type === 'artifact_patch' && event.artifactPatch) {
+          const patch = event.artifactPatch;
+          const prevDoc: ArtifactItem = liveDocArtifactRef.current ?? {
+            id: patch.artifactId,
+            title: 'Clavion Document',
+            kind: 'markdown',
+            language: 'markdown',
+            content: '',
+            isStreaming: true,
+          };
+          liveDocArtifactRef.current = applyLiveDocPatchToArtifact(prevDoc, patch);
+          if (patch.opId && patch.sectionLabel) {
+            const idx = liveDocOps.findIndex((o) => o.id === patch.opId);
+            const nextOp: DocActivityOp = {
+              id: patch.opId,
+              action: patch.opAction || 'update',
+              label: patch.sectionLabel,
+              status: patch.opStatus || 'running',
+              durationMs: patch.durationMs,
+            };
+            liveDocOps =
+              idx === -1
+                ? [...liveDocOps, nextOp]
+                : liveDocOps.map((o, i) => (i === idx ? nextOp : o));
+          }
+          scheduleStreamingFlush();
+        } else if (event.type === 'artifact_close') {
+          const prevDoc = liveDocArtifactRef.current;
+          if (prevDoc) {
+            const rawTabs = event.artifact?.tabs || prevDoc.tabs;
+            const cleanTabs = rawTabs
+              ? rawTabs.map((t) => ({ ...t, content: stripStreamingMarkers(t.content) }))
+              : undefined;
+            const nextActiveId = event.artifact?.activeTabId || prevDoc.activeTabId;
+            const finalRaw = event.artifact?.content || prevDoc.content;
+            const cleanFinal = stripStreamingMarkers(finalRaw);
+            const closedDoc: ArtifactItem = {
+              ...prevDoc,
+              content: cleanFinal,
+              tabs: cleanTabs,
+              activeTabId: nextActiveId,
+              isStreaming: false,
+              activeSectionLabel: undefined,
+              docOps: liveDocOps,
+            };
+            liveDocArtifactRef.current = closedDoc;
+            if (liveArtifactShouldUpdateDrawer) {
+              setActiveArtifact({ ...closedDoc });
+            }
+          }
           scheduleStreamingFlush();
         } else if (event.type === 'memory_suggestion' && event.memorySuggestion) {
           const incoming = event.memorySuggestion;
@@ -1450,6 +1549,7 @@ export default function App() {
             metaRules: loadLocalMetaRules(),
             sensorContext,
             activePlugins: getActivePluginDirectives(),
+            canvasContext: params.canvasContext,
           }),
         });
 
@@ -1485,18 +1585,58 @@ export default function App() {
 
         setLastRetryContext(null);
 
-        if (codeExecutions.length > 0 || places.length > 0 || toolSteps.length > 0 || resolvedModelUsed) {
+        const finishedLiveDoc = liveDocArtifactRef.current
+          ? {
+              ...liveDocArtifactRef.current,
+              content: stripStreamingMarkers(liveDocArtifactRef.current.content),
+              tabs: normalizeArtifactTabs(liveDocArtifactRef.current).map((t) => ({
+                ...t,
+                content: stripStreamingMarkers(t.content),
+              })),
+              isStreaming: false,
+              activeSectionLabel: undefined,
+              docOps: liveDocOps,
+            }
+          : null;
+        if (finishedLiveDoc) {
+          liveDocArtifactRef.current = finishedLiveDoc;
+          if (liveArtifactShouldUpdateDrawer) {
+            setActiveArtifact({ ...finishedLiveDoc });
+          }
+        }
+
+        if (
+          codeExecutions.length > 0 ||
+          places.length > 0 ||
+          toolSteps.length > 0 ||
+          liveDocOps.length > 0 ||
+          resolvedModelUsed
+        ) {
           setRuntimeExtrasByMsgId((prev) => ({
             ...prev,
-            [assistantId]: { codeExecutions, places, toolSteps, modelUsed: resolvedModelUsed },
+            [assistantId]: {
+              codeExecutions,
+              places,
+              toolSteps,
+              docOps: liveDocOps.length > 0 ? liveDocOps : undefined,
+              modelUsed: resolvedModelUsed,
+            },
           }));
         }
+
+        const serializedContent = finishedLiveDoc
+          ? serializeLiveDocMessage(
+              accumulatedText || `Updated **${finishedLiveDoc.title}** in Canvas.`,
+              finishedLiveDoc,
+              liveDocOps,
+            )
+          : accumulatedText || 'No response was generated.';
 
         const finalAssistantRecord: ChatMessageRecord = {
           id: assistantId,
           userId: user?.uid || 'guest',
           role: 'assistant',
-          content: accumulatedText || 'No response was generated.',
+          content: serializedContent,
           mode: resolvedMode,
           detectedIntent: resolvedIntent,
           reasoningSummary: briefText,
@@ -1506,6 +1646,7 @@ export default function App() {
           codeExecutions,
           places,
           toolSteps,
+          docOps: liveDocOps.length > 0 ? liveDocOps : undefined,
           modelUsed: resolvedModelUsed,
         };
 
@@ -1513,7 +1654,7 @@ export default function App() {
         if (
           !params.isTemporary &&
           params.isNewConversation &&
-          accumulatedText &&
+          serializedContent &&
           params.userPrompt.trim().length > 72
         ) {
           try {
@@ -1522,7 +1663,9 @@ export default function App() {
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 prompt: params.userPrompt,
-                reply: accumulatedText,
+                reply: liveDocArtifactRef.current
+                  ? `${liveDocArtifactRef.current.title}\n${accumulatedText}`
+                  : accumulatedText,
               }),
             });
             const titleData = (await titleRes.json()) as { title?: string };
@@ -1548,19 +1691,43 @@ export default function App() {
           });
         }
 
-        const autoCanvas = extractPrimaryCanvasArtifact(accumulatedText, assistantId);
-        if (autoCanvas && typeof window !== 'undefined' && window.innerWidth >= 1024) {
-          setActiveArtifact(autoCanvas);
+        if (!liveDocArtifactRef.current) {
+          const autoCanvas = extractPrimaryCanvasArtifact(accumulatedText, assistantId);
+          if (autoCanvas && typeof window !== 'undefined' && window.innerWidth >= 1024) {
+            setActiveArtifact(autoCanvas);
+          }
         }
       } catch (err) {
         if ((err as { name?: string })?.name === 'AbortError') {
           setLastRetryContext(null);
-          if (accumulatedText.trim().length > 0) {
+          const abortedLiveDoc = liveDocArtifactRef.current
+            ? {
+                ...liveDocArtifactRef.current,
+                content: stripStreamingMarkers(liveDocArtifactRef.current.content),
+                tabs: normalizeArtifactTabs(liveDocArtifactRef.current).map((t) => ({
+                  ...t,
+                  content: stripStreamingMarkers(t.content),
+                })),
+                isStreaming: false,
+                activeSectionLabel: undefined,
+                docOps: liveDocOps,
+              }
+            : null;
+          if (abortedLiveDoc) {
+            liveDocArtifactRef.current = abortedLiveDoc;
+            if (liveArtifactShouldUpdateDrawer) {
+              setActiveArtifact({ ...abortedLiveDoc });
+            }
+          }
+          if (accumulatedText.trim().length > 0 || (abortedLiveDoc && abortedLiveDoc.content.trim().length > 0)) {
+            const partialContent = abortedLiveDoc
+              ? serializeLiveDocMessage(accumulatedText, abortedLiveDoc, liveDocOps)
+              : accumulatedText;
             const partialRecord: ChatMessageRecord = {
               id: assistantId,
               userId: user?.uid || 'guest',
               role: 'assistant',
-              content: accumulatedText,
+              content: partialContent,
               mode: resolvedMode,
               detectedIntent: resolvedIntent,
               reasoningSummary: briefText,
@@ -1570,18 +1737,45 @@ export default function App() {
               codeExecutions,
               places,
               toolSteps,
+              docOps: liveDocOps.length > 0 ? liveDocOps : undefined,
             };
             await persistCompletedTurn(params, partialRecord).catch(() => {
               // Ignore persistence failure on user abort
             });
           }
         } else {
-          if (accumulatedText.trim().length >= 80) {
+          const failedLiveDoc = liveDocArtifactRef.current
+            ? {
+                ...liveDocArtifactRef.current,
+                content: stripStreamingMarkers(liveDocArtifactRef.current.content),
+                tabs: normalizeArtifactTabs(liveDocArtifactRef.current).map((t) => ({
+                  ...t,
+                  content: stripStreamingMarkers(t.content),
+                })),
+                isStreaming: false,
+                activeSectionLabel: undefined,
+                docOps: liveDocOps,
+              }
+            : null;
+          if (failedLiveDoc) {
+            liveDocArtifactRef.current = failedLiveDoc;
+            if (liveArtifactShouldUpdateDrawer) {
+              setActiveArtifact({ ...failedLiveDoc });
+            }
+          }
+          if (accumulatedText.trim().length >= 80 || (failedLiveDoc && failedLiveDoc.content.trim().length >= 80)) {
+            const recoveredContent = failedLiveDoc
+              ? serializeLiveDocMessage(
+                  `${accumulatedText}\n\n*[Self-Healing Recovery: Preserved streamed document cleanly.]*`.trim(),
+                  failedLiveDoc,
+                  liveDocOps,
+                )
+              : `${accumulatedText}\n\n*[Self-Healing Recovery: Preserved streamed checkpoint cleanly.]*`;
             const recoveredRecord: ChatMessageRecord = {
               id: assistantId,
               userId: user?.uid || 'guest',
               role: 'assistant',
-              content: `${accumulatedText}\n\n*[Self-Healing Recovery: Preserved streamed checkpoint cleanly.]*`,
+              content: recoveredContent,
               mode: resolvedMode,
               detectedIntent: resolvedIntent,
               reasoningSummary: briefText,
@@ -1591,6 +1785,7 @@ export default function App() {
               codeExecutions,
               places,
               toolSteps,
+              docOps: liveDocOps.length > 0 ? liveDocOps : undefined,
               modelUsed: resolvedModelUsed,
             };
             await persistCompletedTurn(params, recoveredRecord).catch(() => undefined);
@@ -1666,6 +1861,7 @@ export default function App() {
     prompt: string,
     attachments: AttachmentPayload[],
     overrideMode?: IntelligenceMode,
+    options?: { canvasContext?: CanvasContextPayload },
   ) => {
     const activeMode = overrideMode || mode;
     if (activeProjectId && attachments.length > 0) {
@@ -1737,6 +1933,7 @@ export default function App() {
         isNewConversation: existingTempHistory.length === 0,
         currentMessageCount: existingTempHistory.length + 2,
         isTemporary: true,
+        canvasContext: options?.canvasContext,
       });
       return;
     }
@@ -1832,6 +2029,7 @@ export default function App() {
         isNewConversation: isNew,
         currentMessageCount: existingHistory.length + 2,
         preSyncPromise,
+        canvasContext: options?.canvasContext,
       });
     } catch (err) {
       setStreamError(formatUserFacingError(err, 'Unable to send message.'));
@@ -3294,7 +3492,10 @@ export default function App() {
                 onChangeContent={(updated) =>
                   setActiveArtifact((prev) => (prev ? { ...prev, content: updated } : prev))
                 }
-                onRefineArtifact={(instruction) => void handleSend(instruction, [])}
+                onChangeArtifact={(updatedArtifact) => setActiveArtifact(updatedArtifact)}
+                onRefineArtifact={(instruction, canvasContext) =>
+                  void handleSend(instruction, [], undefined, { canvasContext })
+                }
               />
             </Suspense>
           )}

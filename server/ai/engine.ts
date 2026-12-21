@@ -2,6 +2,7 @@ import { ThinkingLevel, Type, type Content, type Part } from '@google/genai';
 import type {
   ApexMetaRule,
   AttachmentPayload,
+  CanvasContextPayload,
   CitationItem,
   CodeExecutionBlock,
   IntelligenceMode,
@@ -13,6 +14,8 @@ import type {
   ToolPreset,
   YouTubeAssistantContext,
 } from '../../src/types/clavion.ts';
+import { shouldUseLiveDocOrchestrator } from '../../src/lib/liveDocUtils.ts';
+import { runLiveDocOrchestration } from './liveDocs.ts';
 import {
   rankMemoriesWithVectorNetwork,
 } from './apexCore.ts';
@@ -109,6 +112,7 @@ export interface OrchestrationRequest {
   metaRules?: ApexMetaRule[];
   sensorContext?: Record<string, unknown>;
   activePlugins?: Array<{ id: string; name: string; directive: string }>;
+  canvasContext?: CanvasContextPayload;
   signal?: AbortSignal;
   onTelemetry?: (telemetry: OrchestrationTelemetry) => void;
 }
@@ -734,7 +738,7 @@ export function buildSystemInstruction(params: {
     '- Start directly with the substance — never open with empty filler ("Certainly!", "Great question!", "As an AI..."). Put the direct bottom-line answer first, then structured supporting detail.',
     depthRule,
     '- Language fluency: Match the user’s exact language and script effortlessly. If they write in Bengali (বাংলা), reply in warm, natural, modern spoken Bangladeshi Bangla (never stiff dictionary translations). If they write in Banglish, reply in crisp, friendly everyday Banglish keeping technical terms in clear English. If English, reply in sharp, clear modern English.',
-    '- Complete code only: Whenever writing code, provide complete, self-contained, runnable implementations without "// TODO" or truncated placeholders.',
+    '- Uncompromising completeness: Whenever writing code, scripts, articles, or deep guides, deliver complete, self-contained, production-caliber output—NEVER abbreviate with "// TODO", "[continue similarly...]", or hand-waved summaries.',
     '- Visual structure: Use scannable headings, crisp comparison tables, bold key takeaways, and fenced code blocks with language tags.',
     '- ZERO-HALLUCINATION & VERIFIED-TRUTH MANDATE: Never invent, guess, or fabricate statistics, subscriber counts, video titles, book quotes, page/verse numbers, dates, URLs, citations, or claims. If a live tool or pre-grounded payload did not verify a figure, explicitly label it "Unverified / Not publicly visible" rather than guessing.',
     deterministicToolLine,
@@ -1905,6 +1909,95 @@ export async function runClavionStream(
   };
 
   const hasPinnedEngine = Boolean(request.preferredModel && request.preferredModel !== 'auto');
+  const shouldLiveDoc =
+    !hasMaps &&
+    !hasPython &&
+    !request.signal?.aborted &&
+    shouldUseLiveDocOrchestrator({
+      prompt: activeRequest.prompt,
+      history: request.history,
+      hasCanvasContext: Boolean(activeRequest.canvasContext),
+    });
+
+  if (shouldLiveDoc) {
+    let liveModelUsed = hasPinnedEngine && request.preferredModel ? request.preferredModel : CLAVION_FALLBACK_MODELS.deepChain[0];
+    const liveUsageRef: {
+      current: { inputTokens: number; outputTokens: number; thinkingTokens: number } | null;
+    } = { current: null };
+    try {
+      const handled = await runLiveDocOrchestration({
+        ai,
+        prompt: activeRequest.prompt,
+        mode: request.mode,
+        resolvedMode,
+        detectedIntent,
+        preferredModel: request.preferredModel,
+        systemInstruction,
+        baseContents,
+        history: request.history,
+        canvasContext: activeRequest.canvasContext,
+        citations: allCitations,
+        places: allPlaces,
+        signal: request.signal,
+        emit,
+        onSuccessModel: (model, usage) => {
+          liveModelUsed = model;
+          liveUsageRef.current = usage;
+        },
+      });
+      if (handled) {
+        if (!request.signal?.aborted) {
+          const usageSnapshot = liveUsageRef.current;
+          request.onTelemetry?.({
+            model: liveModelUsed,
+            resolvedMode,
+            status: 'success',
+            inputTokens: usageSnapshot?.inputTokens ?? null,
+            outputTokens: usageSnapshot?.outputTokens ?? null,
+            cachedTokens: null,
+            thinkingTokens: usageSnapshot?.thinkingTokens ?? null,
+            usageAvailable: Boolean(usageSnapshot),
+          });
+          recordAuditEntry({
+            intent: activeRequest.canvasContext ? 'canvas edit' : detectedIntent,
+            resolvedMode,
+            modelUsed: liveModelUsed,
+            latencyMs: Date.now() - turnStartedAtMs,
+            outcome: 'success',
+            toolsCalled: ['Clavion Docs'],
+            citationCount: allCitations.length,
+            piiRedactedCount: securityCheck.piiRedacted.length,
+            injectionFlagCount: securityCheck.injectionSignals.length,
+            unverifiedUrlCount: 0,
+            memoriesCaptured: 0,
+            memoriesForgotten: 0,
+          });
+        }
+        return;
+      }
+    } catch (liveErr) {
+      if (request.signal?.aborted) {
+        request.onTelemetry?.({
+          model: liveModelUsed,
+          resolvedMode,
+          status: 'cancelled',
+          inputTokens: null,
+          outputTokens: null,
+          cachedTokens: null,
+          thinkingTokens: null,
+          usageAvailable: false,
+          errorCategory: 'client_aborted',
+          errorMessage: 'Stream aborted by client.',
+        });
+        return;
+      }
+      if (activeRequest.canvasContext) {
+        throw liveErr;
+      }
+      // Fall through cleanly to standard streaming if outline creation failed
+    }
+  }
+
   const useFastInstantLane =
     !hasPinnedEngine &&
     !request.thinkingOverride &&
@@ -1938,7 +2031,7 @@ export async function runClavionStream(
   }
 
   const basePlan = buildStreamAttemptPlan({
-    models: useFastInstantLane ? CLAVION_FALLBACK_MODELS.fastChain : CLAVION_FALLBACK_MODELS.primaryChain,
+    models: useFastInstantLane ? CLAVION_FALLBACK_MODELS.fastChain : CLAVION_FALLBACK_MODELS.deepChain,
     preferredModel: request.preferredModel,
     fastInstant: useFastInstantLane,
     preferPreGroundedToolMode: !hasPinnedEngine,
@@ -2144,8 +2237,8 @@ export async function runClavionStream(
           const streamTimeoutMs =
             attempt.useThinking &&
             (effectiveThinkingLevel === ThinkingLevel.HIGH || effectiveThinkingLevel === ThinkingLevel.XHIGH)
-              ? 16_000
-              : 10_000;
+              ? 35_000
+              : 20_000;
           let streamIdleTimer: ReturnType<typeof setTimeout> | undefined;
           const resetStreamIdleTimer = () => {
             if (streamIdleTimer) clearTimeout(streamIdleTimer);

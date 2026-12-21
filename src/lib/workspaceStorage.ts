@@ -1,6 +1,7 @@
 import type {
   ArtifactItem,
   AttachmentPayload,
+  CanvasContextPayload,
   ChatMessageRecord,
   ClavionEngineId,
   IntelligenceMode,
@@ -18,6 +19,7 @@ export interface RetryContext {
   currentMessageCount: number;
   isTemporary?: boolean;
   preSyncPromise?: Promise<void>;
+  canvasContext?: CanvasContextPayload;
 }
 
 export interface LocalPrefs {

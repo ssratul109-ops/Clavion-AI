@@ -41,6 +41,7 @@ import { ActivityTimeline, SupernaturalThinkingSigil } from './ActivityTimeline'
 import { ClavionLogo } from './ClavionLogo';
 import { CompareAnswerPane } from './CompareAnswerPane';
 import { authFetch } from '../lib/adminApi';
+import { extractLiveDocFromMessage, stripStreamingMarkers } from '../lib/liveDocUtils';
 
 const LazyMarkdownRenderer = lazy(() =>
   import('./MarkdownRenderer').then((mod) => ({ default: mod.MarkdownRenderer })),
@@ -150,6 +151,7 @@ function MessageItemComponent({
 }: MessageItemProps) {
   const [copied, setCopied] = useState(false);
   const [briefOpen, setBriefOpen] = useState(false);
+  const [docsTraceOpen, setDocsTraceOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [refineOpen, setRefineOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -276,9 +278,19 @@ function MessageItemComponent({
     void attemptAudioPlayback(generatedAudio.mode);
   }, [generatedAudio]);
 
+  const getReadableText = () => {
+    const parsed = extractLiveDocFromMessage(message.content);
+    if (parsed.artifact) {
+      return [stripStreamingMarkers(parsed.artifact.content), parsed.proseContent]
+        .filter(Boolean)
+        .join('\n\n');
+    }
+    return message.content;
+  };
+
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(message.content);
+      await navigator.clipboard.writeText(getReadableText());
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
@@ -291,7 +303,7 @@ function MessageItemComponent({
       `# Clavion Response`,
       `Mode: ${MODE_LABELS[message.mode]}${message.modelUsed ? ` · Model: ${message.modelUsed}` : ''}`,
       '',
-      message.content,
+      getReadableText(),
     ];
     if (message.citations.length > 0) {
       parts.push(
@@ -347,7 +359,7 @@ function MessageItemComponent({
       const response = await authFetch('/api/audio/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: message.content, voiceName, format: 'mp3' }),
+        body: JSON.stringify({ text: getReadableText(), voiceName, format: 'mp3' }),
       });
       const data = (await response.json()) as {
         audioBase64?: string;
@@ -654,16 +666,28 @@ function MessageItemComponent({
     );
   }
 
+  const parsedLiveDoc =
+    message.role === 'assistant'
+      ? extractLiveDocFromMessage(message.content)
+      : { artifact: null, docOps: [], proseContent: message.content };
+  const docArtifact = parsedLiveDoc.artifact;
+  const effectiveDocOps =
+    message.docOps && message.docOps.length > 0 ? message.docOps : parsedLiveDoc.docOps;
+  const effectiveProse = parsedLiveDoc.proseContent;
+
   const markdownFallback = (
     <div className="text-[15.5px] leading-[1.74] text-[var(--clavion-ink)] whitespace-pre-wrap break-words">
-      {message.content}
+      {effectiveProse}
     </div>
   );
 
   const placeUrls = new Set((message.places ?? []).map((p) => p.url));
   const webCitations = message.citations.filter((c) => !placeUrls.has(c.url));
-  const replyWordCount = message.content.trim()
-    ? message.content.trim().split(/\s+/).length
+  const readableForMetrics = docArtifact
+    ? `${stripStreamingMarkers(docArtifact.content)}\n\n${effectiveProse}`
+    : message.content;
+  const replyWordCount = readableForMetrics.trim()
+    ? readableForMetrics.trim().split(/\s+/).length
     : 0;
   const replyReadMinutes = Math.max(1, Math.round(replyWordCount / 210));
 
@@ -672,7 +696,7 @@ function MessageItemComponent({
       webCitations.length > 0
         ? `\n\nSources:\n${webCitations.map((c) => `- [${c.title}](${c.url})`).join('\n')}`
         : '';
-    void navigator.clipboard.writeText(`${message.content}${sourcesBlock}`).then(() => {
+    void navigator.clipboard.writeText(`${getReadableText()}${sourcesBlock}`).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     }).catch(() => {});
@@ -843,12 +867,124 @@ function MessageItemComponent({
           </div>
         )}
 
-        {message.content ? (
+        {(effectiveDocOps.length > 0 || docArtifact) && (
+          <div className="space-y-2.5">
+            {effectiveDocOps.length > 0 && (() => {
+              const runningOp = [...effectiveDocOps].reverse().find((op) => op.status === 'running');
+              const totalMs = effectiveDocOps.reduce((sum, op) => sum + (op.durationMs || 0), 0);
+              const isExpanded = docsTraceOpen || Boolean(isStreaming && runningOp);
+              return (
+                <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] overflow-hidden shadow-[inset_0_1px_0_0_var(--clavion-specular)]">
+                  <button
+                    type="button"
+                    onClick={() => setDocsTraceOpen((prev) => !prev)}
+                    className="w-full flex items-center justify-between gap-3 px-3.5 py-2 text-left text-xs hover:bg-[var(--clavion-surface-hover)]/60 transition-colors cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2 min-w-0 font-medium text-[var(--clavion-ink)]">
+                      {runningOp && isStreaming ? (
+                        <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
+                      ) : (
+                        <FileText className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
+                      )}
+                      <span>Clavion Docs</span>
+                      <span className="text-[var(--clavion-ink-subtle)] font-normal truncate">
+                        {runningOp && isStreaming
+                          ? `· ${runningOp.label}`
+                          : totalMs >= 1000
+                            ? `· ${effectiveDocOps.length} steps (${Math.round(totalMs / 1000)}s)`
+                            : `· ${effectiveDocOps.length} steps`}
+                      </span>
+                    </span>
+                    {isExpanded ? (
+                      <ChevronDown className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] shrink-0" />
+                    ) : (
+                      <ChevronRight className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] shrink-0" />
+                    )}
+                  </button>
+                  {isExpanded && (
+                    <div className="px-3.5 py-2 border-t border-[var(--clavion-border)] bg-[var(--clavion-rail)]/55 space-y-1.5">
+                      {effectiveDocOps.map((op) => (
+                        <div
+                          key={op.id}
+                          className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--clavion-ink-muted)]"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide shrink-0 ${
+                                op.action === 'create'
+                                  ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                                  : op.action === 'add_tab'
+                                    ? 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-300'
+                                    : 'bg-amber-500/12 text-amber-600 dark:text-amber-300'
+                              }`}
+                            >
+                              {op.action === 'create'
+                                ? 'Create'
+                                : op.action === 'add_tab'
+                                  ? 'Add tab'
+                                  : 'Update'}
+                            </span>
+                            <span className="truncate">{op.label}</span>
+                          </div>
+                          <span className="text-[10.5px] font-mono-code text-[var(--clavion-ink-subtle)] tabular-nums shrink-0">
+                            {op.status === 'running'
+                              ? 'Live…'
+                              : typeof op.durationMs === 'number' && op.durationMs >= 1000
+                                ? `${Math.round(op.durationMs / 1000)}s`
+                                : 'Done'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {docArtifact && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenArtifact?.({
+                    ...docArtifact,
+                    isStreaming: Boolean(isStreaming),
+                    docOps: effectiveDocOps,
+                  })
+                }
+                className="group/doc w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] hover:bg-[var(--clavion-surface-elevated)] shadow-[inset_0_1px_0_0_var(--clavion-specular)] transition-colors text-left cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-rail)] flex items-center justify-center shrink-0">
+                    <FileText className="w-4 h-4 text-[var(--clavion-accent-ink)]" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[13.5px] font-semibold text-[var(--clavion-ink)] truncate">
+                      {docArtifact.title}
+                    </div>
+                    <div className="text-[11.5px] text-[var(--clavion-ink-muted)] truncate tabular-nums">
+                      {isStreaming
+                        ? 'Streaming live in Canvas…'
+                        : docArtifact.tabs && docArtifact.tabs.length > 1
+                          ? `Clavion Docs · ${docArtifact.tabs.length} tabs`
+                          : `${(docArtifact.language || docArtifact.kind).toUpperCase()} · Click to open`}
+                    </div>
+                  </div>
+                </div>
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-rail)] text-[11.5px] font-medium text-[var(--clavion-ink-muted)] group-hover/doc:text-[var(--clavion-ink)] whitespace-nowrap shrink-0">
+                  <PanelRightOpen className="w-3.5 h-3.5" />
+                  <span>{isStreaming ? 'View live' : 'Open'}</span>
+                </span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {effectiveProse ? (
           <div className="space-y-1">
             <Suspense fallback={markdownFallback}>
-              <LazyMarkdownRenderer content={message.content} onOpenArtifact={onOpenArtifact} />
+              <LazyMarkdownRenderer content={effectiveProse} onOpenArtifact={onOpenArtifact} />
             </Suspense>
-            {isStreaming && (
+            {isStreaming && !docArtifact && (
               <span
                 className="inline-block w-2 h-4 align-middle rounded-[2px] bg-[var(--clavion-accent)] animate-clavion-caret"
                 aria-label="Generating response"
@@ -1168,13 +1304,21 @@ function MessageItemComponent({
                       role="menuitem"
                       onClick={() => {
                         setMoreOpen(false);
-                        onOpenArtifact({
-                          id: `doc_${message.id}`,
-                          title: 'Writing & Document Canvas',
-                          kind: 'markdown',
-                          content: message.content,
-                          language: 'markdown',
-                        });
+                        onOpenArtifact(
+                          docArtifact
+                            ? {
+                                ...docArtifact,
+                                content: stripStreamingMarkers(docArtifact.content),
+                                docOps: effectiveDocOps,
+                              }
+                            : {
+                                id: `doc_${message.id}`,
+                                title: 'Writing & Document Canvas',
+                                kind: 'markdown',
+                                content: effectiveProse,
+                                language: 'markdown',
+                              },
+                        );
                       }}
                       className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left font-medium text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] cursor-pointer"
                     >
@@ -1377,6 +1521,7 @@ export const MessageItem = memo(MessageItemComponent, (prev, next) => {
   if (next.isStreaming) {
     return (
       prev.message.content === next.message.content &&
+      prev.message.docOps === next.message.docOps &&
       prev.streamingStage === next.streamingStage &&
       prev.streamingStages?.length === next.streamingStages?.length
     );
@@ -1391,6 +1536,7 @@ export const MessageItem = memo(MessageItemComponent, (prev, next) => {
   return (
     prev.message.id === next.message.id &&
     prev.message.content === next.message.content &&
+    prev.message.docOps === next.message.docOps &&
     prev.message.createdAtMs === next.message.createdAtMs &&
     prev.message.modelUsed === next.message.modelUsed &&
     prev.message.citations === next.message.citations &&

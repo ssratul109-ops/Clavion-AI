@@ -20,6 +20,17 @@ import {
   frequencyToIntervalMs,
 } from '../src/lib/autopilotScheduler.ts';
 import { buildHtmlPreviewDoc } from '../src/components/CodeSandbox.tsx';
+import {
+  applyLiveDocPatch,
+  applyLiveDocPatchToArtifact,
+  detectCompanionTabRequest,
+  extractLiveDocFromMessage,
+  serializeLiveDocMessage,
+  shouldUseLiveDocOrchestrator,
+  splitMarkdownByActiveMarker,
+  stripStreamingMarkers,
+} from '../src/lib/liveDocUtils.ts';
+import { CLAVION_FALLBACK_MODELS } from '../server/ai/config.ts';
 import type {
   ChatMessageRecord,
   ConversationRecord,
@@ -263,5 +274,242 @@ describe('projectNotebook, autopilotScheduler, and targeted Canvas preview', () 
     const doc = buildHtmlPreviewDoc('<div><h1>Hero</h1><button id="cta">Go</button></div>', false, 'prev_1');
     assert.ok(doc.includes('clavion-preview-select'));
     assert.ok(doc.includes('clavion-clear-selection'));
+  });
+});
+
+describe('Clavion Live Docs & deepChain model routing', () => {
+  it('routes flagship deepChain starting with free-tier gemini-helium', () => {
+    assert.equal(CLAVION_FALLBACK_MODELS.deepChain[0], 'gemini-helium');
+    assert.equal(CLAVION_FALLBACK_MODELS.fastChain[0], 'gemini-3.1-flash-lite');
+  });
+
+  it('applies replace_placeholder streaming patches and strips markers cleanly on completion', () => {
+    const outline = '# Video Script\n\n[Part 1: Hook]\n\n[Part 2: Climax]';
+    const step1 = applyLiveDocPatch(outline, {
+      artifactId: 'doc_1',
+      opId: 'op_1',
+      mode: 'replace_placeholder',
+      targetMarker: '[Part 1: Hook]',
+      delta: '## Part 1: Hook\nImagine staring at',
+      sectionLabel: 'Writing Part 1: Hook',
+      opStatus: 'running',
+    });
+    assert.ok(step1.includes('<!--clavion_active:op_1:Writing Part 1 - Hook-->'));
+    assert.ok(step1.includes('[Part 2: Climax]'));
+
+    const step2 = applyLiveDocPatch(step1, {
+      artifactId: 'doc_1',
+      opId: 'op_1',
+      mode: 'replace_placeholder',
+      targetMarker: '[Part 1: Hook]',
+      delta: ' a dark horizon.',
+      sectionLabel: 'Writing Part 1: Hook',
+      opStatus: 'running',
+    });
+    const segments = splitMarkdownByActiveMarker(step2);
+    assert.equal(segments.some((s) => s.type === 'update_badge'), true);
+    const badge = segments.find((s) => s.type === 'update_badge');
+    assert.ok(badge && badge.type === 'update_badge');
+    assert.equal(badge.label, 'Writing Part 1 - Hook');
+
+    const doneDoc = applyLiveDocPatch(step2, {
+      artifactId: 'doc_1',
+      opId: 'op_1',
+      mode: 'replace_placeholder',
+      delta: '',
+      sectionLabel: 'Writing Part 1: Hook',
+      opStatus: 'done',
+    });
+    assert.equal(doneDoc, stripStreamingMarkers(doneDoc));
+    assert.ok(doneDoc.includes('## Part 1: Hook\nImagine staring at a dark horizon.'));
+    assert.ok(doneDoc.includes('[Part 2: Climax]'));
+  });
+
+  it('round-trips serializeLiveDocMessage & extractLiveDocFromMessage and bounds total bytes < 62KB', () => {
+    const hugeDoc = '# Deep Guide\n\n' + 'Clavion technical architecture benchmark paragraph. '.repeat(2000);
+    const serialized = serializeLiveDocMessage(
+      'I created the complete architecture guide in Canvas.',
+      {
+        id: 'doc_arch_1',
+        title: 'Architecture & Deep Guide',
+        kind: 'markdown',
+        language: 'markdown',
+        content: hugeDoc,
+      },
+      [
+        {
+          id: 'op_outline',
+          action: 'create',
+          label: 'Created outline',
+          status: 'done',
+          durationMs: 1200,
+        },
+        {
+          id: 'op_1',
+          action: 'update',
+          label: 'Wrote Part 1: Foundations',
+          status: 'done',
+          durationMs: 3400,
+        },
+      ],
+    );
+
+    assert.ok(
+      Buffer.byteLength(serialized, 'utf8') < 62_000,
+      'Serialized Live Doc message must fit safely within Firestore 65KB limit',
+    );
+
+    const extracted = extractLiveDocFromMessage(serialized);
+    assert.ok(extracted.artifact);
+    assert.equal(extracted.artifact.id, 'doc_arch_1');
+    assert.equal(extracted.artifact.title, 'Architecture & Deep Guide');
+    assert.equal(extracted.artifact.kind, 'markdown');
+    assert.equal(extracted.docOps.length, 2);
+    assert.equal(extracted.docOps[1].label, 'Wrote Part 1: Foundations');
+    assert.equal(extracted.proseContent, 'I created the complete architecture guide in Canvas.');
+  });
+
+  it('triggers Live Docs orchestrator accurately across English, Banglish follow-ups, and non-doc skips', () => {
+    assert.equal(
+      shouldUseLiveDocOrchestrator({
+        prompt: 'Write a 10 min YouTube script about black holes',
+        history: [],
+      }),
+      true,
+    );
+    assert.equal(
+      shouldUseLiveDocOrchestrator({
+        prompt: 'Dark mode polish',
+        history: [],
+        hasCanvasContext: true,
+      }),
+      true,
+    );
+    assert.equal(
+      shouldUseLiveDocOrchestrator({
+        prompt: 'script strong koro aro cinematic hook daw',
+        history: [
+          { role: 'user', content: 'YouTube script daw' },
+          {
+            role: 'assistant',
+            content: '<clavion_doc id="d1" title="Script" kind="markdown">## Hook\nHello</clavion_doc>\n\nDone.',
+          },
+        ],
+      }),
+      true,
+    );
+    assert.equal(
+      shouldUseLiveDocOrchestrator({
+        prompt: 'Give me a 2 line caption for sunset',
+        history: [],
+      }),
+      false,
+    );
+    assert.equal(
+      shouldUseLiveDocOrchestrator({
+        prompt: 'Build an interactive HTML 3D game with Three.js',
+        history: [],
+      }),
+      false,
+    );
+  });
+
+  it('detects companion tab requests cleanly while preserving in-place edits in current tab', () => {
+    const imgPrompts = detectCompanionTabRequest({
+      prompt: 'ekhon protita part er jonno visual image prompt daw character stick man hobe',
+      hasExistingDoc: true,
+    });
+    assert.equal(imgPrompts.shouldAddTab, true);
+    assert.equal(imgPrompts.suggestedTitle, 'Image prompts');
+
+    const explicitNewTab = detectCompanionTabRequest({
+      prompt: 'add a voiceover clean version in a new tab',
+      hasExistingDoc: true,
+    });
+    assert.equal(explicitNewTab.shouldAddTab, true);
+    assert.equal(explicitNewTab.suggestedTitle, 'Voiceover cut');
+
+    const inPlaceRewrite = detectCompanionTabRequest({
+      prompt: 'Part 1 aro dramatic koro',
+      hasExistingDoc: true,
+    });
+    assert.equal(inPlaceRewrite.shouldAddTab, false);
+  });
+
+  it('applies multi-tab patches cleanly without overwriting Tab 1 and round-trips <clavion_tab> serialization', () => {
+    const baseArtifact = {
+      id: 'doc_multi_1',
+      title: 'Phone Free Script',
+      kind: 'markdown' as const,
+      language: 'markdown',
+      content: '## Part 1: Hook\nImagine staring at a quiet sky.',
+      activeTabId: 'tab_1',
+      tabs: [
+        {
+          id: 'tab_1',
+          title: 'Tab 1',
+          content: '## Part 1: Hook\nImagine staring at a quiet sky.',
+        },
+      ],
+    };
+
+    const withNewTab = applyLiveDocPatchToArtifact(baseArtifact, {
+      artifactId: 'doc_multi_1',
+      mode: 'add_tab',
+      targetTabId: 'tab_prompts',
+      targetTabTitle: 'Image prompts',
+      sectionLabel: 'Added tab: Image prompts',
+      delta: '# Image prompts\n\n[Batch 1: Part 1]',
+      opId: 'op_add',
+      opAction: 'add_tab',
+      opStatus: 'done',
+    });
+
+    assert.equal(withNewTab.tabs?.length, 2);
+    assert.equal(withNewTab.activeTabId, 'tab_prompts');
+    assert.equal(withNewTab.tabs?.[0].content, '## Part 1: Hook\nImagine staring at a quiet sky.');
+
+    const streamingTab = applyLiveDocPatchToArtifact(withNewTab, {
+      artifactId: 'doc_multi_1',
+      mode: 'replace_placeholder',
+      targetTabId: 'tab_prompts',
+      targetTabTitle: 'Image prompts',
+      targetMarker: '[Batch 1: Part 1]',
+      sectionLabel: 'Part 1 stick-man prompts',
+      delta: '1. Minimalist stick-man looking at starry night sky, monochrome charcoal art.',
+      opId: 'op_p1',
+      opAction: 'update',
+      opStatus: 'running',
+    });
+
+    assert.ok(streamingTab.content.includes('<!--clavion_active:op_p1:'));
+
+    const finishedTab = applyLiveDocPatchToArtifact(streamingTab, {
+      artifactId: 'doc_multi_1',
+      mode: 'replace_placeholder',
+      targetTabId: 'tab_prompts',
+      targetTabTitle: 'Image prompts',
+      delta: '',
+      sectionLabel: 'Part 1 stick-man prompts',
+      opId: 'op_p1',
+      opAction: 'update',
+      opStatus: 'done',
+    });
+
+    const serialized = serializeLiveDocMessage(
+      'Added the **Image prompts** tab cleanly.',
+      finishedTab,
+      [{ id: 'op_add', action: 'add_tab', label: 'Added tab: Image prompts', status: 'done' }],
+    );
+    assert.ok(Buffer.byteLength(serialized, 'utf8') < 62_000);
+
+    const parsed = extractLiveDocFromMessage(serialized);
+    assert.ok(parsed.artifact);
+    assert.equal(parsed.artifact.tabs?.length, 2);
+    assert.equal(parsed.artifact.activeTabId, 'tab_prompts');
+    assert.equal(parsed.artifact.tabs?.[0].title, 'Tab 1');
+    assert.equal(parsed.artifact.tabs?.[1].title, 'Image prompts');
+    assert.ok(parsed.artifact.tabs?.[1].content.includes('Minimalist stick-man'));
+    assert.equal(parsed.docOps[0].action, 'add_tab');
   });
 });

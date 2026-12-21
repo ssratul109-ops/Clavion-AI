@@ -6,19 +6,33 @@ import {
   Copy,
   Download,
   Eye,
+  FileText,
   GitCompareArrows,
   History,
   Maximize2,
-  Minimize2,
+  MessageSquare,
   Monitor,
+  Plus,
+  Redo2,
   RotateCcw,
   Smartphone,
   Tablet,
+  Undo2,
   Wrench,
   X,
 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import type { ArtifactItem, ArtifactKind } from '../types/clavion';
+import type {
+  ArtifactItem,
+  ArtifactKind,
+  ArtifactTabItem,
+  CanvasContextPayload,
+} from '../types/clavion';
+import {
+  normalizeArtifactTabs,
+  splitMarkdownByActiveMarker,
+  stripStreamingMarkers,
+} from '../lib/liveDocUtils';
 import { buildHtmlPreviewDoc, CodeSandboxPanel } from './CodeSandbox';
 
 const LazyMarkdownRenderer = lazy(() =>
@@ -67,10 +81,11 @@ interface ArtifactDrawerProps {
   artifact: ArtifactItem;
   onClose: () => void;
   onChangeContent?: (updated: string) => void;
-  onRefineArtifact?: (instruction: string) => void;
+  onChangeArtifact?: (updated: ArtifactItem) => void;
+  onRefineArtifact?: (instruction: string, canvasContext?: CanvasContextPayload) => void;
 }
 
-const QUICK_REFINEMENTS: Array<{ label: string; prompt: string }> = [
+const CODE_QUICK_REFINEMENTS: Array<{ label: string; prompt: string }> = [
   {
     label: 'Dark Theme',
     prompt: 'Adapt the palette and contrast cleanly for a refined dark theme.',
@@ -82,6 +97,21 @@ const QUICK_REFINEMENTS: Array<{ label: string; prompt: string }> = [
   {
     label: 'Polish Layout',
     prompt: 'Refine spacing, typography hierarchy, and mobile responsiveness.',
+  },
+];
+
+const DOC_QUICK_REFINEMENTS: Array<{ label: string; prompt: string }> = [
+  {
+    label: 'Image Prompts Tab',
+    prompt: 'Create serial visual image prompts for every part/section in a new companion tab.',
+  },
+  {
+    label: 'Stronger Hook',
+    prompt: 'Make the opening hook sharper, higher-retention, and more memorable.',
+  },
+  {
+    label: 'Voiceover Tab',
+    prompt: 'Create a clean narration-only voiceover cut in a new tab.',
   },
 ];
 
@@ -111,8 +141,17 @@ export function ArtifactDrawer({
   artifact,
   onClose,
   onChangeContent,
+  onChangeArtifact,
   onRefineArtifact,
 }: ArtifactDrawerProps) {
+  const initialTabs = useMemo(() => normalizeArtifactTabs(artifact), [artifact]);
+  const [tabs, setTabs] = useState<ArtifactTabItem[]>(initialTabs);
+  const [activeTabId, setActiveTabId] = useState<string>(
+    artifact.activeTabId || initialTabs[0].id,
+  );
+  const [renamingTabId, setRenamingTabId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+
   const [content, setContent] = useState(artifact.content);
   const [tab, setTab] = useState<CanvasTab>(artifact.kind === 'code' ? 'edit' : 'preview');
   const [viewport, setViewport] = useState<ViewportMode>('desktop');
@@ -122,12 +161,13 @@ export function ArtifactDrawer({
   const [fullscreen, setFullscreen] = useState(false);
   const [drawerWidthPct, setDrawerWidthPct] = useState(48);
   const [versions, setVersions] = useState<Array<{ label: string; content: string }>>([
-    { label: 'v1', content: artifact.content },
+    { label: 'v1', content: stripStreamingMarkers(artifact.content) },
   ]);
   const [activeVersionIdx, setActiveVersionIdx] = useState(0);
   const lastArtifactIdRef = useRef(artifact.id);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const previewDocRef = useRef<HTMLDivElement | null>(null);
   const [previewTarget, setPreviewTarget] = useState<{
     selector: string;
     outerHtml: string;
@@ -138,35 +178,69 @@ export function ArtifactDrawer({
     endLine: number;
     snippet: string;
   } | null>(null);
+  const [previewTextSelection, setPreviewTextSelection] = useState<{
+    snippet: string;
+  } | null>(null);
+
+  const activeTabObj = useMemo(
+    () => tabs.find((t) => t.id === activeTabId) || tabs[0],
+    [tabs, activeTabId],
+  );
+
+  const cleanArtifactContent = useMemo(
+    () => stripStreamingMarkers(artifact.content),
+    [artifact.content],
+  );
 
   useEffect(() => {
-    setContent(artifact.content);
-    setTab(artifact.kind === 'code' ? 'edit' : 'preview');
-    setPreviewError(null);
-    setPreviewTarget(null);
-    setCodeSelection(null);
+    const incomingTabs = normalizeArtifactTabs(artifact);
+    const incomingActiveId = artifact.activeTabId || incomingTabs[0].id;
+    setTabs(incomingTabs);
+    setActiveTabId(incomingActiveId);
+    const activeTabContent =
+      incomingTabs.find((t) => t.id === incomingActiveId)?.content ?? artifact.content;
+    setContent(activeTabContent);
+
     if (lastArtifactIdRef.current !== artifact.id) {
       lastArtifactIdRef.current = artifact.id;
-      setVersions([{ label: 'v1', content: artifact.content }]);
+      setTab(artifact.kind === 'code' ? 'edit' : 'preview');
+      setPreviewError(null);
+      setPreviewTarget(null);
+      setCodeSelection(null);
+      setPreviewTextSelection(null);
+      const cleanActive = stripStreamingMarkers(activeTabContent);
+      setVersions([{ label: 'v1', content: cleanActive }]);
       setActiveVersionIdx(0);
-    } else {
-      setVersions((prev) => {
-        if (prev.length > 0 && prev[prev.length - 1].content === artifact.content) {
-          return prev;
-        }
-        const next = [...prev, { label: `v${prev.length + 1}`, content: artifact.content }].slice(-10);
-        setActiveVersionIdx(next.length - 1);
-        return next;
-      });
+    } else if (!artifact.isStreaming) {
+      const cleanActive = stripStreamingMarkers(activeTabContent);
+      if (cleanActive.trim().length > 0) {
+        setVersions((prev) => {
+          if (prev.length > 0 && prev[prev.length - 1].content === cleanActive) {
+            return prev;
+          }
+          const next = [...prev, { label: `v${prev.length + 1}`, content: cleanActive }].slice(-12);
+          setActiveVersionIdx(next.length - 1);
+          return next;
+        });
+      }
     }
-  }, [artifact.id, artifact.content, artifact.kind]);
+  }, [artifact]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (renamingTabId) {
+          setRenamingTabId(null);
+          return;
+        }
         if (previewTarget) {
           setPreviewTarget(null);
           iframeRef.current?.contentWindow?.postMessage({ source: 'clavion-clear-selection' }, '*');
+          return;
+        }
+        if (previewTextSelection) {
+          setPreviewTextSelection(null);
+          window.getSelection()?.removeAllRanges();
           return;
         }
         if (fullscreen) setFullscreen(false);
@@ -174,7 +248,7 @@ export function ArtifactDrawer({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [fullscreen, previewTarget]);
+  }, [fullscreen, previewTarget, previewTextSelection, renamingTabId]);
 
   const handleResizeStart = (startEvent: React.MouseEvent) => {
     startEvent.preventDefault();
@@ -195,8 +269,8 @@ export function ArtifactDrawer({
   };
 
   const previewId = useMemo(
-    () => `${artifact.id}_${content.length}`,
-    [artifact.id, content.length],
+    () => `${artifact.id}_${activeTabId}_${content.length}`,
+    [artifact.id, activeTabId, content.length],
   );
 
   useEffect(() => {
@@ -233,18 +307,82 @@ export function ArtifactDrawer({
     return () => window.removeEventListener('message', onMessage);
   }, [previewId]);
 
+  const cleanEditableContent = useMemo(() => stripStreamingMarkers(content), [content]);
+
   const jsonFormatted = useMemo(() => {
     if (artifact.kind !== 'json') return null;
     try {
-      return JSON.stringify(JSON.parse(content), null, 2);
+      return JSON.stringify(JSON.parse(cleanEditableContent), null, 2);
     } catch (err) {
       return `Invalid JSON: ${err instanceof Error ? err.message : 'parse error'}`;
     }
-  }, [artifact.kind, content]);
+  }, [artifact.kind, cleanEditableContent]);
+
+  const syncTabsAndParent = (nextTabs: ArtifactTabItem[], nextActiveId: string, nextContent: string) => {
+    setTabs(nextTabs);
+    setActiveTabId(nextActiveId);
+    setContent(nextContent);
+    if (onChangeArtifact) {
+      onChangeArtifact({
+        ...artifact,
+        content: nextContent,
+        tabs: nextTabs,
+        activeTabId: nextActiveId,
+      });
+    } else {
+      onChangeContent?.(nextContent);
+    }
+  };
+
+  const handleSelectTab = (nextId: string) => {
+    if (nextId === activeTabId) return;
+    const savedTabs = tabs.map((t) => (t.id === activeTabId ? { ...t, content } : t));
+    const target = savedTabs.find((t) => t.id === nextId);
+    if (!target) return;
+    setPreviewTextSelection(null);
+    setCodeSelection(null);
+    syncTabsAndParent(savedTabs, nextId, target.content);
+  };
+
+  const handleAddBlankTab = () => {
+    if (artifact.isStreaming) return;
+    const savedTabs = tabs.map((t) => (t.id === activeTabId ? { ...t, content } : t));
+    const newId = `tab_${Date.now().toString(36)}`;
+    const newTitle = `Tab ${savedTabs.length + 1}`;
+    const blankContent = `# ${newTitle}\n\n`;
+    const nextTabs: ArtifactTabItem[] = [
+      ...savedTabs,
+      {
+        id: newId,
+        title: newTitle,
+        content: blankContent,
+        kind: artifact.kind,
+        language: artifact.language,
+      },
+    ];
+    syncTabsAndParent(nextTabs, newId, blankContent);
+    setTab('edit');
+  };
+
+  const handleRemoveTab = (tabIdToRemove: string) => {
+    if (artifact.isStreaming || tabs.length <= 1) return;
+    const filtered = tabs.filter((t) => t.id !== tabIdToRemove);
+    const nextActive =
+      activeTabId === tabIdToRemove ? filtered[Math.max(0, filtered.length - 1)] : filtered.find((t) => t.id === activeTabId) || filtered[0];
+    syncTabsAndParent(filtered, nextActive.id, nextActive.content);
+  };
+
+  const commitRenameTab = (tabId: string) => {
+    const clean = renameDraft.trim().slice(0, 42);
+    setRenamingTabId(null);
+    if (!clean) return;
+    const nextTabs = tabs.map((t) => (t.id === tabId ? { ...t, title: clean } : t));
+    syncTabsAndParent(nextTabs, activeTabId, content);
+  };
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(content);
+      await navigator.clipboard.writeText(cleanEditableContent);
       setCopied(true);
       setTimeout(() => setCopied(false), 1600);
     } catch {
@@ -254,13 +392,17 @@ export function ArtifactDrawer({
 
   const handleDownload = () => {
     const ext = getFileExtension(artifact.kind, artifact.language);
+    const titleForFile =
+      tabs.length > 1 && activeTabObj?.title && activeTabObj.title !== 'Tab 1'
+        ? `${artifact.title}-${activeTabObj.title}`
+        : artifact.title;
     const safeSlug =
-      artifact.title
+      titleForFile
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-+|-+$/g, '')
-        .slice(0, 40) || 'clavion-artifact';
-    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+        .slice(0, 48) || 'clavion-artifact';
+    const blob = new Blob([cleanEditableContent], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -280,9 +422,9 @@ export function ArtifactDrawer({
       setCodeSelection(null);
       return;
     }
-    const before = content.slice(0, start);
+    const before = cleanEditableContent.slice(0, start);
     const startLine = before.split('\n').length;
-    const selectedText = content.slice(start, end);
+    const selectedText = cleanEditableContent.slice(start, end);
     const endLine = startLine + selectedText.split('\n').length - 1;
     setCodeSelection({
       startLine,
@@ -291,23 +433,48 @@ export function ArtifactDrawer({
     });
   };
 
+  const capturePreviewTextSelection = () => {
+    if (artifact.isStreaming) return;
+    const sel = window.getSelection();
+    const text = sel?.toString().trim() || '';
+    if (text.length < 6) {
+      return;
+    }
+    setPreviewTextSelection({ snippet: text.slice(0, 2200) });
+  };
+
   const triggerRefine = (instruction: string) => {
-    if (!onRefineArtifact || !instruction.trim()) return;
+    if (!onRefineArtifact || !instruction.trim() || artifact.isStreaming) return;
     const langTag = artifact.language || artifact.kind;
-    let targetBlock = '';
+    let targetNote = '';
     if (tab === 'preview' && previewTarget) {
-      targetBlock = `\n\nTARGETED CANVAS ELEMENT (modify ONLY this selected element and its direct styling/behavior, leaving all surrounding layout, scripts, and content intact):\n- Selector: \`${previewTarget.selector}\`${
+      targetNote = `Modify ONLY this selected DOM element and its direct styling/behavior, leaving surrounding layout, scripts, and content intact:\n- Selector: \`${previewTarget.selector}\`${
         previewTarget.textSnippet ? `\n- Visible text: "${previewTarget.textSnippet}"` : ''
       }\n- Element markup:\n\`\`\`html\n${previewTarget.outerHtml}\n\`\`\``;
+    } else if (tab === 'preview' && previewTextSelection) {
+      targetNote = `Modify ONLY the section or lines corresponding to this selected excerpt cleanly, preserving all unrelated parts of this tab:\n\"\"\"\n${previewTextSelection.snippet}\n\"\"\"`;
     } else if (tab === 'edit' && codeSelection) {
-      targetBlock = `\n\nTARGETED CODE SELECTION (modify ONLY lines ${codeSelection.startLine}–${codeSelection.endLine} below cleanly, preserving everything outside that section):\n\`\`\`${langTag}\n${codeSelection.snippet}\n\`\`\``;
+      targetNote = `Modify ONLY lines ${codeSelection.startLine}–${codeSelection.endLine} below cleanly, preserving everything outside that selection:\n\`\`\`${langTag}\n${codeSelection.snippet}\n\`\`\``;
     }
-    onRefineArtifact(
-      `Update the "${artifact.title}" (${langTag}) Canvas artifact with this instruction: ${instruction.trim()}${targetBlock}\n\nReturn the complete updated \`\`\`${langTag}\`\`\` block.\n\nCurrent code:\n\`\`\`${langTag}\n${content.slice(0, 14000)}\n\`\`\``,
+    const mergedTabs = tabs.map((t) =>
+      t.id === activeTabId ? { ...t, content: cleanEditableContent } : t,
     );
+    onRefineArtifact(instruction.trim(), {
+      artifactId: artifact.id,
+      title: artifact.title,
+      kind: artifact.kind,
+      language: artifact.language,
+      content: cleanEditableContent.slice(0, 48_000),
+      targetNote: targetNote || undefined,
+      activeTabId,
+      activeTabTitle: activeTabObj?.title || 'Tab 1',
+      tabs: mergedTabs,
+    });
     setRefineInput('');
     setPreviewTarget(null);
     setCodeSelection(null);
+    setPreviewTextSelection(null);
+    window.getSelection()?.removeAllRanges();
     iframeRef.current?.contentWindow?.postMessage({ source: 'clavion-clear-selection' }, '*');
   };
 
@@ -316,9 +483,15 @@ export function ArtifactDrawer({
     triggerRefine(refineInput);
   };
 
-  const isDirty = content !== artifact.content;
+  const isDirty = cleanEditableContent !== cleanArtifactContent;
 
-  const lineCount = useMemo(() => content.split('\n').length, [content]);
+  const lineCount = useMemo(
+    () => cleanEditableContent.split('\n').length,
+    [cleanEditableContent],
+  );
+
+  const quickActions =
+    artifact.kind === 'markdown' ? DOC_QUICK_REFINEMENTS : CODE_QUICK_REFINEMENTS;
 
   return (
     <aside
@@ -346,24 +519,37 @@ export function ArtifactDrawer({
           <div className="mx-auto h-full w-[2px] bg-transparent group-hover:bg-[var(--clavion-accent)]/60 transition-colors" />
         </div>
       )}
+
       {/* Top Canvas Header */}
       <div className="h-[52px] shrink-0 px-4 flex items-center justify-between gap-2 border-b border-[var(--clavion-border)] bg-[var(--clavion-bg)]">
         <div className="min-w-0 flex items-center gap-2">
+          <FileText className="w-4 h-4 text-[var(--clavion-accent-ink)] shrink-0" />
           <span className="text-xs font-semibold text-[var(--clavion-ink)] truncate">
             {artifact.title}
           </span>
-          <span className="text-[11px] font-mono-code text-[var(--clavion-ink-subtle)] shrink-0">
-            {artifact.language || artifact.kind}
-          </span>
+          {artifact.isStreaming ? (
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-amber-500/35 bg-amber-500/12 text-amber-600 dark:text-amber-300 text-[10.5px] font-semibold shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+              <span className="truncate max-w-[140px]">
+                {artifact.activeSectionLabel || 'Updating'}
+              </span>
+            </span>
+          ) : (
+            <span className="text-[11px] font-mono-code text-[var(--clavion-ink-subtle)] shrink-0">
+              {tabs.length > 1 ? `${tabs.length} tabs` : artifact.language || artifact.kind}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          {isDirty && (
+          {isDirty && !artifact.isStreaming && (
             <button
               type="button"
               onClick={() => {
-                setContent(artifact.content);
-                onChangeContent?.(artifact.content);
+                const resetTabs = tabs.map((t) =>
+                  t.id === activeTabId ? { ...t, content: cleanArtifactContent } : t,
+                );
+                syncTabsAndParent(resetTabs, activeTabId, cleanArtifactContent);
               }}
               className="p-1.5 rounded-lg text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] cursor-pointer"
               aria-label="Reset edits"
@@ -406,11 +592,22 @@ export function ArtifactDrawer({
           <button
             type="button"
             onClick={() => setFullscreen((prev) => !prev)}
-            className="hidden sm:inline-flex p-1.5 rounded-lg text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] cursor-pointer"
-            aria-label={fullscreen ? 'Exit fullscreen' : 'Fullscreen preview'}
-            title={fullscreen ? 'Exit fullscreen (Esc)' : 'Expand fullscreen'}
+            className={`hidden sm:inline-flex items-center gap-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+              fullscreen
+                ? 'px-2.5 py-1.5 border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)]'
+                : 'p-1.5 text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)]'
+            }`}
+            aria-label={fullscreen ? 'Show chat' : 'Fullscreen preview'}
+            title={fullscreen ? 'Return to split chat view (Esc)' : 'Expand workspace'}
           >
-            {fullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+            {fullscreen ? (
+              <>
+                <MessageSquare className="w-3.5 h-3.5" />
+                <span>Show chat</span>
+              </>
+            ) : (
+              <Maximize2 className="w-3.5 h-3.5" />
+            )}
           </button>
 
           <button
@@ -423,6 +620,84 @@ export function ArtifactDrawer({
           </button>
         </div>
       </div>
+
+      {/* Multi-Tab Strip (shown cleanly on multi-tab docs or Markdown docs like Claude Docs) */}
+      {(artifact.kind === 'markdown' || tabs.length > 1) && (
+        <div
+          role="tablist"
+          aria-label="Document tabs"
+          className="shrink-0 px-3 sm:px-4 h-9 border-b border-[var(--clavion-border)] bg-[var(--clavion-bg)] flex items-center gap-1 overflow-x-auto no-scrollbar"
+        >
+          {tabs.map((docTab) => {
+            const isActive = docTab.id === activeTabId;
+            const isRenaming = renamingTabId === docTab.id;
+            return (
+              <div
+                key={docTab.id}
+                className={`group/tab inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium transition-colors shrink-0 ${
+                  isActive
+                    ? 'bg-[var(--clavion-surface)] text-[var(--clavion-ink)] border border-[var(--clavion-border)] shadow-2xs'
+                    : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)]/70'
+                }`}
+              >
+                {isRenaming ? (
+                  <input
+                    type="text"
+                    autoFocus
+                    value={renameDraft}
+                    onChange={(e) => setRenameDraft(e.target.value)}
+                    onBlur={() => commitRenameTab(docTab.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') commitRenameTab(docTab.id);
+                      if (e.key === 'Escape') setRenamingTabId(null);
+                    }}
+                    className="w-24 bg-transparent text-[11.5px] font-medium text-[var(--clavion-ink)] focus:outline-none"
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => handleSelectTab(docTab.id)}
+                    onDoubleClick={() => {
+                      if (!artifact.isStreaming) {
+                        setRenamingTabId(docTab.id);
+                        setRenameDraft(docTab.title);
+                      }
+                    }}
+                    title="Double-click to rename tab"
+                    className="truncate max-w-[140px] cursor-pointer"
+                  >
+                    {docTab.title}
+                  </button>
+                )}
+                {tabs.length > 1 && !artifact.isStreaming && (
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveTab(docTab.id)}
+                    aria-label={`Close ${docTab.title}`}
+                    className="opacity-50 group-hover/tab:opacity-100 hover:text-[var(--clavion-error)] cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+
+          {!artifact.isStreaming && (
+            <button
+              type="button"
+              onClick={handleAddBlankTab}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11.5px] font-medium text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] transition-colors shrink-0 cursor-pointer"
+              title="Add a blank tab"
+            >
+              <Plus className="w-3 h-3" />
+              <span>New tab</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Mode Switcher + Responsive Viewport Bar */}
       <div className="shrink-0 px-3 sm:px-4 py-2 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)] flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
@@ -468,9 +743,49 @@ export function ArtifactDrawer({
             </button>
           )}
 
-          {versions.length > 1 && (
+          {versions.length > 1 && !artifact.isStreaming && (
             <div className="ml-2 inline-flex items-center gap-1 text-[11px] text-[var(--clavion-ink-subtle)]">
-              <History className="w-3 h-3 shrink-0" />
+              <button
+                type="button"
+                disabled={activeVersionIdx <= 0}
+                onClick={() => {
+                  const idx = Math.max(0, activeVersionIdx - 1);
+                  const snap = versions[idx];
+                  if (snap) {
+                    setActiveVersionIdx(idx);
+                    const updatedTabs = tabs.map((t) =>
+                      t.id === activeTabId ? { ...t, content: snap.content } : t,
+                    );
+                    syncTabsAndParent(updatedTabs, activeTabId, snap.content);
+                  }
+                }}
+                aria-label="Undo to previous version"
+                title="Previous version"
+                className="p-1 rounded-md hover:bg-[var(--clavion-surface)] disabled:opacity-35 cursor-pointer disabled:cursor-default"
+              >
+                <Undo2 className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                disabled={activeVersionIdx >= versions.length - 1}
+                onClick={() => {
+                  const idx = Math.min(versions.length - 1, activeVersionIdx + 1);
+                  const snap = versions[idx];
+                  if (snap) {
+                    setActiveVersionIdx(idx);
+                    const updatedTabs = tabs.map((t) =>
+                      t.id === activeTabId ? { ...t, content: snap.content } : t,
+                    );
+                    syncTabsAndParent(updatedTabs, activeTabId, snap.content);
+                  }
+                }}
+                aria-label="Redo to next version"
+                title="Next version"
+                className="p-1 rounded-md hover:bg-[var(--clavion-surface)] disabled:opacity-35 cursor-pointer disabled:cursor-default"
+              >
+                <Redo2 className="w-3 h-3" />
+              </button>
+              <History className="w-3 h-3 shrink-0 ml-0.5" />
               <select
                 value={activeVersionIdx}
                 onChange={(e) => {
@@ -478,8 +793,10 @@ export function ArtifactDrawer({
                   const snap = versions[idx];
                   if (snap) {
                     setActiveVersionIdx(idx);
-                    setContent(snap.content);
-                    onChangeContent?.(snap.content);
+                    const updatedTabs = tabs.map((t) =>
+                      t.id === activeTabId ? { ...t, content: snap.content } : t,
+                    );
+                    syncTabsAndParent(updatedTabs, activeTabId, snap.content);
                   }
                 }}
                 aria-label="Canvas version history"
@@ -559,11 +876,14 @@ export function ArtifactDrawer({
         {tab === 'diff' ? (() => {
           const baseSnapshot =
             isDirty
-              ? artifact.content
+              ? cleanArtifactContent
               : versions.length > 1
                 ? versions[Math.max(0, activeVersionIdx - 1)].content
-                : artifact.content;
-          const diff = computeSimpleLineDiff(baseSnapshot, content);
+                : cleanArtifactContent;
+          const diff = computeSimpleLineDiff(
+            stripStreamingMarkers(baseSnapshot),
+            cleanEditableContent,
+          );
           return (
             <div className="p-4 space-y-2.5">
               <div className="flex items-center justify-between text-xs px-1">
@@ -607,10 +927,14 @@ export function ArtifactDrawer({
           <div className="h-full p-4 flex flex-col gap-2">
             <textarea
               ref={textareaRef}
-              value={content}
+              value={cleanEditableContent}
+              readOnly={Boolean(artifact.isStreaming)}
               onChange={(e) => {
-                setContent(e.target.value);
-                onChangeContent?.(e.target.value);
+                const updatedText = e.target.value;
+                const nextTabs = tabs.map((t) =>
+                  t.id === activeTabId ? { ...t, content: updatedText } : t,
+                );
+                syncTabsAndParent(nextTabs, activeTabId, updatedText);
               }}
               onSelect={captureTextareaSelection}
               onMouseUp={captureTextareaSelection}
@@ -620,8 +944,14 @@ export function ArtifactDrawer({
               className="flex-1 w-full min-h-[360px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 text-[13px] leading-relaxed font-mono-code text-[var(--clavion-ink)] focus:outline-none focus:border-[var(--clavion-accent)] resize-none"
             />
             <div className="flex items-center justify-between text-[11px] text-[var(--clavion-ink-subtle)] tabular-nums px-1">
-              <span>{lineCount} lines · {content.length.toLocaleString()} chars</span>
-              <span>{isDirty ? 'Unsaved local edit' : 'In sync'}</span>
+              <span>{lineCount} lines · {cleanEditableContent.length.toLocaleString()} chars</span>
+              <span>
+                {artifact.isStreaming
+                  ? 'Streaming live…'
+                  : isDirty
+                    ? 'Edited locally'
+                    : 'In sync'}
+              </span>
             </div>
           </div>
         ) : artifact.kind === 'html' || artifact.kind === 'svg' ? (
@@ -639,7 +969,7 @@ export function ArtifactDrawer({
                 title={artifact.title}
                 sandbox="allow-scripts"
                 referrerPolicy="no-referrer"
-                srcDoc={buildHtmlPreviewDoc(content, artifact.kind === 'svg', previewId)}
+                srcDoc={buildHtmlPreviewDoc(cleanEditableContent, artifact.kind === 'svg', previewId)}
                 className="w-full h-full min-h-[420px] border-0 bg-white"
               />
             </div>
@@ -647,7 +977,7 @@ export function ArtifactDrawer({
         ) : artifact.kind === 'js' || artifact.kind === 'csv' ? (
           <div className="p-4">
             <div className="rounded-xl border border-[var(--clavion-border)] overflow-hidden">
-              <CodeSandboxPanel kind={artifact.kind} code={content} onClose={onClose} />
+              <CodeSandboxPanel kind={artifact.kind} code={cleanEditableContent} onClose={onClose} />
             </div>
           </div>
         ) : artifact.kind === 'json' ? (
@@ -655,13 +985,45 @@ export function ArtifactDrawer({
             {jsonFormatted}
           </pre>
         ) : (
-          <div className="p-5 sm:p-6">
+          <div
+            ref={previewDocRef}
+            onMouseUp={capturePreviewTextSelection}
+            onKeyUp={capturePreviewTextSelection}
+            className="p-5 sm:p-7 max-w-3xl mx-auto"
+          >
             <Suspense
               fallback={
                 <div className="text-xs text-[var(--clavion-ink-muted)]">Rendering document…</div>
               }
             >
-              <LazyMarkdownRenderer content={content} />
+              {(() => {
+                const segments = splitMarkdownByActiveMarker(content);
+                if (segments.length === 0) {
+                  return <LazyMarkdownRenderer content={cleanEditableContent} />;
+                }
+                const hasBadge = segments.some((seg) => seg.type === 'update_badge');
+                if (!hasBadge) {
+                  return <LazyMarkdownRenderer content={cleanEditableContent} />;
+                }
+                return (
+                  <div className="space-y-4">
+                    {segments.map((seg, idx) =>
+                      seg.type === 'update_badge' ? (
+                        <div
+                          key={`badge-${idx}`}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-amber-500/35 bg-amber-500/12 text-amber-600 dark:text-amber-300 text-[11px] font-semibold"
+                        >
+                          <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                          <span>Update</span>
+                          <span className="font-normal opacity-80">· {seg.label}</span>
+                        </div>
+                      ) : (
+                        <LazyMarkdownRenderer key={`md-${idx}`} content={seg.text} />
+                      ),
+                    )}
+                  </div>
+                );
+              })()}
             </Suspense>
           </div>
         )}
@@ -670,13 +1032,34 @@ export function ArtifactDrawer({
       {/* Bottom Interactive Refinement Bar */}
       {onRefineArtifact && (
         <div className="shrink-0 border-t border-[var(--clavion-border)] bg-[var(--clavion-bg)] px-3.5 py-2.5 space-y-2">
+          {tab === 'preview' && previewTextSelection && (
+            <div className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-lg border border-[var(--clavion-accent)]/35 bg-[var(--clavion-accent-soft)] text-[11px] text-[var(--clavion-ink)]">
+              <span className="truncate">
+                Selected: &ldquo;{previewTextSelection.snippet.slice(0, 70)}
+                {previewTextSelection.snippet.length > 70 ? '…' : ''}&rdquo;
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setPreviewTextSelection(null);
+                  window.getSelection()?.removeAllRanges();
+                }}
+                aria-label="Clear selected excerpt"
+                className="text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] shrink-0 cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-            {QUICK_REFINEMENTS.map((item) => (
+            {quickActions.map((item) => (
               <button
                 key={item.label}
                 type="button"
+                disabled={Boolean(artifact.isStreaming)}
                 onClick={() => triggerRefine(item.prompt)}
-                className="px-2.5 py-1 rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] text-[11px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-2.5 py-1 rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] disabled:opacity-45 text-[11px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-default"
               >
                 {item.label}
               </button>
@@ -691,21 +1074,25 @@ export function ArtifactDrawer({
               placeholder={
                 tab === 'preview' && previewTarget
                   ? `Edit selected ${previewTarget.selector.split(' > ').pop() || 'element'}…`
-                  : tab === 'edit' && codeSelection
-                    ? `Edit lines ${codeSelection.startLine}–${codeSelection.endLine}…`
-                    : 'Ask Clavion to refine this Canvas…'
+                  : tab === 'preview' && previewTextSelection
+                    ? 'Ask Clavion about the selected text…'
+                    : tab === 'edit' && codeSelection
+                      ? `Edit lines ${codeSelection.startLine}–${codeSelection.endLine}…`
+                      : artifact.kind === 'markdown'
+                        ? 'Ask Clavion to edit this tab or add a new tab…'
+                        : 'Ask Clavion to refine this Canvas…'
               }
               aria-label="Refine canvas instruction"
               className="flex-1 min-w-0 h-9 px-3 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]"
             />
             <button
               type="submit"
-              disabled={!refineInput.trim()}
+              disabled={!refineInput.trim() || Boolean(artifact.isStreaming)}
               aria-label="Apply canvas update"
               className="h-9 px-3 inline-flex items-center gap-1 rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:bg-[var(--clavion-surface-subtle)] text-[var(--clavion-accent-contrast)] disabled:text-[var(--clavion-ink-subtle)] text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-default"
             >
               <ArrowUp className="w-3.5 h-3.5" />
-              <span>Update</span>
+              <span>{artifact.isStreaming ? 'Writing…' : 'Update'}</span>
             </button>
           </form>
         </div>

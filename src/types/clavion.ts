@@ -109,6 +109,7 @@ export interface ChatMessageRecord {
   codeExecutions?: CodeExecutionBlock[];
   places?: PlaceCitationItem[];
   toolSteps?: ToolExecutionStep[];
+  docOps?: DocActivityOp[];
   modelUsed?: string;
 }
 
@@ -155,6 +156,48 @@ export interface RecentThreadContext {
   updatedAtMs?: number;
 }
 
+export interface DocActivityOp {
+  id: string;
+  action: 'create' | 'update' | 'add_tab';
+  label: string;
+  status: 'running' | 'done';
+  durationMs?: number;
+}
+
+export interface ArtifactTabItem {
+  id: string;
+  title: string;
+  content: string;
+  kind?: ArtifactKind;
+  language?: string;
+}
+
+export interface ArtifactPatchPayload {
+  artifactId: string;
+  mode: 'replace_placeholder' | 'replace_full' | 'append' | 'add_tab';
+  targetMarker?: string;
+  targetTabId?: string;
+  targetTabTitle?: string;
+  sectionLabel?: string;
+  delta: string;
+  opId?: string;
+  opAction?: 'create' | 'update' | 'add_tab';
+  opStatus?: 'running' | 'done';
+  durationMs?: number;
+}
+
+export interface CanvasContextPayload {
+  artifactId?: string;
+  title: string;
+  kind: ArtifactKind;
+  language?: string;
+  content: string;
+  targetNote?: string;
+  activeTabId?: string;
+  activeTabTitle?: string;
+  tabs?: ArtifactTabItem[];
+}
+
 export interface StreamEvent {
   type:
     | 'stage'
@@ -164,6 +207,9 @@ export interface StreamEvent {
     | 'places'
     | 'code_exec'
     | 'tool_call'
+    | 'artifact_open'
+    | 'artifact_patch'
+    | 'artifact_close'
     | 'memory_suggestion'
     | 'memory_forget'
     | 'followups'
@@ -178,6 +224,16 @@ export interface StreamEvent {
   places?: PlaceCitationItem[];
   codeExec?: CodeExecutionBlock;
   toolCall?: ToolExecutionStep;
+  artifact?: {
+    id: string;
+    title: string;
+    kind: ArtifactKind;
+    language?: string;
+    content?: string;
+    activeTabId?: string;
+    tabs?: ArtifactTabItem[];
+  };
+  artifactPatch?: ArtifactPatchPayload;
   memorySuggestion?: MemorySuggestion;
   forgetQuery?: string;
   followUps?: string[];
@@ -192,6 +248,11 @@ export interface ArtifactItem {
   kind: ArtifactKind;
   content: string;
   language?: string;
+  tabs?: ArtifactTabItem[];
+  activeTabId?: string;
+  isStreaming?: boolean;
+  activeSectionLabel?: string;
+  docOps?: DocActivityOp[];
 }
 
 export interface YouTubeRecentVideo {

@@ -465,6 +465,7 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
     metaRules?: unknown;
     sensorContext?: unknown;
     activePlugins?: unknown;
+    canvasContext?: unknown;
   };
 
   if (typeof body.prompt !== 'string' || !body.prompt.trim()) {
@@ -641,6 +642,77 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
         .slice(0, 30)
     : undefined;
 
+  let canvasContext:
+    | {
+        artifactId?: string;
+        title: string;
+        kind: 'html' | 'svg' | 'js' | 'csv' | 'json' | 'markdown' | 'code';
+        language?: string;
+        content: string;
+        targetNote?: string;
+        activeTabId?: string;
+        activeTabTitle?: string;
+        tabs?: Array<{
+          id: string;
+          title: string;
+          content: string;
+          kind?: 'html' | 'svg' | 'js' | 'csv' | 'json' | 'markdown' | 'code';
+          language?: string;
+        }>;
+      }
+    | undefined;
+  if (body.canvasContext && typeof body.canvasContext === 'object' && !Array.isArray(body.canvasContext)) {
+    const rawCc = body.canvasContext as Record<string, unknown>;
+    const allowedKinds = new Set(['html', 'svg', 'js', 'csv', 'json', 'markdown', 'code']);
+    if (
+      typeof rawCc.title === 'string' &&
+      rawCc.title.trim() &&
+      typeof rawCc.content === 'string' &&
+      rawCc.content.trim()
+    ) {
+      const kind =
+        typeof rawCc.kind === 'string' && allowedKinds.has(rawCc.kind)
+          ? (rawCc.kind as 'html' | 'svg' | 'js' | 'csv' | 'json' | 'markdown' | 'code')
+          : 'markdown';
+      const sanitizedTabs = Array.isArray(rawCc.tabs)
+        ? rawCc.tabs
+            .filter(
+              (t): t is Record<string, unknown> =>
+                Boolean(t) &&
+                typeof t === 'object' &&
+                typeof (t as { title?: unknown }).title === 'string' &&
+                typeof (t as { content?: unknown }).content === 'string',
+            )
+            .slice(0, 8)
+            .map((t, idx) => ({
+              id:
+                typeof t.id === 'string' && t.id.trim()
+                  ? t.id.trim().slice(0, 48)
+                  : `tab_${idx + 1}`,
+              title: (t.title as string).trim().slice(0, 48) || `Tab ${idx + 1}`,
+              content: (t.content as string).slice(0, 48_000),
+              kind:
+                typeof t.kind === 'string' && allowedKinds.has(t.kind)
+                  ? (t.kind as 'html' | 'svg' | 'js' | 'csv' | 'json' | 'markdown' | 'code')
+                  : kind,
+              language: typeof t.language === 'string' ? t.language.trim().slice(0, 32) : undefined,
+            }))
+        : undefined;
+      canvasContext = {
+        artifactId: typeof rawCc.artifactId === 'string' ? rawCc.artifactId.trim().slice(0, 80) : undefined,
+        title: rawCc.title.trim().slice(0, 140),
+        kind,
+        language: typeof rawCc.language === 'string' ? rawCc.language.trim().slice(0, 32) : undefined,
+        content: rawCc.content.slice(0, 48_000),
+        targetNote: typeof rawCc.targetNote === 'string' ? rawCc.targetNote.trim().slice(0, 4000) : undefined,
+        activeTabId: typeof rawCc.activeTabId === 'string' ? rawCc.activeTabId.trim().slice(0, 48) : undefined,
+        activeTabTitle:
+          typeof rawCc.activeTabTitle === 'string' ? rawCc.activeTabTitle.trim().slice(0, 48) : undefined,
+        tabs: sanitizedTabs && sanitizedTabs.length > 0 ? sanitizedTabs : undefined,
+      };
+    }
+  }
+
   const exec = await prepareAiExecution(req, preferredModel || CLAVION_MODELS.primary, mode);
   if (!exec.allowed) {
     res.status(exec.statusCode).json({ error: exec.error });
@@ -659,7 +731,7 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
   const abortController = new AbortController();
   const timeoutHandle = setTimeout(() => {
     abortController.abort(new Error('Streaming response timed out.'));
-  }, 120_000);
+  }, 300_000);
 
   let clientClosed = false;
   const onDisconnect = () => {
@@ -703,6 +775,7 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
         metaRules,
         sensorContext,
         activePlugins,
+        canvasContext,
         signal: abortController.signal,
         onTelemetry: (telemetry) => {
           telemetryPersisted = true;
