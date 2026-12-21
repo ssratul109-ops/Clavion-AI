@@ -1232,9 +1232,9 @@ export function Composer({
 
           <div
             data-testid="composer-toolbar"
-            className="flex items-center justify-between gap-2 px-3.5 sm:px-4 py-2 border-t border-[var(--clavion-border)]/70"
+            className="flex flex-wrap items-center justify-between gap-x-1 gap-y-1 px-2 sm:px-4 py-1.5 sm:py-2 border-t border-[var(--clavion-border)]/70"
           >
-            {/* Left controls: Attach + Brain Engine + Mode selector + Tools selector */}
+            {/* Left controls: Attach + Brain Engine + Mode selector + Tools selector + Prompts */}
             <div className="flex items-center gap-0.5 sm:gap-1 min-w-0">
               <input
                 ref={fileInputRef}
@@ -1248,7 +1248,7 @@ export function Composer({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="p-2 min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                className="w-[30px] h-8 sm:w-auto sm:h-auto sm:min-w-[38px] sm:min-h-[38px] p-1 sm:p-2 flex items-center justify-center rounded-xl text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
                 aria-label="Attach files (Universal: MP3, MP4, images, docs, up to 50 files)"
                 title="Attach files (Universal: Audio, Video, Images, Docs, Code — up to 50 files)"
               >
@@ -1256,7 +1256,7 @@ export function Composer({
               </button>
 
               {onPreferredModelChange && (
-                <div className="relative" ref={engineMenuRef}>
+                <div className="relative shrink-0" ref={engineMenuRef}>
                   <button
                     type="button"
                     data-testid="engine-menu-btn"
@@ -1269,7 +1269,7 @@ export function Composer({
                     aria-expanded={engineMenuOpen}
                     aria-label="Select AI engine"
                     title={`${activeEngineObj.label} — ${activeEngineObj.hint}`}
-                    className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 min-w-[34px] min-h-[34px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
+                    className={`inline-flex items-center justify-center gap-1.5 w-[30px] h-8 sm:w-auto sm:px-2.5 sm:min-w-[34px] sm:min-h-[34px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
                       preferredModel !== 'auto'
                         ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
                         : 'text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)]'
@@ -1330,7 +1330,7 @@ export function Composer({
               )}
 
               {/* Unified Mode Popover */}
-              <div className="relative" ref={modeMenuRef}>
+              <div className="relative min-w-0" ref={modeMenuRef}>
                 <button
                   type="button"
                   data-testid="mode-menu-btn"
@@ -1343,15 +1343,15 @@ export function Composer({
                   aria-expanded={modeMenuOpen}
                   aria-label="Select intelligence mode"
                   title={activeModeObj.hint}
-                  className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 min-h-[34px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
+                  className={`inline-flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 h-8 sm:min-h-[34px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
                     mode !== 'auto'
                       ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
                       : 'text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)]'
                   }`}
                 >
                   <ActiveModeIcon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{activeModeObj.label}</span>
-                  <ChevronDown className="w-3 h-3 opacity-60 shrink-0" />
+                  <span className="max-w-[68px] sm:max-w-none truncate">{activeModeObj.label}</span>
+                  <ChevronDown className="w-3 h-3 opacity-60 shrink-0 hidden sm:inline" />
                 </button>
 
                 {modeMenuOpen && (
@@ -1399,7 +1399,7 @@ export function Composer({
               </div>
 
               {/* Unified Tools Popover */}
-              <div className="relative flex items-center" ref={toolsMenuRef}>
+              <div className="relative flex items-center min-w-0" ref={toolsMenuRef}>
                 <button
                   type="button"
                   data-testid="tools-menu-btn"
@@ -1412,22 +1412,22 @@ export function Composer({
                   aria-expanded={toolsMenuOpen}
                   aria-label="Select workspace tools"
                   title={activeToolObj.hint}
-                  className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 min-h-[34px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
+                  className={`inline-flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 h-8 sm:min-h-[34px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
                     toolPreset !== 'auto'
                       ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
                       : 'text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)]'
                   }`}
                 >
                   <ActiveToolIcon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{activeToolObj.shortLabel}</span>
-                  <ChevronDown className="w-3 h-3 opacity-70 shrink-0" />
+                  <span className="max-w-[68px] sm:max-w-none truncate">{activeToolObj.shortLabel}</span>
+                  <ChevronDown className="w-3 h-3 opacity-70 shrink-0 hidden sm:inline" />
                 </button>
 
                 {toolPreset !== 'auto' && (
                   <button
                     type="button"
                     onClick={() => handleSelectTool('auto')}
-                    className="ml-0.5 p-1 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] cursor-pointer"
+                    className="ml-0.5 p-1 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] cursor-pointer shrink-0"
                     aria-label="Clear tool preset"
                     title="Reset tool to Auto"
                   >
@@ -1579,7 +1579,7 @@ export function Composer({
                   onClick={onOpenPrompts}
                   aria-label="Open saved prompts library"
                   title="Saved Prompts & Workflows"
-                  className="inline-flex items-center justify-center w-[34px] h-[34px] rounded-xl text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                  className="inline-flex items-center justify-center w-[30px] h-8 sm:w-[34px] sm:h-[34px] rounded-xl text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
                 >
                   <Bookmark className="w-3.5 h-3.5 shrink-0" />
                 </button>
@@ -1587,7 +1587,7 @@ export function Composer({
             </div>
 
             {/* Right controls: Enhance + Live Studio + Voice Dictation + Send */}
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-0.5 sm:gap-1 shrink-0 ml-auto">
               {enhancedUndoText !== null && !enhancing && (
                 <button
                   type="button"
@@ -1595,7 +1595,7 @@ export function Composer({
                     setText(enhancedUndoText);
                     setEnhancedUndoText(null);
                   }}
-                  className="inline-flex items-center gap-1 px-2 min-w-[34px] min-h-[34px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1 w-8 h-8 sm:w-auto sm:px-2 sm:min-w-[34px] sm:min-h-[34px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   aria-label="Undo prompt enhancement"
                   title="Restore original prompt"
                 >
@@ -1609,7 +1609,7 @@ export function Composer({
                   type="button"
                   onClick={() => void handleEnhancePrompt()}
                   disabled={enhancing || transcribing}
-                  className="inline-flex items-center gap-1 px-2 min-w-[34px] min-h-[34px] rounded-xl text-xs font-medium text-[var(--clavion-accent-ink)] hover:bg-[var(--clavion-accent-soft)] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                  className="inline-flex items-center justify-center gap-1 w-8 h-8 sm:w-auto sm:px-2 sm:min-w-[34px] sm:min-h-[34px] rounded-xl text-xs font-medium text-[var(--clavion-accent-ink)] hover:bg-[var(--clavion-accent-soft)] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
                   aria-label="Enhance prompt with AI"
                   title="Upgrade prompt clarity & structure"
                 >
@@ -1625,7 +1625,7 @@ export function Composer({
               <button
                 type="button"
                 onClick={onOpenLiveStudio}
-                className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 min-w-[34px] min-h-[34px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-accent-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                className="inline-flex items-center justify-center gap-1.5 w-[30px] h-8 sm:w-auto sm:px-2.5 sm:min-w-[34px] sm:min-h-[34px] rounded-xl text-xs font-medium text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-accent-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
                 aria-label="Open Clavion Live Studio"
                 title="Live Voice, Camera Vision & Translation"
               >
@@ -1637,7 +1637,9 @@ export function Composer({
                 type="button"
                 onClick={recording ? stopRecording : startRecording}
                 disabled={transcribing}
-                className={`inline-flex items-center justify-center gap-1.5 px-2 min-w-[34px] min-h-[34px] rounded-xl text-xs font-medium transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
+                className={`inline-flex items-center justify-center gap-1.5 h-8 sm:min-w-[34px] sm:min-h-[34px] ${
+                  recording ? 'px-2' : 'w-[30px] sm:w-auto sm:px-2'
+                } rounded-xl text-xs font-medium transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
                   recording
                     ? 'bg-[var(--clavion-error-bg)] text-[var(--clavion-error-accent)]'
                     : 'text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)]'
@@ -1659,7 +1661,7 @@ export function Composer({
                 <button
                   type="button"
                   onClick={onStopStreaming}
-                  className="p-2 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-xl bg-[var(--clavion-ink)] text-[var(--clavion-bg)] hover:opacity-90 transition-opacity cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                  className="w-[30px] h-8 sm:w-auto sm:h-auto sm:min-w-[34px] sm:min-h-[34px] p-1 sm:p-2 flex items-center justify-center rounded-xl bg-[var(--clavion-ink)] text-[var(--clavion-bg)] hover:opacity-90 transition-opacity cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
                   aria-label="Stop generating"
                   title="Stop generating"
                 >
@@ -1670,7 +1672,7 @@ export function Composer({
                   type="button"
                   onClick={handleSubmit}
                   disabled={(!text.trim() && attachments.length === 0) || transcribing}
-                  className="p-2 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:bg-[var(--clavion-surface-subtle)] text-[var(--clavion-accent-contrast)] disabled:text-[var(--clavion-ink-subtle)] transition-colors cursor-pointer disabled:cursor-default focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                  className="w-[30px] h-8 sm:w-auto sm:h-auto sm:min-w-[34px] sm:min-h-[34px] p-1 sm:p-2 flex items-center justify-center rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] disabled:bg-[var(--clavion-surface-subtle)] text-[var(--clavion-accent-contrast)] disabled:text-[var(--clavion-ink-subtle)] transition-colors cursor-pointer disabled:cursor-default focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
                   aria-label="Send message"
                 >
                   <ArrowUp className="w-4 h-4" />

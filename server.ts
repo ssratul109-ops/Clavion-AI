@@ -96,8 +96,8 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
         'An intelligent, structured all-in-one AI assistant with deep analysis, live web research, memory, and multimodal reasoning.',
       lang: 'en',
       dir: 'ltr',
-      theme_color: '#0A0A0A',
-      background_color: '#000000',
+      theme_color: '#121214',
+      background_color: '#121214',
       display: 'standalone',
       display_override: ['standalone', 'minimal-ui'],
       prefer_related_applications: false,
@@ -212,11 +212,14 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
     app.use(
       express.static(distDir, {
         setHeaders: (res, filePath) => {
+          const base = path.basename(filePath);
           if (filePath.endsWith('.webmanifest')) {
             res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
-            res.setHeader('Cache-Control', 'no-cache');
-          } else if (path.basename(filePath) === 'sw.js' || path.basename(filePath) === 'registerSW.js') {
-            res.setHeader('Cache-Control', 'no-cache');
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          } else if (base === 'index.html' || base === 'sw.js' || base === 'registerSW.js') {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
           } else if (filePath.includes(`${path.sep}assets${path.sep}`) || filePath.includes('/assets/')) {
             // Hashed bundle chunks and stylesheets: immutable 1 year cache
             res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
@@ -231,6 +234,9 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
     app.use((_req, res) => {
       const indexPath = path.join(distDir, 'index.html');
       if (fs.existsSync(indexPath)) {
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
         res.sendFile(indexPath);
       } else {
         res.status(404).send('Build output not found.');

@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
     />
-    <meta name="theme-color" content="#050507" />
+    <meta name="theme-color" content="#121214" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -27,18 +27,109 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        height: 100%;
+        overflow: hidden;
+        background-color: #FAF9F6;
+        color: #1F1D1A;
+      }
+      html.dark, html.dark body {
+        background-color: #121214;
+        color: #F4F2EE;
+      }
+      #root {
+        height: 100%;
+        opacity: 0;
+        transform: translateY(4px);
+        transition: opacity 240ms cubic-bezier(0.16, 1, 0.3, 1), transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
+      }
+      html.clavion-ready #root {
+        opacity: 1;
+        transform: translateY(0);
+      }
+      #clavion-boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        background-color: #FAF9F6;
+        color: #1F1D1A;
+        transition: opacity 260ms cubic-bezier(0.16, 1, 0.3, 1), transform 260ms cubic-bezier(0.16, 1, 0.3, 1);
+        will-change: opacity, transform;
+      }
+      html.dark #clavion-boot-splash {
+        background-color: #121214;
+        color: #F4F2EE;
+      }
+      #clavion-boot-splash.is-hidden {
+        opacity: 0;
+        transform: scale(1.03);
+        pointer-events: none;
+      }
+      .clavion-splash-emblem {
+        width: 56px;
+        height: 56px;
+        border-radius: 16px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(82, 88, 196, 0.12);
+        border: 1px solid rgba(82, 88, 196, 0.25);
+        animation: clavionSplashPulse 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+      html.dark .clavion-splash-emblem {
+        background: rgba(115, 122, 223, 0.14);
+        border-color: rgba(115, 122, 223, 0.28);
+      }
+      .clavion-splash-wordmark {
+        font-family: 'Cinzel', Georgia, serif;
+        font-size: 13px;
+        letter-spacing: 0.26em;
+        font-weight: 600;
+        opacity: 0.85;
+      }
+      @keyframes clavionSplashPulse {
+        0%, 100% { transform: scale(1); opacity: 0.92; }
+        50% { transform: scale(1.045); opacity: 1; }
+      }
+    </style>
     <script>
       (function () {
+        var isDark = true;
         try {
           var raw = window.localStorage.getItem('clavion_workspace_prefs_v1');
           var parsed = raw ? JSON.parse(raw) : null;
           var pref = parsed && parsed.theme ? parsed.theme : 'dark';
-          var useDark = pref !== 'light';
-          if (useDark) document.documentElement.classList.add('dark');
+          isDark = pref !== 'light';
         } catch (e) {
-          document.documentElement.classList.add('dark');
+          isDark = true;
+        }
+        document.documentElement.classList.toggle('dark', isDark);
+        var metaTheme = document.querySelector('meta[name="theme-color"]');
+        if (metaTheme) {
+          metaTheme.setAttribute('content', isDark ? '#121214' : '#FAF9F6');
         }
       })();
+      window.__clavionDismissBootSplash = function () {
+        var rootEl = document.documentElement;
+        if (!rootEl.classList.contains('clavion-ready')) {
+          rootEl.classList.add('clavion-ready');
+        }
+        var splash = document.getElementById('clavion-boot-splash');
+        if (!splash || splash.classList.contains('is-hidden')) return;
+        splash.classList.add('is-hidden');
+        window.setTimeout(function () {
+          if (splash && splash.parentNode) splash.parentNode.removeChild(splash);
+        }, 300);
+      };
+      window.setTimeout(window.__clavionDismissBootSplash, 3800);
       window.__clavionInstallPrompt = null;
       window.__clavionAppInstalled = false;
       window.addEventListener('beforeinstallprompt', function (e) {
@@ -54,6 +145,15 @@
     </script>
   </head>
   <body>
+    <div id="clavion-boot-splash" aria-hidden="true">
+      <div class="clavion-splash-emblem">
+        <svg width="28" height="28" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M44.8 18.2C41.3 14.9 36.7 13 31.6 13C20.8 13 12 21.5 12 32C12 42.5 20.8 51 31.6 51C36.8 51 41.5 49 45 45.6" stroke="currentColor" stroke-width="5.2" stroke-linecap="round"/>
+          <path d="M32 24L34.7 29.3L40 32L34.7 34.7L32 40L29.3 34.7L24 32L29.3 29.3L32 24Z" fill="#737ADF"/>
+        </svg>
+      </div>
+      <div class="clavion-splash-wordmark">CLAVION</div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

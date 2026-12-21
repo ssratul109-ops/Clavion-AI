@@ -69,7 +69,7 @@ export function EmptyState({
             {STUDIO_LINKS.map((item, idx) => (
               <span key={item.id} className="inline-flex items-center gap-4">
                 {idx > 0 && (
-                  <span aria-hidden="true" className="opacity-35 select-none">
+                  <span aria-hidden="true" className="hidden sm:inline opacity-35 select-none">
                     ·
                   </span>
                 )}

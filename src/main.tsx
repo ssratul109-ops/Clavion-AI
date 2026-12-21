@@ -24,21 +24,59 @@ function applyInitialThemeBeforeRender() {
 }
 
 applyInitialThemeBeforeRender();
+
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let refreshingForUpdate = false;
+  let pendingUpdateReload = false;
+
+  const triggerSafeReload = () => {
+    if (refreshingForUpdate) return;
+    refreshingForUpdate = true;
+    window.location.reload();
+  };
+
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) return;
+    // Reload seamlessly on app startup or when switching back to the app; otherwise defer until next resume
+    if (performance.now() < 12000 || document.visibilityState === 'hidden') {
+      triggerSafeReload();
+    } else {
+      pendingUpdateReload = true;
+    }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      if (pendingUpdateReload) {
+        triggerSafeReload();
+        return;
+      }
+      navigator.serviceWorker
+        .getRegistration()
+        .then((reg) => reg?.update().catch(() => undefined))
+        .catch(() => undefined);
+    }
+  });
+}
+
 registerSW({
   immediate: true,
   onRegisteredSW(_swUrl, registration) {
     if (registration) {
       (window as Window & { __clavionSwReady?: boolean }).__clavionSwReady = true;
       window.dispatchEvent(new CustomEvent('clavion:sw-ready'));
+      registration.update().catch(() => undefined);
     }
   },
   onRegisterError() {
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
       navigator.serviceWorker
         .register('/sw.js', { scope: '/' })
-        .then(() => {
+        .then((reg) => {
           (window as Window & { __clavionSwReady?: boolean }).__clavionSwReady = true;
           window.dispatchEvent(new CustomEvent('clavion:sw-ready'));
+          reg.update().catch(() => undefined);
         })
         .catch(() => {
           // Ignore registration errors in restricted contexts
@@ -63,3 +101,9 @@ createRoot(document.getElementById('root')!).render(
     <App />
   </ErrorBoundary>,
 );
+
+requestAnimationFrame(() => {
+  requestAnimationFrame(() => {
+    (window as Window & { __clavionDismissBootSplash?: () => void }).__clavionDismissBootSplash?.();
+  });
+});
