@@ -212,6 +212,7 @@ export interface StreamEvent {
     | 'artifact_close'
     | 'memory_suggestion'
     | 'memory_forget'
+    | 'mode_state'
     | 'followups'
     | 'done'
     | 'error';
@@ -224,6 +225,18 @@ export interface StreamEvent {
   places?: PlaceCitationItem[];
   codeExec?: CodeExecutionBlock;
   toolCall?: ToolExecutionStep;
+  modeState?: {
+    conversation_id?: string;
+    global_visual_enabled: boolean;
+    active_primary_mode: 'godmode' | 'normal';
+    active_secondary_modes: string[];
+    active_domain?: string;
+    active_mode_color?: string;
+    mode_persistence: 'conversation' | 'none';
+    command_registry_version: string;
+    last_successful_mode_change?: number;
+    error?: string;
+  };
   artifact?: {
     id: string;
     title: string;

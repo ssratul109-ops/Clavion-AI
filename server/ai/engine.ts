@@ -63,6 +63,12 @@ import {
   buildAutonomousCreativeSandboxHtml,
   isAutonomousIntellectPrompt,
 } from './autonomousIntellect.ts';
+import {
+  ROLE_DEFINITIONS,
+  buildActiveRoleInstruction,
+  resolveActiveRole,
+  type ActiveRoleState,
+} from './roleSystem.ts';
 
 export {
   buildAutonomousCreativeSandboxHtml,
@@ -709,6 +715,7 @@ export function buildSystemInstruction(params: {
   metaRules?: ApexMetaRule[];
   sensorContext?: Record<string, unknown>;
   activePlugins?: Array<{ id: string; name: string; directive: string }>;
+  activeRole?: ActiveRoleState;
 }): string {
   const profile = MODE_PROFILES[params.resolvedMode];
   const currentDate = new Date().toISOString().slice(0, 10);
@@ -731,6 +738,7 @@ export function buildSystemInstruction(params: {
   const sections: string[] = [
     `You are Clavion AI — a perceptive, deeply human-like, truth-verified intelligence partner built to understand people effortlessly and deliver extraordinary work. Current date: ${currentDate}.`,
     creatorRule,
+    buildActiveRoleInstruction(params.activeRole ?? { godmodeActive: false, role: 'normal', source: 'auto' }),
     'Human Perception & Instant Rapport (Read the Person Within 1–2 Exchanges):',
     '- Quietly understand the human after just 1–2 messages: read their language & dialect, mood (calm, stressed, excited, frustrated, curious, urgent), expertise level, communication pace (short & punchy vs. deep walkthrough), and real underlying goal beyond their literal words.',
     '- Naturally adapt your voice to match *them* like a sharp, warm, respectful human collaborator — never announce "I noticed your tone" or sound like a scripted bot. If they are brief and direct, be brief and direct. If they are stressed or stuck, steady them calmly and cut straight to the fix. If they are exploring, think alongside them.',
@@ -1596,6 +1604,20 @@ export async function runClavionStream(
 
   const hasMaps = toolPreset === 'maps';
   const hasPython = toolPreset === 'python';
+  const activeRole = resolveActiveRole(request.prompt, request.history);
+  const roleDef = ROLE_DEFINITIONS[activeRole.role];
+  if (activeRole.godmodeActive || activeRole.role !== 'normal') {
+    if (roleDef.prefersSearch && !hasMaps && !hasPython) {
+      enableSearch = true;
+      if (resolvedMode === 'auto') resolvedMode = 'research';
+    }
+    if ((activeRole.godmodeActive || roleDef.prefersDeepThink) && !request.thinkingOverride) {
+      thinkingLevel = ThinkingLevel.HIGH;
+      if (resolvedMode === 'auto') resolvedMode = 'deep_think';
+    } else if (roleDef.prefersExpert && resolvedMode === 'auto') {
+      resolvedMode = 'expert';
+    }
+  }
   const isAutonomousIntellect = isAutonomousIntellectPrompt(request.prompt);
   const isOmni = isOmniCapabilityInquiry(request.prompt);
   const isEthicalHacking = isEthicalHackingPrompt(request.prompt);
@@ -1610,8 +1632,17 @@ export async function runClavionStream(
 
   emit({
     type: 'stage',
-    stage: isAutonomousIntellect
-      ? 'Engaging Autonomous Intellect & Creative Synthesis Engine'
+    stage:
+      activeRole.source === 'manual' && (activeRole.godmodeActive || activeRole.role !== 'normal')
+        ? activeRole.godmodeActive && activeRole.role !== 'normal'
+          ? `GODMODE + ${roleDef.label}`
+          : activeRole.godmodeActive
+            ? 'Activating Persistent GODMODE'
+            : `Activating ${roleDef.label}`
+        : activeRole.justReset
+          ? 'Returning to Normal Mode'
+        : isAutonomousIntellect
+          ? 'Engaging Autonomous Intellect & Creative Synthesis Engine'
       : isOmni
         ? 'Activating Omni-Discipline Capabilities & Engineering Matrix'
         : isEthicalHacking
@@ -1710,7 +1741,8 @@ export async function runClavionStream(
   const isUserCorrection = detectUserCorrection(activeRequest.prompt);
   const allowMemoryTag =
     Boolean(request.memoryEnabled) &&
-    (explicitRemember ||
+    (Boolean(roleDef.prefersMemory) ||
+      explicitRemember ||
       Boolean(explicitForget) ||
       isUserCorrection ||
       MEMORY_SIGNAL_REGEX.test(activeRequest.prompt) ||
@@ -1742,6 +1774,7 @@ export async function runClavionStream(
     metaRules: request.metaRules,
     sensorContext: request.sensorContext,
     activePlugins: request.activePlugins,
+    activeRole,
   });
 
   const baseContents = buildContents(request.history, activeRequest.prompt, request.attachments);

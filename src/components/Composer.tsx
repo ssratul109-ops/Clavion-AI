@@ -35,6 +35,7 @@ import {
 } from 'lucide-react';
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ChangeEvent,
@@ -51,6 +52,22 @@ import type {
 } from '../types/clavion';
 import { authFetch } from '../lib/adminApi';
 import { extractDocxText, extractXlsxText } from '../lib/documentParser';
+import {
+  COUNCIL_DOMAINS,
+  findTrailingSlashQuery,
+  getAdaptiveCommandColor,
+  getCommandMetadata,
+  getEnabledCommands,
+  hexToSoftTint,
+  tokenizeMessageForHighlight,
+} from '../lib/commandRegistry';
+import {
+  deriveHistoryModeState,
+  formatActiveModeLabel,
+  type ModeSyncPayload,
+  type PersistedModeSnapshot,
+  type RoleCommandId,
+} from '../lib/persistentMode';
 import type { LabTab } from './WorkbenchModal';
 
 interface EngineOption {
@@ -165,26 +182,55 @@ interface SlashCommandOption {
   mode?: IntelligenceMode;
   tool?: ToolPreset;
   template: string;
+  color?: string;
+  lightColor?: string;
+  darkColor?: string;
+  category?: string;
+  activation?: string;
+  aliases?: string[];
 }
 
-const SLASH_COMMANDS: SlashCommandOption[] = [
-  {
-    cmd: '/council',
-    label: '3-AI Council & Consensus',
-    hint: 'Debate hard problems across 3 distinct AI minds with conflict check',
-    template: '__OPEN_AUTOPILOT__',
-  },
+const REGISTRY_MODE_HINTS: Record<string, { mode?: IntelligenceMode; tool?: ToolPreset }> = {
+  godmode: { mode: 'deep_think' },
+  normal: { mode: 'auto' },
+  council: { mode: 'deep_think' },
+  research: { mode: 'research', tool: 'search' },
+  factcheck: { mode: 'research', tool: 'search' },
+  crosscheck: { mode: 'research', tool: 'search' },
+  expert: { mode: 'expert' },
+  review: { mode: 'expert' },
+  plan: { mode: 'expert' },
+  autopilot: { mode: 'expert' },
+  strategist: { mode: 'deep_think' },
+  debate: { mode: 'deep_think' },
+  deepthink: { mode: 'deep_think' },
+  decision: { mode: 'deep_think' },
+  metacognition: { mode: 'deep_think' },
+  redteam: { mode: 'deep_think' },
+  firstprinciples: { mode: 'deep_think' },
+  simulation: { mode: 'deep_think' },
+  blindspot: { mode: 'deep_think' },
+  rootcause: { mode: 'deep_think' },
+  'pre-mortem': { mode: 'deep_think' },
+  evolution: { mode: 'deep_think' },
+  whatif: { mode: 'deep_think' },
+  autopsy: { mode: 'deep_think' },
+};
+
+const BUILTIN_TOOL_SHORTCUTS: SlashCommandOption[] = [
   {
     cmd: '/factory',
     label: '1-Click Media Factory',
     hint: 'Turn 1 topic into research, script, video, SRT & MP3 voiceover',
     template: '__OPEN_AUTOPILOT__',
+    category: 'tool',
   },
   {
     cmd: '/frontier',
     label: 'Smart Assistant',
     hint: 'Open step-by-step chat with web search, code checks, and notes',
     template: '__OPEN_FRONTIER__',
+    category: 'tool',
   },
   {
     cmd: '/audit',
@@ -192,6 +238,7 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
     hint: 'Check your code for bugs, security risks, and weak spots',
     mode: 'expert',
     template: 'Perform a principal-engineer code, security, and failure-mode audit on:\n\n',
+    category: 'tool',
   },
   {
     cmd: '/webapp',
@@ -199,6 +246,7 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
     hint: 'Build a live HTML/CSS/JS app right in Canvas',
     mode: 'expert',
     template: 'Build a complete interactive web app in one HTML file for: ',
+    category: 'tool',
   },
   {
     cmd: '/3d',
@@ -207,6 +255,7 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
     mode: 'expert',
     template:
       'Build an interactive 3D WebGL scene using Three.js (import * as THREE from "three" and OrbitControls from "three/addons/controls/OrbitControls.js") in one HTML file for: ',
+    category: 'tool',
   },
   {
     cmd: '/deep',
@@ -214,14 +263,7 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
     hint: 'Take extra time to reason through a tricky question',
     mode: 'deep_think',
     template: '',
-  },
-  {
-    cmd: '/research',
-    label: 'Web Research',
-    hint: 'Look up fresh facts online with linked sources',
-    mode: 'research',
-    tool: 'search',
-    template: '',
+    category: 'tool',
   },
   {
     cmd: '/python',
@@ -230,6 +272,7 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
     mode: 'auto',
     tool: 'python',
     template: '',
+    category: 'tool',
   },
   {
     cmd: '/write',
@@ -237,30 +280,35 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
     hint: 'Write warmly and clearly without stiff clichés',
     mode: 'creative',
     template: '',
+    category: 'tool',
   },
   {
     cmd: '/youtube',
     label: 'YouTube Helper',
     hint: 'Study a channel, brainstorm video ideas, scripts, and titles',
     template: '__OPEN_YOUTUBE__',
+    category: 'tool',
   },
   {
     cmd: '/video',
     label: 'Video Editor',
     hint: 'Put together clips, images, voiceover, and smooth transitions',
     template: '__OPEN_VIDEO_EDITOR__',
+    category: 'tool',
   },
   {
     cmd: '/plugins',
     label: 'Free Tools',
     hint: 'Turn on built-in helpers for video, books, code, 3D, voice, maps & files',
     template: '__OPEN_PLUGINS__',
+    category: 'tool',
   },
   {
     cmd: '/tts',
     label: 'Voice Studio (MP3)',
     hint: 'Turn any script into natural speech with 2,000+ voices',
     template: '__OPEN_TTS__',
+    category: 'tool',
   },
   {
     cmd: '/bangla',
@@ -268,6 +316,7 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
     hint: 'Respond naturally in fluent Bengali (বাংলা)',
     mode: 'auto',
     template: 'বাংলায় স্পষ্ট ও সুন্দরভাবে উত্তর দাও: ',
+    category: 'tool',
   },
   {
     cmd: '/hack',
@@ -275,6 +324,7 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
     hint: 'Learn ethical hacking visually with interactive terminal & network demos',
     mode: 'expert',
     template: 'আমাকে ভিজ্যুয়াল ও ইন্টারেক্টিভ সিমুলেটরসহ এথিক্যাল হ্যাকিং শেখাও: ',
+    category: 'tool',
   },
   {
     cmd: '/cyber',
@@ -282,6 +332,7 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
     hint: 'Visual walkthrough of common security risks and how to stay safe',
     mode: 'expert',
     template: 'Teach me cybersecurity & penetration testing visually with interactive Canvas lab: ',
+    category: 'tool',
   },
   {
     cmd: '/proof',
@@ -289,6 +340,7 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
     hint: 'Solve step by step with formal proof and counterexample check',
     mode: 'deep_think',
     template: 'Provide a complete, rigorous step-by-step proof (and check edge cases) for: ',
+    category: 'tool',
   },
   {
     cmd: '/verify',
@@ -297,13 +349,7 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
     mode: 'research',
     tool: 'search',
     template: 'Fact-check this carefully. Separate verified facts from assumptions, cite sources, and give confidence levels: ',
-  },
-  {
-    cmd: '/plan',
-    label: 'Long-Term Execution Plan',
-    hint: 'Break a big goal into phases, milestones, risks, and exact next steps',
-    mode: 'expert',
-    template: 'Create a practical, phased execution plan with milestones, time/cost trade-offs, risks, and fallback paths for: ',
+    category: 'tool',
   },
   {
     cmd: '/compare',
@@ -311,6 +357,7 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
     hint: 'Compare options honestly with pros, cons, and a clear recommendation',
     mode: 'deep_think',
     template: 'Compare these options honestly in a structured trade-off table, including when NOT to pick each option: ',
+    category: 'tool',
   },
   {
     cmd: '/eli5',
@@ -318,6 +365,7 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
     hint: 'Plain everyday language with one memorable real-life analogy',
     mode: 'auto',
     template: 'Explain this simply in plain everyday language with one clear real-life analogy: ',
+    category: 'tool',
   },
   {
     cmd: '/summarize',
@@ -325,6 +373,7 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
     hint: 'Distill long notes into key facts, decisions, and action items',
     mode: 'auto',
     template: 'Summarize the following into key takeaways, open questions, and exact next actions:\n\n',
+    category: 'tool',
   },
   {
     cmd: '/intellect',
@@ -332,8 +381,73 @@ const SLASH_COMMANDS: SlashCommandOption[] = [
     hint: 'Tackle any goal thoughtfully from scratch with fresh ideas',
     mode: 'expert',
     template: 'তোমার নিজস্ব মেধা ও ক্রিয়েটিভিটি কাজে লাগিয়ে এই কাজটি সম্পূর্ণ নিখুঁতভাবে করে দাও: ',
+    category: 'tool',
   },
 ];
+
+function buildSlashCommands(): SlashCommandOption[] {
+  const registryItems: SlashCommandOption[] = [];
+  for (const meta of getEnabledCommands()) {
+    const preset = REGISTRY_MODE_HINTS[meta.command_id];
+    const isExactAction = meta.command_id === 'normal';
+    registryItems.push({
+      cmd: meta.command_name,
+      label: meta.label,
+      hint: meta.description,
+      mode: preset?.mode,
+      tool: preset?.tool,
+      template: isExactAction ? meta.command_name : `${meta.command_name} `,
+      color: meta.accent_color,
+      lightColor: meta.light_theme_color,
+      darkColor: meta.dark_theme_color,
+      category: meta.category,
+      activation: meta.activation_behavior,
+      aliases: meta.aliases,
+    });
+
+    if (meta.command_id === 'council') {
+      for (const domain of COUNCIL_DOMAINS) {
+        const cap = `${domain.charAt(0).toUpperCase()}${domain.slice(1)}`;
+        registryItems.push({
+          cmd: `/council ${domain}`,
+          label: `Council · ${cap}`,
+          hint: `6-perspective evaluation focused on ${domain}`,
+          mode: 'deep_think',
+          template: `/council ${domain} `,
+          color: meta.accent_color,
+          lightColor: meta.light_theme_color,
+          darkColor: meta.dark_theme_color,
+          category: 'council',
+          activation: 'overlay',
+        });
+      }
+    }
+
+    if (meta.command_id === 'modeui') {
+      const actions: Array<{ id: string; label: string; hint: string }> = [
+        { id: 'on', label: 'Mode Visuals ON', hint: 'Enable global colors & highlighting for all modes' },
+        { id: 'off', label: 'Mode Visuals OFF', hint: 'Monochrome UI (active modes keep working)' },
+        { id: 'preview', label: 'Mode Visuals Preview', hint: 'Show all registered commands & assigned colors inline' },
+        { id: 'reset', label: 'Mode Visuals Reset', hint: 'Restore default global visual system (ON)' },
+      ];
+      for (const act of actions) {
+        registryItems.push({
+          cmd: `/modeui ${act.id}`,
+          label: act.label,
+          hint: act.hint,
+          template: `/modeui ${act.id}`,
+          color: meta.accent_color,
+          lightColor: meta.light_theme_color,
+          darkColor: meta.dark_theme_color,
+          category: 'system',
+          activation: 'global_ui',
+        });
+      }
+    }
+  }
+
+  return [...registryItems, ...BUILTIN_TOOL_SHORTCUTS];
+}
 
 const TEXT_EXTENSIONS = new Set([
   'txt',
@@ -491,6 +605,11 @@ interface ComposerProps {
   onOpenPrompts?: () => void;
   externalAppendText?: { id: number; text: string } | null;
   externalDropFiles?: { id: number; files: File[] } | null;
+  activeConversationId?: string | null;
+  activeMessages?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  globalVisualEnabled?: boolean;
+  isDark?: boolean;
+  confirmedModeState?: ModeSyncPayload | null;
   isStreaming: boolean;
   onStopStreaming: () => void;
   onSend: (prompt: string, attachments: AttachmentPayload[]) => void;
@@ -584,6 +703,11 @@ export function Composer({
   onOpenPrompts,
   externalAppendText,
   externalDropFiles,
+  activeConversationId,
+  activeMessages,
+  globalVisualEnabled = true,
+  isDark = true,
+  confirmedModeState,
   isStreaming,
   onStopStreaming,
   onSend,
@@ -635,6 +759,8 @@ export function Composer({
   const timerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const highlightBackdropRef = useRef<HTMLDivElement | null>(null);
+  const slashOptionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const lastAppendIdRef = useRef<number>(0);
   const lastDropIdRef = useRef<number>(0);
   const unmountedRef = useRef(false);
@@ -650,11 +776,108 @@ export function Composer({
     }
   });
 
-  const isSlashQuery = /^\/[a-z0-9]*$/i.test(text) && !isStreaming && !transcribing;
-  const filteredSlashCommands = isSlashQuery
-    ? SLASH_COMMANDS.filter((c) => c.cmd.startsWith(text.toLowerCase()))
-    : [];
-  const slashMenuOpen = isSlashQuery && !slashDismissed && filteredSlashCommands.length > 0;
+  const persistentModeState: PersistedModeSnapshot = useMemo(() => {
+    if (
+      confirmedModeState &&
+      !confirmedModeState.error &&
+      (!confirmedModeState.conversation_id ||
+        !activeConversationId ||
+        confirmedModeState.conversation_id === activeConversationId)
+    ) {
+      const secondaryRole = (confirmedModeState.active_secondary_modes[0] ||
+        'normal') as RoleCommandId;
+      return {
+        godmodeActive: confirmedModeState.active_primary_mode === 'godmode',
+        role: secondaryRole,
+        ...(secondaryRole === 'council' && confirmedModeState.active_domain
+          ? { domain: confirmedModeState.active_domain }
+          : {}),
+      };
+    }
+
+    const storageKey = activeConversationId
+      ? `clavion_thread_mode:${activeConversationId}`
+      : null;
+
+    if (activeMessages && activeMessages.length > 0) {
+      return deriveHistoryModeState(activeMessages);
+    }
+
+    if (storageKey) {
+      try {
+        const raw = window.localStorage.getItem(storageKey);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<PersistedModeSnapshot>;
+          if (typeof parsed.godmodeActive === 'boolean' && typeof parsed.role === 'string') {
+            return {
+              godmodeActive: parsed.godmodeActive,
+              role: parsed.role as PersistedModeSnapshot['role'],
+              ...(parsed.domain ? { domain: parsed.domain } : {}),
+            };
+          }
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+
+    return { godmodeActive: false, role: 'normal' };
+  }, [activeConversationId, activeMessages, confirmedModeState]);
+
+  useEffect(() => {
+    if (!activeConversationId) return;
+    if (!confirmedModeState && (!activeMessages || activeMessages.length === 0)) return;
+    try {
+      const storageKey = `clavion_thread_mode:${activeConversationId}`;
+      if (!persistentModeState.godmodeActive && persistentModeState.role === 'normal') {
+        window.localStorage.removeItem(storageKey);
+      } else {
+        window.localStorage.setItem(storageKey, JSON.stringify(persistentModeState));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeConversationId, activeMessages, confirmedModeState, persistentModeState]);
+
+  const activeModeLabel = formatActiveModeLabel(persistentModeState);
+  const activeRoleMeta =
+    persistentModeState.role !== 'normal'
+      ? getCommandMetadata(persistentModeState.role)
+      : undefined;
+  const godmodeMeta = getCommandMetadata('godmode');
+
+  const slashCommands = useMemo(() => buildSlashCommands(), []);
+  const trailingSlash = useMemo(() => {
+    if (isStreaming || transcribing) return null;
+    return findTrailingSlashQuery(text);
+  }, [isStreaming, text, transcribing]);
+
+  const filteredSlashCommands = useMemo(() => {
+    if (!trailingSlash) return [];
+    const q = trailingSlash.query.toLowerCase();
+    return slashCommands.filter((c) => {
+      if (trailingSlash.prefix && (c.category === 'tool' || c.category === 'system')) {
+        return false;
+      }
+      return (
+        c.cmd.toLowerCase().startsWith(q) ||
+        (c.aliases?.some((a) => a.toLowerCase().startsWith(q)) ?? false)
+      );
+    });
+  }, [slashCommands, trailingSlash]);
+  const slashMenuOpen = Boolean(trailingSlash) && !slashDismissed && filteredSlashCommands.length > 0;
+
+  useEffect(() => {
+    if (!slashMenuOpen) return;
+    const target = slashOptionRefs.current[slashIndex];
+    target?.scrollIntoView({ block: 'nearest' });
+  }, [slashIndex, slashMenuOpen]);
+
+  const highlightSegments = useMemo(
+    () => (globalVisualEnabled && text.includes('/') ? tokenizeMessageForHighlight(text) : []),
+    [globalVisualEnabled, text],
+  );
+  const hasCommandToken = highlightSegments.some((s) => s.type === 'command');
 
   const applySlashCommand = (item: SlashCommandOption) => {
     if (item.template === '__OPEN_AUTOPILOT__') {
@@ -701,7 +924,10 @@ export function Composer({
     }
     if (item.mode) onModeChange(item.mode);
     if (item.tool) onToolPresetChange(item.tool);
-    setText(item.template);
+    const nextText = trailingSlash?.prefix
+      ? `${trailingSlash.prefix}${item.template}`
+      : item.template;
+    setText(nextText);
     setSlashDismissed(false);
     setSlashIndex(0);
     textareaRef.current?.focus();
@@ -748,6 +974,9 @@ export function Composer({
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+    if (highlightBackdropRef.current) {
+      highlightBackdropRef.current.scrollTop = el.scrollTop;
+    }
   }, [text]);
 
   useEffect(() => {
@@ -1268,31 +1497,59 @@ export function Composer({
               role="listbox"
               aria-label="Slash commands"
               style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
-              className="absolute left-3 right-3 sm:right-auto sm:w-80 bottom-full mb-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] p-1.5 z-40 space-y-0.5"
+              className="absolute left-3 right-3 sm:right-auto sm:w-96 bottom-full mb-2 max-h-72 overflow-y-auto rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] p-1.5 z-40 space-y-0.5"
             >
               {filteredSlashCommands.map((item, idx) => {
                 const active = idx === slashIndex;
+                const accentColor = globalVisualEnabled
+                  ? isDark
+                    ? item.darkColor || item.color
+                    : item.lightColor || item.color
+                  : undefined;
                 return (
                   <button
                     key={item.cmd}
+                    ref={(el) => {
+                      slashOptionRefs.current[idx] = el;
+                    }}
                     type="button"
                     role="option"
                     aria-selected={active}
                     onMouseEnter={() => setSlashIndex(idx)}
                     onClick={() => applySlashCommand(item)}
-                    className={`w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer ${
+                    className={`w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg text-left transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--clavion-accent)] cursor-pointer ${
                       active
                         ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
                         : 'text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)]'
                     }`}
                   >
-                    <div className="min-w-0">
-                      <div className="text-xs font-medium leading-tight">{item.label}</div>
-                      <div className="text-[11px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
-                        {item.hint}
+                    <div className="min-w-0 flex items-start gap-2">
+                      {accentColor && (
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0 mt-1"
+                          style={{ backgroundColor: accentColor }}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium leading-tight flex items-center gap-1.5">
+                          <span>{item.label}</span>
+                          {item.category && (
+                            <span className="text-[10px] font-normal uppercase tracking-wide text-[var(--clavion-ink-subtle)]">
+                              {item.category}
+                              {item.activation === 'persistent' ? ' · persistent' : ''}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
+                          {item.hint}
+                        </div>
                       </div>
                     </div>
-                    <span className="text-[11px] font-mono-code text-[var(--clavion-ink-subtle)] shrink-0">
+                    <span
+                      className="text-[11px] font-mono-code shrink-0 font-medium"
+                      style={accentColor ? { color: accentColor } : undefined}
+                    >
                       {item.cmd}
                     </span>
                   </button>
@@ -1301,36 +1558,146 @@ export function Composer({
             </div>
           )}
 
+          {activeModeLabel && (
+            <div
+              data-testid="active-mode-bar"
+              className="flex items-center justify-between gap-2 px-4 sm:px-6 pt-2.5 pb-0 text-[11px] text-[var(--clavion-ink-subtle)]"
+            >
+              <div className="flex items-center flex-wrap gap-2.5 min-w-0">
+                {persistentModeState.godmodeActive && (
+                  <span
+                    className="inline-flex items-center gap-1.5 font-medium transition-colors motion-reduce:transition-none"
+                    style={
+                      globalVisualEnabled && godmodeMeta
+                        ? { color: getAdaptiveCommandColor(godmodeMeta, isDark) }
+                        : undefined
+                    }
+                  >
+                    <span
+                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                      style={{
+                        backgroundColor:
+                          globalVisualEnabled && godmodeMeta
+                            ? getAdaptiveCommandColor(godmodeMeta, isDark)
+                            : 'var(--clavion-ink-subtle)',
+                      }}
+                      aria-hidden="true"
+                    />
+                    GODMODE
+                  </span>
+                )}
+                {persistentModeState.godmodeActive && persistentModeState.role !== 'normal' && (
+                  <span className="text-[var(--clavion-ink-subtle)] select-none" aria-hidden="true">
+                    ·
+                  </span>
+                )}
+                {persistentModeState.role !== 'normal' && (
+                  <span
+                    className="inline-flex items-center gap-1.5 font-medium transition-colors motion-reduce:transition-none"
+                    style={
+                      globalVisualEnabled && activeRoleMeta
+                        ? { color: getAdaptiveCommandColor(activeRoleMeta, isDark) }
+                        : undefined
+                    }
+                  >
+                    <span
+                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                      style={{
+                        backgroundColor:
+                          globalVisualEnabled && activeRoleMeta
+                            ? getAdaptiveCommandColor(activeRoleMeta, isDark)
+                            : 'var(--clavion-ink-subtle)',
+                      }}
+                      aria-hidden="true"
+                    />
+                    {formatActiveModeLabel({
+                      godmodeActive: false,
+                      role: persistentModeState.role,
+                      ...(persistentModeState.domain ? { domain: persistentModeState.domain } : {}),
+                    })}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={isStreaming}
+                onClick={() => onSend('/normal', [])}
+                className="text-[11px] text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] rounded px-1 py-0.5 transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--clavion-accent)] cursor-pointer disabled:opacity-40 shrink-0"
+                title="Reset persistent mode (/normal)"
+              >
+                Reset
+              </button>
+            </div>
+          )}
+
           <div className="px-4 sm:px-6 pt-3.5 sm:pt-4 pb-1.5 sm:pb-2.5">
-            <textarea
-              ref={textareaRef}
-              value={text}
-              onChange={(e) => {
-                setText(e.target.value);
-                setSlashDismissed(false);
-                setSlashIndex(0);
-              }}
-              onKeyDown={handleKeyDown}
-              placeholder={
-                transcribing
-                  ? 'Turning your voice into text…'
-                  : toolPreset === 'python'
-                    ? isMobileViewport
-                      ? 'Ask a code or math question…'
-                      : 'Ask a math, code, or data question…'
-                    : toolPreset === 'maps'
+            <div className="relative w-full">
+              {globalVisualEnabled && hasCommandToken && (
+                <div
+                  ref={highlightBackdropRef}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words text-[16px] sm:text-[15px] leading-[1.45] sm:leading-relaxed text-[var(--clavion-ink)] max-h-[168px] sm:max-h-[200px]"
+                >
+                  {highlightSegments.map((seg, i) => {
+                    if (seg.type === 'command' && seg.meta) {
+                      const fg = getAdaptiveCommandColor(seg.meta, isDark);
+                      return (
+                        <span
+                          key={`${i}-${seg.value}`}
+                          style={{
+                            color: fg,
+                            backgroundColor: hexToSoftTint(fg, isDark ? 0.17 : 0.12),
+                            borderRadius: '3px',
+                          }}
+                        >
+                          {seg.value}
+                        </span>
+                      );
+                    }
+                    return <span key={`${i}-t`}>{seg.value}</span>;
+                  })}
+                  {text.endsWith('\n') ? '\n' : ''}
+                </div>
+              )}
+              <textarea
+                ref={textareaRef}
+                value={text}
+                onChange={(e) => {
+                  setText(e.target.value);
+                  setSlashDismissed(false);
+                  setSlashIndex(0);
+                }}
+                onScroll={(e) => {
+                  if (highlightBackdropRef.current) {
+                    highlightBackdropRef.current.scrollTop = e.currentTarget.scrollTop;
+                  }
+                }}
+                onKeyDown={handleKeyDown}
+                placeholder={
+                  transcribing
+                    ? 'Turning your voice into text…'
+                    : toolPreset === 'python'
                       ? isMobileViewport
-                        ? 'Ask about places or routes…'
-                        : 'Ask about places, cafes, or routes…'
-                      : isMobileViewport
-                        ? 'Ask Clavion anything…'
-                        : 'Write a message, drop a file, or paste an image…'
-              }
-              rows={1}
-              disabled={transcribing}
-              aria-label="Message input"
-              className="w-full resize-none bg-transparent text-[16px] sm:text-[15px] leading-[1.45] sm:leading-relaxed text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none max-h-[168px] sm:max-h-[200px]"
-            />
+                        ? 'Ask a code or math question…'
+                        : 'Ask a math, code, or data question…'
+                      : toolPreset === 'maps'
+                        ? isMobileViewport
+                          ? 'Ask about places or routes…'
+                          : 'Ask about places, cafes, or routes…'
+                        : isMobileViewport
+                          ? 'Ask Clavion anything…'
+                          : 'Write a message, drop a file, or paste an image…'
+                }
+                rows={1}
+                disabled={transcribing}
+                aria-label="Message input"
+                className={`relative w-full resize-none bg-transparent text-[16px] sm:text-[15px] leading-[1.45] sm:leading-relaxed placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none max-h-[168px] sm:max-h-[200px] ${
+                  globalVisualEnabled && hasCommandToken
+                    ? 'text-transparent caret-[var(--clavion-ink)] selection:bg-[var(--clavion-accent-soft)] selection:text-transparent'
+                    : 'text-[var(--clavion-ink)]'
+                }`}
+              />
+            </div>
           </div>
 
           {/* Dedicated spacious mobile action bar (<= 639px) — 3 calm thumb-sized buttons */}

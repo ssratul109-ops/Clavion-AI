@@ -27,6 +27,8 @@ import { ThreadSkeleton } from './components/SkeletonLoader';
 import type { LabTab } from './components/WorkbenchModal';
 import { useAuth } from './hooks/useAuth';
 import { authFetch } from './lib/adminApi';
+import { DEFAULT_GLOBAL_MODE_VISUAL_SYSTEM } from './lib/commandRegistry';
+import type { ModeSyncPayload } from './lib/persistentMode';
 import {
   loadLocalMetaRules,
   probeEdgeCapabilities,
@@ -356,8 +358,24 @@ export default function App() {
       : {},
   );
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [globalVisualEnabled, setGlobalVisualEnabled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return DEFAULT_GLOBAL_MODE_VISUAL_SYSTEM;
+    try {
+      const saved = window.localStorage.getItem('clavion_global_mode_visual');
+      if (saved === 'false') return false;
+      if (saved === 'true') return true;
+    } catch {
+      // ignore storage error
+    }
+    return DEFAULT_GLOBAL_MODE_VISUAL_SYSTEM;
+  });
+  const [serverModeState, setServerModeState] = useState<ModeSyncPayload | null>(null);
   const [creatingCloudConvId, setCreatingCloudConvId] = useState<string | null>(null);
   const [unpersistedCloudConvIds, setUnpersistedCloudConvIds] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    setServerModeState(null);
+  }, [activeConversationId]);
 
   // Memories (cloud when signed in, persisted localStorage when guest)
   const [cloudMemories, setCloudMemories] = useState<MemoryItemRecord[]>([]);
@@ -1198,7 +1216,22 @@ export default function App() {
           return;
         }
 
-        if (event.type === 'stage') {
+        if (event.type === 'mode_state' && event.modeState) {
+          const ms = event.modeState as ModeSyncPayload;
+          if (typeof ms.global_visual_enabled === 'boolean') {
+            setGlobalVisualEnabled(ms.global_visual_enabled);
+            try {
+              window.localStorage.setItem('clavion_global_mode_visual', String(ms.global_visual_enabled));
+            } catch {
+              // ignore storage error
+            }
+          }
+          if (ms.error) {
+            showToast(ms.error);
+          } else {
+            setServerModeState(ms);
+          }
+        } else if (event.type === 'stage') {
           if (event.stage) appendStage(event.stage);
           if (event.intent) resolvedIntent = event.intent;
           if (event.resolvedMode) resolvedMode = event.resolvedMode;
@@ -1545,6 +1578,8 @@ export default function App() {
             sensorContext,
             activePlugins: getActivePluginDirectives(),
             canvasContext: params.canvasContext,
+            conversationId: params.convId || activeConversationId || undefined,
+            globalVisualEnabled,
           }),
         });
 
@@ -1811,7 +1846,10 @@ export default function App() {
       toolPreset,
       userLocation,
       activeYoutubeChannelContext,
+      activeConversationId,
+      globalVisualEnabled,
       persistCompletedTurn,
+      showToast,
     ],
   );
 
@@ -3213,6 +3251,8 @@ export default function App() {
                           streamingMessage?.id === msg.id ? streamingStartedAtMs : undefined
                         }
                         voiceName={voiceName}
+                        globalVisualEnabled={globalVisualEnabled}
+                        isDark={themePref === 'dark'}
                         onEditUserMessage={
                           msg.role === 'user' ? (id, text) => void handleEditUserMessage(id, text) : undefined
                         }
@@ -3472,6 +3512,11 @@ export default function App() {
               onOpenPrompts={() => setPromptLibraryOpen(true)}
               externalAppendText={externalDraft}
               externalDropFiles={externalDroppedFiles}
+              activeConversationId={activeConversationId}
+              activeMessages={displayedMessages}
+              globalVisualEnabled={globalVisualEnabled}
+              isDark={themePref === 'dark'}
+              confirmedModeState={serverModeState}
               isStreaming={Boolean(streamingMessage)}
               onStopStreaming={() => {
                 abortControllerRef.current?.abort();

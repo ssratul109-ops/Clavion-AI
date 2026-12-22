@@ -27,6 +27,21 @@ import {
 import { runFrontierInteractionStream } from '../ai/frontier.ts';
 import { getAuditTrailSummary } from '../ai/cognitiveGuard.ts';
 import {
+  COMMAND_REGISTRY_VERSION,
+  DEFAULT_GLOBAL_MODE_VISUAL_SYSTEM,
+  buildModeUiPreviewMarkdown,
+  detectInvalidLeadingCommand,
+  detectInvalidModeUiSubcommand,
+  getCommandRegistrySnapshot,
+  parseModeUiCommand,
+} from '../../src/lib/commandRegistry.ts';
+import {
+  buildModeSyncPayload,
+  deriveGlobalVisualFromHistory,
+  deriveHistoryModeState,
+  resolvePersistentModeState,
+} from '../../src/lib/persistentMode.ts';
+import {
   CLAVION_FALLBACK_MODELS,
   CLAVION_MODELS,
   clampThinkingLevelForModel,
@@ -441,6 +456,14 @@ router.get('/session/quota', async (req: Request, res: Response) => {
   });
 });
 
+router.get('/commands/registry', (_req: Request, res: Response) => {
+  res.json({
+    version: COMMAND_REGISTRY_VERSION,
+    global_visual_enabled: DEFAULT_GLOBAL_MODE_VISUAL_SYSTEM,
+    commands: getCommandRegistrySnapshot(),
+  });
+});
+
 router.post('/chat/stream', async (req: Request, res: Response) => {
   if (!checkRateLimit(req, 40, 60_000)) {
     res.status(429).json({ error: 'Too many requests. Please slow down briefly.' });
@@ -466,6 +489,8 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
     sensorContext?: unknown;
     activePlugins?: unknown;
     canvasContext?: unknown;
+    conversationId?: unknown;
+    globalVisualEnabled?: unknown;
   };
 
   if (typeof body.prompt !== 'string' || !body.prompt.trim()) {
@@ -754,6 +779,95 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
     if (clientClosed || res.writableEnded) return;
     res.write(`data: ${JSON.stringify(event)}\n\n`);
   };
+
+  const conversationId =
+    typeof body.conversationId === 'string' && body.conversationId.trim()
+      ? body.conversationId.trim().slice(0, 128)
+      : undefined;
+  const fallbackVisual =
+    typeof body.globalVisualEnabled === 'boolean'
+      ? body.globalVisualEnabled
+      : DEFAULT_GLOBAL_MODE_VISUAL_SYSTEM;
+  const priorGlobalVisual = deriveGlobalVisualFromHistory(history, fallbackVisual);
+
+  const modeUiAction = parseModeUiCommand(prompt);
+  if (modeUiAction) {
+    const nextVisual =
+      modeUiAction === 'on' || modeUiAction === 'reset'
+        ? true
+        : modeUiAction === 'off'
+          ? false
+          : priorGlobalVisual;
+    const preservedState = deriveHistoryModeState(history);
+    const modeState = buildModeSyncPayload({
+      state: preservedState,
+      globalVisualEnabled: nextVisual,
+      conversationId,
+      changed: modeUiAction !== 'preview',
+    });
+    const text =
+      modeUiAction === 'preview'
+        ? buildModeUiPreviewMarkdown(nextVisual)
+        : modeUiAction === 'off'
+          ? 'Global command visual highlighting is now **OFF**. All slash commands and persistent modes remain fully active—use `/modeui on` anytime to restore colors.'
+          : modeUiAction === 'reset'
+            ? 'Global command visual system has been **reset** to default (**ON**). Your active mode and conversation history are unchanged.'
+            : 'Global command visual highlighting is now **ON** for every registered slash command automatically.';
+    emit({ type: 'mode_state', modeState });
+    emit({ type: 'token', text });
+    emit({ type: 'done', modelUsed: `clavion-registry-v${COMMAND_REGISTRY_VERSION}` });
+    res.end();
+    return;
+  }
+
+  const invalidModeUiArg = detectInvalidModeUiSubcommand(prompt);
+  if (invalidModeUiArg) {
+    const preservedState = deriveHistoryModeState(history);
+    const modeState = buildModeSyncPayload({
+      state: preservedState,
+      globalVisualEnabled: priorGlobalVisual,
+      conversationId,
+      error: `Invalid /modeui option: ${invalidModeUiArg}`,
+    });
+    emit({ type: 'mode_state', modeState });
+    emit({
+      type: 'token',
+      text: `Unknown option \`${invalidModeUiArg}\` for \`/modeui\`. Valid commands: \`/modeui on\`, \`/modeui off\`, \`/modeui preview\`, or \`/modeui reset\`. Your active mode and visual state remain unchanged.`,
+    });
+    emit({ type: 'done', modelUsed: `clavion-registry-v${COMMAND_REGISTRY_VERSION}` });
+    res.end();
+    return;
+  }
+
+  const invalidCmd = detectInvalidLeadingCommand(prompt);
+  if (invalidCmd) {
+    const preservedState = deriveHistoryModeState(history);
+    const modeState = buildModeSyncPayload({
+      state: preservedState,
+      globalVisualEnabled: priorGlobalVisual,
+      conversationId,
+      error: `Unknown command: ${invalidCmd}`,
+    });
+    emit({ type: 'mode_state', modeState });
+    emit({
+      type: 'token',
+      text: `Unknown command \`${invalidCmd}\` — your previous active mode was kept unchanged. Type \`/\` to browse available commands or run \`/modeui preview\` to see the full registry.`,
+    });
+    emit({ type: 'done', modelUsed: `clavion-registry-v${COMMAND_REGISTRY_VERSION}` });
+    res.end();
+    return;
+  }
+
+  const authoritativeRole = resolvePersistentModeState(prompt, history);
+  emit({
+    type: 'mode_state',
+    modeState: buildModeSyncPayload({
+      state: authoritativeRole,
+      globalVisualEnabled: priorGlobalVisual,
+      conversationId,
+      changed: authoritativeRole.source === 'manual',
+    }),
+  });
 
   try {
     await runClavionStream(

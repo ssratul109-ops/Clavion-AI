@@ -43,6 +43,7 @@ import { CompareAnswerPane } from './CompareAnswerPane';
 import { authFetch } from '../lib/adminApi';
 import { extractLiveDocFromMessage, stripStreamingMarkers } from '../lib/liveDocUtils';
 import { formatNotebookMathMarkdown } from '../lib/mathNotebookFormatter';
+import { getAdaptiveCommandColor, hexToSoftTint, tokenizeMessageForHighlight } from '../lib/commandRegistry';
 
 const LazyMarkdownRenderer = lazy(() =>
   import('./MarkdownRenderer').then((mod) => ({ default: mod.MarkdownRenderer })),
@@ -125,6 +126,8 @@ interface MessageItemProps {
   onSwitchVersion?: (messageId: string, nextIdx: number) => void;
   feedback?: 'up' | 'down' | null;
   onFeedback?: (messageId: string, next: 'up' | 'down' | null) => void;
+  globalVisualEnabled?: boolean;
+  isDark?: boolean;
 }
 
 function MessageItemComponent({
@@ -149,6 +152,8 @@ function MessageItemComponent({
   onSwitchVersion,
   feedback = null,
   onFeedback,
+  globalVisualEnabled = true,
+  isDark = true,
 }: MessageItemProps) {
   const [copied, setCopied] = useState(false);
   const [briefOpen, setBriefOpen] = useState(false);
@@ -591,7 +596,29 @@ function MessageItemComponent({
               </div>
             </div>
           ) : (
-            <div className="whitespace-pre-wrap break-words">{message.content}</div>
+            <div className="whitespace-pre-wrap break-words">
+              {globalVisualEnabled && message.content.includes('/')
+                ? tokenizeMessageForHighlight(message.content).map((seg, idx) => {
+                    if (seg.type === 'command' && seg.meta) {
+                      const fg = getAdaptiveCommandColor(seg.meta, isDark);
+                      return (
+                        <span
+                          key={`cmd_${idx}`}
+                          title={`${seg.meta.label} · ${seg.meta.category}`}
+                          style={{
+                            color: fg,
+                            backgroundColor: hexToSoftTint(fg, isDark ? 0.16 : 0.11),
+                          }}
+                          className="rounded px-1 py-0.5 font-medium"
+                        >
+                          {seg.value}
+                        </span>
+                      );
+                    }
+                    return <span key={`txt_${idx}`}>{seg.value}</span>;
+                  })
+                : message.content}
+            </div>
           )}
         </div>
 
