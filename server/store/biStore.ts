@@ -559,6 +559,9 @@ function seedInitialConfiguration(db: DatabaseSync): void {
     ['cost_calculation_mode', 'token_schedule_estimate'],
     ['maintenance_mode', 'false'],
     ['android_apk_download_url', ''],
+    ['android_twa_package_name', 'ai.clavion.twa'],
+    ['android_twa_sha256', ''],
+    ['android_assetlinks_json', ''],
   ];
 
   const insertCfg = db.prepare(`
@@ -2876,6 +2879,9 @@ export function updateSystemConfiguration(params: {
     'cost_calculation_mode',
     'maintenance_mode',
     'android_apk_download_url',
+    'android_twa_package_name',
+    'android_twa_sha256',
+    'android_assetlinks_json',
   ]);
   if (!allowedKeys.has(params.key)) {
     throw new Error(`Unsupported configuration key: ${params.key}`);

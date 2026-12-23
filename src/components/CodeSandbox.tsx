@@ -40,7 +40,7 @@ export function buildHtmlPreviewDoc(code: string, isSvg: boolean, previewId?: st
   const errorBridge = `<script>(function(){var pid=${safeId};function sendErr(msg){try{parent.postMessage({source:'clavion-preview-error',previewId:pid,message:String(msg||'Runtime error')},'*');}catch(_){}}window.addEventListener('error',function(e){sendErr((e.message||'Script error')+(e.lineno?' (line '+e.lineno+')':''));});window.addEventListener('unhandledrejection',function(e){var r=e.reason;sendErr(r&&r.message?r.message:String(r||'Unhandled promise rejection'));});var selEl=null;function clearSel(){if(selEl){try{selEl.style.outline='';selEl.style.outlineOffset='';}catch(_){}selEl=null;}}function cssPath(el){var parts=[];var cur=el;while(cur&&cur.nodeType===1&&parts.length<5){var tag=cur.tagName.toLowerCase();if(cur.id){parts.unshift(tag+'#'+cur.id);break;}var cls=(cur.getAttribute('class')||'').trim().split(/\\s+/).filter(Boolean).slice(0,2).join('.');parts.unshift(cls?tag+'.'+cls:tag);cur=cur.parentElement;}return parts.join(' > ');}function selectTarget(el){if(!el||el.tagName==='HTML'||el.tagName==='BODY'){clearSel();try{parent.postMessage({source:'clavion-preview-select',previewId:pid,cleared:true},'*');}catch(_){}return;}clearSel();selEl=el;try{el.style.outline='2px dashed #6366f1';el.style.outlineOffset='3px';}catch(_){}var clone=el.cloneNode(true);try{clone.style.outline='';clone.style.outlineOffset='';}catch(_){}var outer=(clone.outerHTML||'').slice(0,1400);var txt=(el.innerText||el.textContent||'').replace(/\\s+/g,' ').trim().slice(0,160);try{parent.postMessage({source:'clavion-preview-select',previewId:pid,selector:cssPath(el),outerHtml:outer,textSnippet:txt},'*');}catch(_){}}document.addEventListener('contextmenu',function(e){e.preventDefault();selectTarget(e.target);});document.addEventListener('click',function(e){if(e.altKey){e.preventDefault();e.stopPropagation();selectTarget(e.target);}});window.addEventListener('keydown',function(e){if(e.key==='Escape'&&selEl){clearSel();try{parent.postMessage({source:'clavion-preview-select',previewId:pid,cleared:true},'*');}catch(_){}}});window.addEventListener('message',function(e){if(e.data&&e.data.source==='clavion-clear-selection'){clearSel();}});})();</script>`;
 
   if (isSvg) {
-    return `<!doctype html><html><head><meta charset="utf-8">${errorBridge}<style>html,body{margin:0;padding:16px;background:#ffffff;color:#0f172a;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100%;}svg{max-width:100%;height:auto;}</style></head><body>${code}</body></html>`;
+    return `<!doctype html><html><head><meta charset="utf-8">${errorBridge}<style>*,*::before,*::after{box-sizing:border-box;}html,body{margin:0;padding:12px;width:100%;height:100%;background:#f8fafc;color:#0f172a;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;overflow:hidden;}svg{max-width:100%;max-height:100%;width:auto;height:auto;display:block;border-radius:10px;}</style></head><body>${code}</body></html>`;
   }
 
   let processed = code;
@@ -157,13 +157,18 @@ export function SandboxTriggerButton({
         <Play className="w-3.5 h-3.5" />
       )}
       <span>
-        {active
-          ? 'Hide Sandbox'
-          : kind === 'csv'
-            ? 'Visualize'
-            : kind === 'js'
-              ? 'Run'
-              : 'Preview'}
+        {active ? (
+          <>
+            <span className="sm:hidden">Hide</span>
+            <span className="hidden sm:inline">{kind === 'svg' ? 'Hide Preview' : 'Hide Sandbox'}</span>
+          </>
+        ) : kind === 'csv' ? (
+          'Visualize'
+        ) : kind === 'js' ? (
+          'Run'
+        ) : (
+          'Preview'
+        )}
       </span>
     </button>
   );
@@ -292,7 +297,7 @@ export function CodeSandboxPanel({
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"
           srcDoc={buildHtmlPreviewDoc(code, kind === 'svg')}
-          className="w-full h-[320px] bg-white border-0"
+          className={`w-full border-0 ${kind === 'svg' ? 'h-[280px] sm:h-[340px] bg-[#f8fafc]' : 'h-[320px] bg-white'}`}
         />
       )}
 

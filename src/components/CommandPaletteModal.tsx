@@ -1,8 +1,11 @@
 import {
+  BarChart3,
   Bookmark,
   Brain,
   Check,
+  Cloud,
   Cpu,
+  Download,
   EyeOff,
   Film,
   FlaskConical,
@@ -12,27 +15,44 @@ import {
   Palette,
   Plug,
   Plus,
+  Presentation,
   Radio,
   Search,
-  Settings,
   Share2,
   Smartphone,
+  Sparkles,
   Volume2,
   X,
   Youtube,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ALL_CLAVION_PLUGINS } from '../data/freePlugins';
+import { loadCustomAgents, type CustomAgent } from '../lib/agentStore';
+import { pinPluginToComposer } from '../lib/pluginStore';
 import type {
   ChatMessageRecord,
   ClavionEngineId,
   ConversationRecord,
   ThemePreference,
 } from '../types/clavion';
+import { PluginBrandLogo } from './PluginBrandLogo';
 import type { LabTab } from './WorkbenchModal';
+
+type PaletteCategory = 'all' | 'chats' | 'agents' | 'plugins' | 'studios' | 'actions';
+
+const PALETTE_CATEGORIES: Array<{ id: PaletteCategory; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'chats', label: 'Chats' },
+  { id: 'agents', label: 'Agents' },
+  { id: 'plugins', label: 'Plugins' },
+  { id: 'studios', label: 'Studios' },
+  { id: 'actions', label: 'Actions' },
+];
 
 interface CommandActionItem {
   id: string;
   section: string;
+  category: Exclude<PaletteCategory, 'all'>;
   label: string;
   hint?: string;
   icon: ReactNode;
@@ -48,12 +68,16 @@ interface CommandPaletteModalProps {
   activeConversationId: string | null;
   preferredModel: ClavionEngineId;
   themePref: ThemePreference;
+  seasonalDisabled?: boolean;
   onNewChat: () => void;
   onStartTemporaryChat: () => void;
   onSelectConversation: (id: string) => void;
   onSelectMessageMatch?: (convId: string, messageId: string) => void;
   onOpenPrompts?: () => void;
   onOpenShare?: () => void;
+  onExportChat?: () => void;
+  onToggleSeasonalEffects?: () => void;
+  onActivateAgent?: (agent: CustomAgent, useStarterPrompt?: boolean) => void;
   onOpenWorkbench: (tab: LabTab) => void;
   onOpenLiveStudio: () => void;
   onOpenProjects: () => void;
@@ -101,12 +125,16 @@ export function CommandPaletteModal({
   activeConversationId,
   preferredModel,
   themePref,
+  seasonalDisabled = false,
   onNewChat,
   onStartTemporaryChat,
   onSelectConversation,
   onSelectMessageMatch,
   onOpenPrompts,
   onOpenShare,
+  onExportChat,
+  onToggleSeasonalEffects,
+  onActivateAgent,
   onOpenWorkbench,
   onOpenLiveStudio,
   onOpenProjects,
@@ -116,14 +144,18 @@ export function CommandPaletteModal({
   onSelectTheme,
 }: CommandPaletteModalProps) {
   const [query, setQuery] = useState('');
+  const [category, setCategory] = useState<PaletteCategory>('all');
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [customAgents, setCustomAgents] = useState<CustomAgent[]>([]);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
     if (open) {
       setQuery('');
+      setCategory('all');
       setSelectedIndex(0);
+      setCustomAgents(loadCustomAgents());
       window.setTimeout(() => inputRef.current?.focus(), 20);
     }
   }, [open]);
@@ -133,6 +165,7 @@ export function CommandPaletteModal({
       {
         id: 'act_new_chat',
         section: 'Quick Actions',
+        category: 'actions',
         label: 'New Conversation',
         hint: 'Start a clean thread',
         icon: <Plus className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
@@ -141,6 +174,7 @@ export function CommandPaletteModal({
       {
         id: 'act_temp_chat',
         section: 'Quick Actions',
+        category: 'actions',
         label: 'New Private Temporary Chat',
         hint: 'Not saved to history or memory',
         icon: <EyeOff className="w-4 h-4 text-[var(--clavion-ink-muted)]" />,
@@ -151,6 +185,7 @@ export function CommandPaletteModal({
             {
               id: 'act_prompts',
               section: 'Quick Actions',
+              category: 'actions' as const,
               label: 'Saved Prompts & Workflows',
               hint: 'One-click reusable templates in English & বাংলা',
               icon: <Bookmark className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
@@ -163,6 +198,7 @@ export function CommandPaletteModal({
             {
               id: 'act_share',
               section: 'Quick Actions',
+              category: 'actions' as const,
               label: 'Share or Export Current Chat',
               hint: 'Create a read-only link, PDF, Markdown, or rich copy',
               icon: <Share2 className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
@@ -170,9 +206,72 @@ export function CommandPaletteModal({
             },
           ]
         : []),
+      ...(onExportChat
+        ? [
+            {
+              id: 'act_export_md',
+              section: 'Quick Actions',
+              category: 'actions' as const,
+              label: 'Export Current Chat (.md)',
+              hint: 'Download conversation history as Markdown',
+              icon: <Download className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
+              onExecute: onExportChat,
+            },
+          ]
+        : []),
+      ...(onToggleSeasonalEffects
+        ? [
+            {
+              id: 'act_toggle_seasonal',
+              section: 'Quick Actions',
+              category: 'actions' as const,
+              label: seasonalDisabled ? 'Enable Seasonal Effects' : 'Disable Seasonal Effects',
+              hint: 'Toggle ambient sky / seasonal overlay',
+              icon: <Sparkles className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
+              onExecute: onToggleSeasonalEffects,
+            },
+          ]
+        : []),
+      {
+        id: 'studio_workspace',
+        section: 'Studios & Tools',
+        category: 'studios',
+        label: 'Google Workspace (Drive, Gmail, Calendar)',
+        hint: 'Search live files, draft replies, and view/create events',
+        icon: <Cloud className="w-4 h-4 text-blue-500" />,
+        onExecute: () => onOpenWorkbench('workspace'),
+      },
+      {
+        id: 'studio_custom_agents',
+        section: 'Studios & Tools',
+        category: 'agents',
+        label: 'Custom AI Agents Builder',
+        hint: 'Create specialist assistants with custom rules & pinned plugins',
+        icon: <Sparkles className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
+        onExecute: () => onOpenWorkbench('custom_agents'),
+      },
+      {
+        id: 'studio_slides',
+        section: 'Studios & Tools',
+        category: 'studios',
+        label: 'Slide Deck Studio',
+        hint: 'Generate interactive HTML/SVG decks with themes & PDF export',
+        icon: <Presentation className="w-4 h-4 text-indigo-500" />,
+        onExecute: () => onOpenWorkbench('slides'),
+      },
+      {
+        id: 'studio_data_lab',
+        section: 'Studios & Tools',
+        category: 'studios',
+        label: 'Live Data & CSV Lab',
+        hint: 'Profile CSV/JSON, detect anomalies, build Chart.js charts & AI insights',
+        icon: <BarChart3 className="w-4 h-4 text-emerald-500" />,
+        onExecute: () => onOpenWorkbench('data_lab'),
+      },
       {
         id: 'studio_autopilot',
         section: 'Studios & Tools',
+        category: 'studios',
         label: 'Open Multi-AI Council & Creation Factory',
         hint: 'Run 3 AI minds together or build full script, video, SRT & MP3 in 1 click',
         icon: <Layers className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
@@ -181,6 +280,7 @@ export function CommandPaletteModal({
       {
         id: 'studio_frontier',
         section: 'Studios & Tools',
+        category: 'studios',
         label: 'Open Smart Assistant',
         hint: 'Back-and-forth thinking with web search, code & maps',
         icon: <Brain className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
@@ -189,14 +289,16 @@ export function CommandPaletteModal({
       {
         id: 'studio_plugins',
         section: 'Studios & Tools',
-        label: 'Open Free Tools',
-        hint: 'Browse built-in helpers for docs, books, maps & video',
+        category: 'studios',
+        label: 'Open Free Tools & Plugins',
+        hint: 'Browse all 161 connectors and built-in workflows',
         icon: <Plug className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
         onExecute: () => onOpenWorkbench('plugins'),
       },
       {
         id: 'studio_video',
         section: 'Studios & Tools',
+        category: 'studios',
         label: 'Open Video Editor',
         hint: 'Put together clips, images, voiceover & smooth cuts',
         icon: <Film className="w-4 h-4 text-purple-600 dark:text-purple-400" />,
@@ -205,6 +307,7 @@ export function CommandPaletteModal({
       {
         id: 'studio_youtube',
         section: 'Studios & Tools',
+        category: 'studios',
         label: 'Open YouTube Helper',
         hint: 'Brainstorm channel ideas, scripts & titles',
         icon: <Youtube className="w-4 h-4 text-rose-600 dark:text-rose-400" />,
@@ -213,6 +316,7 @@ export function CommandPaletteModal({
       {
         id: 'studio_tts',
         section: 'Studios & Tools',
+        category: 'studios',
         label: 'Open Voice Studio',
         hint: 'Natural voices with easy MP3 download',
         icon: <Volume2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />,
@@ -221,6 +325,7 @@ export function CommandPaletteModal({
       {
         id: 'studio_live',
         section: 'Studios & Tools',
+        category: 'studios',
         label: 'Open Live Voice & Cam',
         hint: 'Talk naturally in real time with voice & camera',
         icon: <Radio className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />,
@@ -229,6 +334,7 @@ export function CommandPaletteModal({
       {
         id: 'studio_apex_core',
         section: 'Studios & Tools',
+        category: 'studios',
         label: 'Open Advanced Lab',
         hint: 'Extra tools for memory, checks, and faster workflows',
         icon: <Cpu className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
@@ -237,6 +343,7 @@ export function CommandPaletteModal({
       {
         id: 'studio_research',
         section: 'Studios & Tools',
+        category: 'studios',
         label: 'Open Tools Lab',
         hint: 'Deep research, note tables & podcast summaries',
         icon: <FlaskConical className="w-4 h-4 text-amber-600 dark:text-amber-400" />,
@@ -245,6 +352,7 @@ export function CommandPaletteModal({
       {
         id: 'ws_projects',
         section: 'Workspace',
+        category: 'actions',
         label: 'Folders & Projects',
         hint: 'Keep related chats organized together',
         icon: <FolderKanban className="w-4 h-4 text-[var(--clavion-ink-muted)]" />,
@@ -253,6 +361,7 @@ export function CommandPaletteModal({
       {
         id: 'ws_memory',
         section: 'Workspace',
+        category: 'actions',
         label: 'Saved Notes & Preferences',
         hint: 'Review or edit what Clavion remembers about you',
         icon: <Brain className="w-4 h-4 text-[var(--clavion-ink-muted)]" />,
@@ -261,6 +370,7 @@ export function CommandPaletteModal({
       {
         id: 'ws_settings',
         section: 'Workspace',
+        category: 'actions',
         label: 'Settings & App Download',
         hint: 'Preferences, voice choice, install app or Android APK',
         icon: <Smartphone className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
@@ -268,10 +378,29 @@ export function CommandPaletteModal({
       },
     ];
 
-    for (const conv of conversations.slice(0, 12)) {
+    for (const agent of customAgents) {
+      items.push({
+        id: `agent_${agent.id}`,
+        section: 'Custom AI Agents',
+        category: 'agents',
+        label: `${agent.emoji || '🤖'} ${agent.name}`,
+        hint: agent.role || agent.instructions.slice(0, 72),
+        icon: <Sparkles className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
+        onExecute: () => {
+          if (onActivateAgent) {
+            onActivateAgent(agent, false);
+          } else {
+            onOpenWorkbench('custom_agents');
+          }
+        },
+      });
+    }
+
+    for (const conv of conversations.slice(0, 16)) {
       items.push({
         id: `conv_${conv.id}`,
         section: 'Conversations',
+        category: 'chats',
         label: conv.title || 'Untitled chat',
         hint: conv.lastMessagePreview || 'Open chat',
         active: conv.id === activeConversationId,
@@ -280,10 +409,34 @@ export function CommandPaletteModal({
       });
     }
 
+    for (const plugin of ALL_CLAVION_PLUGINS) {
+      items.push({
+        id: `plugin_${plugin.id}`,
+        section: 'Plugins',
+        category: 'plugins',
+        label: plugin.name,
+        hint: `${plugin.category} · ${plugin.tagline}`,
+        icon: <PluginBrandLogo plugin={plugin} size="xs" />,
+        onExecute: () => {
+          if (
+            plugin.id === 'eco_google_drive' ||
+            plugin.id === 'eco_gmail' ||
+            plugin.id === 'eco_google_calendar'
+          ) {
+            pinPluginToComposer(plugin.id);
+            onOpenWorkbench('workspace');
+          } else {
+            pinPluginToComposer(plugin.id);
+          }
+        },
+      });
+    }
+
     for (const eng of ENGINES) {
       items.push({
         id: `eng_${eng.id}`,
         section: 'Change model',
+        category: 'actions',
         label: eng.label,
         hint: eng.hint,
         active: preferredModel === eng.id,
@@ -296,6 +449,7 @@ export function CommandPaletteModal({
       items.push({
         id: `theme_${th.id}`,
         section: 'Change look',
+        category: 'actions',
         label: th.label,
         hint: th.hint,
         active: themePref === th.id,
@@ -307,14 +461,19 @@ export function CommandPaletteModal({
     return items;
   }, [
     conversations,
+    customAgents,
     activeConversationId,
     preferredModel,
     themePref,
+    seasonalDisabled,
     onNewChat,
     onStartTemporaryChat,
     onSelectConversation,
     onOpenPrompts,
     onOpenShare,
+    onExportChat,
+    onToggleSeasonalEffects,
+    onActivateAgent,
     onOpenWorkbench,
     onOpenLiveStudio,
     onOpenProjects,
@@ -341,6 +500,7 @@ export function CommandPaletteModal({
         results.push({
           id: `msg_${convId}_${m.id}`,
           section: 'Inside your chats',
+          category: 'chats',
           label: `${titleByConv.get(convId) || 'Saved chat'} · ${m.role === 'user' ? 'You' : 'Clavion'}`,
           hint: snippet,
           icon: <MessageSquare className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
@@ -360,26 +520,43 @@ export function CommandPaletteModal({
 
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const scoped =
+      category === 'all' ? allItems : allItems.filter((item) => item.category === category);
+
     if (!q) {
-      return allItems.filter(
+      if (category === 'plugins') {
+        return scoped.slice(0, 28);
+      }
+      if (category !== 'all') {
+        return scoped;
+      }
+      return scoped.filter(
         (item) =>
           item.section === 'Quick Actions' ||
+          item.section === 'Custom AI Agents' ||
           item.section === 'Studios & Tools' ||
           item.section === 'Conversations',
       );
     }
-    const baseMatches = allItems.filter(
-      (item) =>
-        item.label.toLowerCase().includes(q) ||
-        (item.hint && item.hint.toLowerCase().includes(q)) ||
-        item.section.toLowerCase().includes(q),
-    );
-    return [...messageMatches, ...baseMatches];
-  }, [allItems, messageMatches, query]);
+
+    const baseMatches = scoped
+      .filter(
+        (item) =>
+          item.label.toLowerCase().includes(q) ||
+          (item.hint && item.hint.toLowerCase().includes(q)) ||
+          item.section.toLowerCase().includes(q),
+      )
+      .slice(0, 40);
+
+    if (category === 'all' || category === 'chats') {
+      return [...messageMatches, ...baseMatches];
+    }
+    return baseMatches;
+  }, [allItems, messageMatches, query, category]);
 
   useEffect(() => {
     setSelectedIndex(0);
-  }, [query]);
+  }, [query, category]);
 
   useEffect(() => {
     if (!open) return;
@@ -432,14 +609,14 @@ export function CommandPaletteModal({
           }
         }}
       >
-        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-[var(--clavion-border)]">
+        <div className="flex items-center gap-3 px-4 py-3 border-b border-[var(--clavion-border)]">
           <Search className="w-4 h-4 text-[var(--clavion-ink-subtle)] shrink-0" />
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search chats, tools, or settings…"
+            placeholder="Search chats, agents, 161 plugins, studios, or actions…"
             aria-label="Command palette search"
             className="flex-1 bg-transparent text-sm text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none"
           />
@@ -452,6 +629,23 @@ export function CommandPaletteModal({
           >
             <X className="w-4 h-4" />
           </button>
+        </div>
+
+        <div className="flex items-center gap-1 px-3 py-2 border-b border-[var(--clavion-border)] overflow-x-auto shrink-0">
+          {PALETTE_CATEGORIES.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              onClick={() => setCategory(c.id)}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                category === c.id
+                  ? 'bg-[var(--clavion-ink)] text-[var(--clavion-surface)]'
+                  : 'text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-subtle)] hover:text-[var(--clavion-ink)]'
+              }`}
+            >
+              {c.label}
+            </button>
+          ))}
         </div>
 
         <div className="flex-1 overflow-y-auto p-2 space-y-3">

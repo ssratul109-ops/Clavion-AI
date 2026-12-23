@@ -430,16 +430,37 @@ function GuideModal({
         fetch('/pwa-512x512.png').catch(() => null),
       ]);
       const manifestOk = Boolean(mRes?.ok);
-      const assetLinksOk = Boolean(aRes?.ok);
       const iconsOk = Boolean(iRes?.ok);
+      let assetLinksOk = false;
+      if (aRes?.ok) {
+        try {
+          const parsed = (await aRes.json()) as Array<{
+            target?: { sha256_cert_fingerprints?: string[] };
+          }>;
+          assetLinksOk =
+            Array.isArray(parsed) &&
+            parsed.some((entry) =>
+              entry?.target?.sha256_cert_fingerprints?.some(
+                (fp) =>
+                  typeof fp === 'string' &&
+                  !/REPLACE_WITH_/i.test(fp) &&
+                  fp.replace(/[^0-9a-fA-F]/g, '').length === 64,
+              ),
+            );
+        } catch {
+          assetLinksOk = false;
+        }
+      }
       setPwaReadiness({
         manifestOk,
         assetLinksOk,
         iconsOk,
         message:
           manifestOk && assetLinksOk && iconsOk
-            ? 'Manifest, 512px icons, Service Worker, and Digital Asset Links are all live and ready!'
-            : 'Some PWA assets could not be verified on this host yet.',
+            ? 'Manifest, 512px icons, Service Worker, and Digital Asset Links SHA-256 are verified — Android APK hides the Chrome URL bar!'
+            : manifestOk && iconsOk && !assetLinksOk
+              ? 'PWA standalone install (Chrome -> Install App) has NO URL bar. For a custom .APK, set your SHA-256 fingerprint in Admin Settings -> AssetLinks so Android hides the URL bar.'
+              : 'Some PWA assets could not be verified on this host yet.',
       });
     } finally {
       setCheckingPwa(false);

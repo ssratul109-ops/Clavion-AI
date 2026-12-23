@@ -1,7 +1,9 @@
 import {
+  BarChart3,
   Bot,
   Brain,
   Check,
+  Cloud,
   Compass,
   Copy,
   Cpu,
@@ -19,8 +21,10 @@ import {
   PanelRightOpen,
   PenTool,
   Plug,
+  Presentation,
   Scale,
   Search,
+  Sparkles,
   Table2,
   Volume2,
   X,
@@ -38,6 +42,7 @@ import type {
   YouTubeChannelProfile,
   MemoryItemRecord,
 } from '../types/clavion';
+import type { CustomAgent } from '../lib/agentStore';
 import { CodeSandboxPanel } from './CodeSandbox';
 
 const YouTubeClonerPanel = lazy(() =>
@@ -58,8 +63,24 @@ const FrontierPanel = lazy(() =>
 const AutopilotStudioPanel = lazy(() =>
   import('./AutopilotStudioPanel').then((m) => ({ default: m.AutopilotStudioPanel })),
 );
+const GoogleWorkspacePanel = lazy(() =>
+  import('./GoogleWorkspacePanel').then((m) => ({ default: m.GoogleWorkspacePanel })),
+);
+const CustomAgentsPanel = lazy(() =>
+  import('./CustomAgentsPanel').then((m) => ({ default: m.CustomAgentsPanel })),
+);
+const SlideDeckStudioPanel = lazy(() =>
+  import('./SlideDeckStudioPanel').then((m) => ({ default: m.SlideDeckStudioPanel })),
+);
+const DataLabPanel = lazy(() =>
+  import('./DataLabPanel').then((m) => ({ default: m.DataLabPanel })),
+);
 
 export type LabTab =
+  | 'workspace'
+  | 'custom_agents'
+  | 'slides'
+  | 'data_lab'
   | 'autopilot'
   | 'frontier'
   | 'plugins'
@@ -82,13 +103,29 @@ const LAB_GROUPS: Array<{
   label: string;
   tabs: LabTab[];
 }> = [
-  { id: 'intelligence', label: 'Assistant & Research', tabs: ['autopilot', 'frontier', 'deep_research', 'agents', 'decision'] },
-  { id: 'creative', label: 'Video & Design', tabs: ['youtube', 'video_editor', 'visual_studio', 'vision_ui'] },
+  { id: 'intelligence', label: 'Assistant & Research', tabs: ['workspace', 'custom_agents', 'autopilot', 'frontier', 'deep_research', 'agents', 'decision'] },
+  { id: 'creative', label: 'Video & Design', tabs: ['slides', 'data_lab', 'youtube', 'video_editor', 'visual_studio', 'vision_ui'] },
   { id: 'voice', label: 'Voice & Audio', tabs: ['tts', 'podcast'] },
   { id: 'core', label: 'Tools & Helpers', tabs: ['plugins', 'apex_core', 'structured'] },
 ];
 
 const STUDIO_TAB_META: Record<LabTab, { label: string; subtitle: string }> = {
+  workspace: {
+    label: 'Google Workspace',
+    subtitle: 'Search your real Google Drive, read Gmail & save draft replies, and view or create Calendar events with confirmation.',
+  },
+  custom_agents: {
+    label: 'Custom AI Agents',
+    subtitle: 'Build specialist assistants with custom roles, instructions, default modes, models, and pinned plugins.',
+  },
+  slides: {
+    label: 'Slide Deck Studio',
+    subtitle: 'Generate interactive HTML/SVG presentation decks with themes, speaker notes, inline editing, and PDF/HTML export.',
+  },
+  data_lab: {
+    label: 'Data & CSV Lab',
+    subtitle: 'Upload or paste CSV/TSV/JSON for instant profiling, anomaly detection, interactive Chart.js charts, and AI analyst insights.',
+  },
   autopilot: {
     label: 'Multi-AI & Factory',
     subtitle: 'Run 3 different AI minds together with fact-checking, or turn one idea into script, film, SRT & MP3 voiceover.',
@@ -211,6 +248,10 @@ interface WorkbenchModalProps {
   memories?: MemoryItemRecord[];
   recentTurns?: Array<{ role: 'user' | 'assistant'; content: string }>;
   activeYoutubeContext?: YouTubeAssistantContext;
+  onReconnectWorkspace?: () => Promise<string | null>;
+  isConnectingWorkspace?: boolean;
+  onActivateAgent?: (agent: CustomAgent, useStarterPrompt?: boolean) => void;
+  onDraftPromptToChat?: (text: string) => void;
 }
 
 export function WorkbenchModal({
@@ -227,6 +268,10 @@ export function WorkbenchModal({
   memories = [],
   recentTurns = [],
   activeYoutubeContext,
+  onReconnectWorkspace,
+  isConnectingWorkspace = false,
+  onActivateAgent,
+  onDraftPromptToChat,
 }: WorkbenchModalProps) {
   const [localClonedChannel, setLocalClonedChannel] = useState<YouTubeChannelProfile | null>(null);
   const [localAssistantActive, setLocalAssistantActive] = useState(false);
@@ -1142,6 +1187,10 @@ export function WorkbenchModal({
   };
 
   const studioItems = [
+    { id: 'workspace', label: 'Google Workspace', icon: <Cloud className="w-4 h-4 shrink-0" /> },
+    { id: 'custom_agents', label: 'Custom AI Agents', icon: <Sparkles className="w-4 h-4 shrink-0" /> },
+    { id: 'slides', label: 'Slide Deck Studio', icon: <Presentation className="w-4 h-4 shrink-0" /> },
+    { id: 'data_lab', label: 'Data & CSV Lab', icon: <BarChart3 className="w-4 h-4 shrink-0" /> },
     { id: 'autopilot', label: 'Multi-AI & Factory', icon: <Layers className="w-4 h-4 shrink-0" /> },
     { id: 'frontier', label: 'Smart Assistant', icon: <Brain className="w-4 h-4 shrink-0" /> },
     { id: 'deep_research', label: 'Deep Research', icon: <Compass className="w-4 h-4 shrink-0" /> },
@@ -1320,7 +1369,7 @@ export function WorkbenchModal({
               </p>
             </div>
 
-            <div className={`${tab === 'plugins' ? 'max-w-[1380px]' : 'max-w-4xl'} mx-auto px-5 sm:px-8 lg:px-10 py-6 pb-14 space-y-6`}>
+            <div className={`${tab === 'plugins' ? 'max-w-[1380px]' : tab === 'workspace' || tab === 'slides' || tab === 'data_lab' || tab === 'custom_agents' ? 'max-w-5xl' : 'max-w-4xl'} mx-auto px-5 sm:px-8 lg:px-10 py-6 pb-14 space-y-6`}>
               {error && (
                 <div className="rounded-xl border border-[var(--clavion-error-border)] bg-[var(--clavion-error-bg)] px-4 py-3 text-xs text-[var(--clavion-error-ink)]">
                   {error}
@@ -1335,6 +1384,62 @@ export function WorkbenchModal({
               </div>
             }
           >
+          {tab === 'workspace' && (
+            <GoogleWorkspacePanel
+              onReconnect={onReconnectWorkspace || (async () => null)}
+              isConnecting={isConnectingWorkspace}
+              onInsertIntoChat={(text) => {
+                onClose();
+                if (onDraftPromptToChat) {
+                  onDraftPromptToChat(text);
+                } else {
+                  window.setTimeout(() => {
+                    window.dispatchEvent(new CustomEvent('clavion:draft-prompt', { detail: { text } }));
+                  }, 40);
+                }
+              }}
+            />
+          )}
+
+          {tab === 'custom_agents' && (
+            <CustomAgentsPanel
+              onActivateAgent={(agent, useStarterPrompt) => {
+                onActivateAgent?.(agent, useStarterPrompt);
+                onClose();
+              }}
+            />
+          )}
+
+          {tab === 'slides' && (
+            <SlideDeckStudioPanel
+              onOpenArtifact={(title, language, content) => {
+                onOpenArtifact?.({
+                  id: `deck_${Date.now()}`,
+                  title,
+                  kind: 'html',
+                  language,
+                  content,
+                });
+                onClose();
+              }}
+            />
+          )}
+
+          {tab === 'data_lab' && (
+            <DataLabPanel
+              onOpenArtifact={(title, language, content) => {
+                onOpenArtifact?.({
+                  id: `data_report_${Date.now()}`,
+                  title,
+                  kind: language === 'markdown' ? 'markdown' : 'html',
+                  language,
+                  content,
+                });
+                onClose();
+              }}
+            />
+          )}
+
           {tab === 'autopilot' && (
             <AutopilotStudioPanel
               onOpenArtifact={onOpenArtifact}
@@ -1373,6 +1478,25 @@ export function WorkbenchModal({
                     }
                   : undefined
               }
+              onUsePluginInChat={(_pluginId, prompt) => {
+                onClose();
+                if (prompt) {
+                  const needsUserInput = /:\s*$|\n\n$/.test(prompt);
+                  if (needsUserInput || !onSendPromptToChat) {
+                    window.setTimeout(() => {
+                      window.dispatchEvent(
+                        new CustomEvent('clavion:draft-prompt', { detail: { text: prompt } }),
+                      );
+                    }, 40);
+                  } else {
+                    onSendPromptToChat(prompt);
+                  }
+                } else {
+                  window.setTimeout(() => {
+                    window.dispatchEvent(new Event('clavion:focus-composer'));
+                  }, 40);
+                }
+              }}
             />
           )}
 

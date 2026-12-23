@@ -751,6 +751,7 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
   res.setHeader('X-Accel-Buffering', 'no');
+  res.socket?.setNoDelay?.(true);
   res.flushHeaders?.();
 
   const abortController = new AbortController();
@@ -3715,14 +3716,14 @@ router.post('/studio/visual', async (req: Request, res: Response) => {
             systemInstruction:
               'You are a Principal Brand & Vector Graphics Designer. Output only clean, rich, production-grade standalone <svg> artwork.',
             ...(supportsThinkingModel(model)
-              ? { thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.HIGH) } }
+              ? { thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.MEDIUM) } }
               : {}),
           },
         }),
       (m) => {
         modelUsed = m;
       },
-      15_000,
+      26_000,
     );
 
     const svg = sanitizeGeneratedSvg(response.text ?? '');
@@ -4702,5 +4703,327 @@ router.get('/app/apk-status', (_req: Request, res: Response) => {
 });
 
 router.get('/app/download-apk', handleApkDownloadRequest);
+
+router.post('/studio/slides', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 16, 60_000)) {
+    res.status(429).json({ error: 'Too many slide deck requests. Please wait briefly.' });
+    return;
+  }
+
+  const { topic, slideCount, audience, tone, theme } = (req.body || {}) as {
+    topic?: unknown;
+    slideCount?: unknown;
+    audience?: unknown;
+    tone?: unknown;
+    theme?: unknown;
+  };
+
+  if (typeof topic !== 'string' || !topic.trim() || topic.length > 1500) {
+    res.status(400).json({ error: 'Provide a presentation topic between 1 and 1500 characters.' });
+    return;
+  }
+
+  const count = Math.min(12, Math.max(4, Number.isFinite(Number(slideCount)) ? Math.round(Number(slideCount)) : 7));
+  const cleanTopic = topic.trim();
+  const cleanAudience = typeof audience === 'string' ? audience.trim().slice(0, 120) : '';
+  const cleanTone = typeof tone === 'string' ? tone.trim().slice(0, 80) : 'executive';
+  const cleanTheme =
+    theme === 'obsidian_gold' ||
+    theme === 'editorial_cream' ||
+    theme === 'royal_cobalt' ||
+    theme === 'forest_emerald'
+      ? theme
+      : 'royal_cobalt';
+
+  const exec = await prepareAiExecution(req, CLAVION_MODELS.primary, 'slide_studio');
+  if (!exec.allowed) {
+    res.status(exec.statusCode).json({ error: exec.error });
+    return;
+  }
+
+  const slideSchema = {
+    type: Type.OBJECT,
+    properties: {
+      title: { type: Type.STRING },
+      subtitle: { type: Type.STRING },
+      slides: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            layout: {
+              type: Type.STRING,
+              enum: ['cover', 'bullets', 'stat', 'two_column', 'timeline', 'quote', 'cta'],
+            },
+            title: { type: Type.STRING },
+            subtitle: { type: Type.STRING },
+            bullets: { type: Type.ARRAY, items: { type: Type.STRING } },
+            statValue: { type: Type.STRING },
+            statLabel: { type: Type.STRING },
+            leftHeading: { type: Type.STRING },
+            leftItems: { type: Type.ARRAY, items: { type: Type.STRING } },
+            rightHeading: { type: Type.STRING },
+            rightItems: { type: Type.ARRAY, items: { type: Type.STRING } },
+            speakerNotes: { type: Type.STRING },
+          },
+          required: ['layout', 'title', 'speakerNotes'],
+        },
+      },
+    },
+    required: ['title', 'subtitle', 'slides'],
+  };
+
+  const startedAtMs = Date.now();
+  let modelUsed: string = CLAVION_MODELS.primary;
+  try {
+    const ai = getAiClient();
+    const response = await generateContentWithModelFallback(
+      CLAVION_FALLBACK_MODELS.structuredChain,
+      (model, attemptSignal) =>
+        ai.models.generateContent({
+          model,
+          contents: [
+            `Create an executive, visually varied ${count}-slide presentation deck.`,
+            `Topic: ${cleanTopic}`,
+            cleanAudience ? `Audience: ${cleanAudience}` : '',
+            `Tone: ${cleanTone}`,
+            `Requirements:`,
+            `- Slide 1 MUST use layout "cover".`,
+            `- Final slide MUST use layout "cta".`,
+            `- Vary middle slide layouts across "bullets", "stat", "two_column", "timeline", and "quote".`,
+            `- Keep slide copy crisp, scannable, and concrete (no filler walls of text; 3-5 short bullets max per slide).`,
+            `- Include realistic, insightful speakerNotes for every slide.`,
+            `- Match the language of the topic (English, Bengali, or Banglish).`,
+            `- Return strictly valid JSON matching the schema.`,
+          ]
+            .filter(Boolean)
+            .join('\n'),
+          config: {
+            ...(attemptSignal ? { abortSignal: attemptSignal } : {}),
+            responseMimeType: 'application/json',
+            responseSchema: slideSchema,
+            systemInstruction:
+              'You are a Principal Presentation Designer & Management Consultant. Produce sharp, high-impact slide decks structured strictly to schema.',
+            ...(supportsThinkingModel(model)
+              ? { thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.MEDIUM) } }
+              : {}),
+          },
+        }),
+      (m) => {
+        modelUsed = m;
+      },
+      22_000,
+    );
+
+    const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+      title?: string;
+      subtitle?: string;
+      slides?: Array<Record<string, unknown>>;
+    };
+
+    const allowedLayouts = new Set(['cover', 'bullets', 'stat', 'two_column', 'timeline', 'quote', 'cta']);
+    const cleanSlides = Array.isArray(parsed.slides)
+      ? parsed.slides.slice(0, 14).map((s, idx) => ({
+          id: `slide_${idx + 1}_${crypto.randomBytes(3).toString('hex')}`,
+          layout:
+            typeof s.layout === 'string' && allowedLayouts.has(s.layout)
+              ? s.layout
+              : idx === 0
+                ? 'cover'
+                : 'bullets',
+          title: typeof s.title === 'string' && s.title.trim() ? s.title.trim() : `Slide ${idx + 1}`,
+          subtitle: typeof s.subtitle === 'string' ? s.subtitle.trim() : '',
+          bullets: Array.isArray(s.bullets)
+            ? s.bullets.map((b) => String(b).trim()).filter(Boolean).slice(0, 7)
+            : [],
+          statValue: typeof s.statValue === 'string' ? s.statValue.trim() : '',
+          statLabel: typeof s.statLabel === 'string' ? s.statLabel.trim() : '',
+          leftHeading: typeof s.leftHeading === 'string' ? s.leftHeading.trim() : '',
+          leftItems: Array.isArray(s.leftItems)
+            ? s.leftItems.map((b) => String(b).trim()).filter(Boolean).slice(0, 6)
+            : [],
+          rightHeading: typeof s.rightHeading === 'string' ? s.rightHeading.trim() : '',
+          rightItems: Array.isArray(s.rightItems)
+            ? s.rightItems.map((b) => String(b).trim()).filter(Boolean).slice(0, 6)
+            : [],
+          speakerNotes: typeof s.speakerNotes === 'string' ? s.speakerNotes.trim() : '',
+        }))
+      : [];
+
+    if (cleanSlides.length === 0) {
+      throw new Error('Could not generate valid slides. Please try refining your topic.');
+    }
+
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/studio/slides',
+      model: modelUsed,
+      mode: 'slide_studio',
+      ...extractUsageMeta(response),
+      status: 'success',
+      durationMs: Date.now() - startedAtMs,
+    });
+
+    res.json({
+      title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title.trim() : cleanTopic.slice(0, 80),
+      subtitle: typeof parsed.subtitle === 'string' ? parsed.subtitle.trim() : '',
+      theme: cleanTheme,
+      slides: cleanSlides,
+      modelUsed,
+    });
+  } catch (error) {
+    const formatted = formatGeminiError(error);
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/studio/slides',
+      model: modelUsed,
+      mode: 'slide_studio',
+      status: 'failed',
+      inputTokens: null,
+      outputTokens: null,
+      usageAvailable: false,
+      durationMs: Date.now() - startedAtMs,
+      errorCategory: `http_${formatted.status}`,
+      errorMessage: formatted.message,
+    });
+    res.status(formatted.status).json({ error: formatted.message });
+  }
+});
+
+router.post('/studio/data-insights', async (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 20, 60_000)) {
+    res.status(429).json({ error: 'Too many data analysis requests. Please wait briefly.' });
+    return;
+  }
+
+  const { datasetName, rowCount, columns, sampleRows, anomalies } = (req.body || {}) as {
+    datasetName?: unknown;
+    rowCount?: unknown;
+    columns?: unknown;
+    sampleRows?: unknown;
+    anomalies?: unknown;
+  };
+
+  if (!Array.isArray(columns) || columns.length === 0) {
+    res.status(400).json({ error: 'Provide at least one profiled column for AI analysis.' });
+    return;
+  }
+
+  const cleanName = typeof datasetName === 'string' ? datasetName.trim().slice(0, 120) : 'Uploaded Dataset';
+  const cleanRowCount = Number.isFinite(Number(rowCount)) ? Math.max(0, Math.round(Number(rowCount))) : 0;
+  const trimmedCols = columns.slice(0, 30);
+  const trimmedRows = Array.isArray(sampleRows) ? sampleRows.slice(0, 25) : [];
+  const trimmedAnomalies = Array.isArray(anomalies) ? anomalies.slice(0, 20) : [];
+
+  const exec = await prepareAiExecution(req, CLAVION_MODELS.primary, 'data_lab');
+  if (!exec.allowed) {
+    res.status(exec.statusCode).json({ error: exec.error });
+    return;
+  }
+
+  const insightSchema = {
+    type: Type.OBJECT,
+    properties: {
+      executiveSummary: { type: Type.STRING },
+      keyFindings: { type: Type.ARRAY, items: { type: Type.STRING } },
+      anomaliesExplained: { type: Type.ARRAY, items: { type: Type.STRING } },
+      recommendedActions: { type: Type.ARRAY, items: { type: Type.STRING } },
+      suggestedChart: { type: Type.STRING },
+    },
+    required: ['executiveSummary', 'keyFindings', 'anomaliesExplained', 'recommendedActions', 'suggestedChart'],
+  };
+
+  const startedAtMs = Date.now();
+  let modelUsed: string = CLAVION_MODELS.primary;
+  try {
+    const ai = getAiClient();
+    const response = await generateContentWithModelFallback(
+      CLAVION_FALLBACK_MODELS.structuredChain,
+      (model, attemptSignal) =>
+        ai.models.generateContent({
+          model,
+          contents: [
+            `Analyze this dataset profile and return crisp, decision-ready business/data insights.`,
+            `Dataset: ${cleanName} (${cleanRowCount} rows)`,
+            `Column Profiles:\n${JSON.stringify(trimmedCols).slice(0, 6000)}`,
+            trimmedAnomalies.length > 0
+              ? `Detected IQR Anomalies:\n${JSON.stringify(trimmedAnomalies).slice(0, 2500)}`
+              : 'Detected IQR Anomalies: None',
+            trimmedRows.length > 0
+              ? `Sample Rows:\n${JSON.stringify(trimmedRows).slice(0, 4500)}`
+              : '',
+            `Rules: Base every finding strictly on the supplied stats/rows. Never fabricate numbers.`,
+          ]
+            .filter(Boolean)
+            .join('\n\n'),
+          config: {
+            ...(attemptSignal ? { abortSignal: attemptSignal } : {}),
+            responseMimeType: 'application/json',
+            responseSchema: insightSchema,
+            systemInstruction:
+              'You are a Principal Data Analyst. Deliver sharp, evidence-grounded quantitative insights with zero hallucinated metrics.',
+            ...(supportsThinkingModel(model)
+              ? { thinkingConfig: { thinkingLevel: clampThinkingLevelForModel(model, ThinkingLevel.MEDIUM) } }
+              : {}),
+          },
+        }),
+      (m) => {
+        modelUsed = m;
+      },
+      18_000,
+    );
+
+    const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+      executiveSummary?: string;
+      keyFindings?: string[];
+      anomaliesExplained?: string[];
+      recommendedActions?: string[];
+      suggestedChart?: string;
+    };
+
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/studio/data-insights',
+      model: modelUsed,
+      mode: 'data_lab',
+      ...extractUsageMeta(response),
+      status: 'success',
+      durationMs: Date.now() - startedAtMs,
+    });
+
+    res.json({
+      executiveSummary: parsed.executiveSummary || 'Analysis completed.',
+      keyFindings: Array.isArray(parsed.keyFindings) ? parsed.keyFindings.slice(0, 6) : [],
+      anomaliesExplained: Array.isArray(parsed.anomaliesExplained) ? parsed.anomaliesExplained.slice(0, 6) : [],
+      recommendedActions: Array.isArray(parsed.recommendedActions) ? parsed.recommendedActions.slice(0, 6) : [],
+      suggestedChart: parsed.suggestedChart || '',
+      modelUsed,
+    });
+  } catch (error) {
+    const formatted = formatGeminiError(error);
+    recordAiUsageEvent({
+      requestId: exec.requestId,
+      userId: exec.userId,
+      isGuest: exec.isGuest,
+      endpoint: '/api/studio/data-insights',
+      model: modelUsed,
+      mode: 'data_lab',
+      status: 'failed',
+      inputTokens: null,
+      outputTokens: null,
+      usageAvailable: false,
+      durationMs: Date.now() - startedAtMs,
+      errorCategory: `http_${formatted.status}`,
+      errorMessage: formatted.message,
+    });
+    res.status(formatted.status).json({ error: formatted.message });
+  }
+});
 
 export default router;

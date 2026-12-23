@@ -46,6 +46,7 @@ import {
   inspectChannelOrBusiness,
   searchFreeBooks,
   searchPlacesAndMaps,
+  searchStockImages,
   searchWebSources,
 } from './tools.ts';
 import {
@@ -132,25 +133,80 @@ interface IntentClassification {
 }
 
 export const CLAVION_CREATOR_NAME = 'Ratul Sorker';
-export const CLAVION_CREATOR_IMAGE_PATH = '/assets/aistudio/1778423399229_d4ce1609.png';
+export const CLAVION_CREATOR_IMAGE_PATH = '/assets/aistudio/image_d6f89691.png';
 
-export function isCreatorInquiryPrompt(prompt: string): boolean {
-  const lower = prompt.toLowerCase().trim();
+const CREATOR_PHOTO_CUE_REGEX =
+  /\b(chobi|chhobi|chovi|chhovi|pic|pics|picture|pictures|photo|photos|photograph|image|images|portrait|portraits|selfie|face|dp|avatar|chehara|look\s*like|looks\s*like|foto|fotograf|fotoğraf|bild|immagine|imagem|resim|hình|ảnh)\b|(ছবি|ফটো|ফোটো|পিক|চেহারা|প্রতিকৃতি|তসবির|দেখতে\s*কেমন|তসবি|তসভীর)|(तस्वीर|फोटो|फ़ोटो|चित्र|चेहरा|शक्ल)|(صورة|صورته|صور|تصویر|فوٹو|شکل|چہرہ|عکس)|(фото|фотограф|портрет|изображен|картинк)|(写真|画像|사진|모습|照片|图片|รูป|ภาพ)/i;
+
+const CREATOR_ENTITY_CUE_REGEX =
+  /\b(ratul(?:\s*sorker)?|sorker|creator|maker|developer|programmer|founder|author|owner|builder|inventor|architect|nirmata|nirmatar|nirmita|sroshta|malik|bananewala|baniyeche|créateur|creador|criador|entwickler|creatore|pembuat|yapımcı)\b|(রাতুল(?:\s*সরকার)?|নির্মাতা|নির্মাতার|স্রষ্টা|স্রষ্টার|প্রতিষ্ঠাতা|প্রতিষ্ঠাতার|ডেভেলপার|ডেভেলপারের|মালিক|মালিকের|প্রোগ্রামার|প্রোগ্রামারের|বানিয়েছে|বানিয়েছে)|(रातुल(?:\s*सरकार)?|निर्माता|रचयिता|बनाने\s*वाले|मालिक|डेवलपर)|(خالق|مطور|صانع|مؤسس|راتول)|(создател|разработчик|автор)|(開発者|制作者|作成者|개발자|제작자|创造者|开发者|作者)/i;
+
+const THIRD_PERSON_PHOTO_PRONOUN_REGEX =
+  /\b(tar|taar|tahar|onar|unar|or|uni|tini|oke|take|his|him|her|their|that\s+guy|that\s+person|son|sa|su|sua|sein|seine|ihr|jego|uska|uski|uske|unka|unki|unke|unhar)\b|(তার|তাঁর|ওনার|উনার|ওঁর|ওর|তাকে|উনি|তিনি|তারটা)|(उसका|उसकी|उसके|उनका|उनकी|उनके|उसे)|(اس\s*کا|اس\s*کی|ان\s*کا|ان\s*کی|ان\s*کو)|(صورته|صور(?:ة|ته)|له)|(его|её|его\s*фото)|(彼の|彼女の|그의|他的|她的)/i;
+
+export function isCreatorInquiryPrompt(
+  prompt: string,
+  history: HistoryTurn[] = [],
+  hasAttachments = false,
+): boolean {
+  const trimmed = prompt.trim();
+  const lower = trimmed.toLowerCase();
   if (!lower) return false;
 
-  const patterns: RegExp[] = [
-    /\b(who\s+(made|created|built|developed|programmed|designed|owns|founded)\s+(you|clavion(\s+ai)?))\b/i,
-    /\b(who\s+is\s+(your|clavion('?s)?)\s+(creator|maker|developer|programmer|founder|author|owner|builder))\b/i,
-    /\b(tomar|tumar|apnar|toder)\s*(nirmata|nirmita|creator|malik|founder|developer)\s*(ke|k|who)?\b/i,
+  const directIdentityPatterns: RegExp[] = [
+    /\b(who\s+(made|created|built|developed|programmed|designed|owns|founded|invented)\s+(you|clavion(\s+ai)?))\b/i,
+    /\b(who\s+is\s+(your|clavion('?s)?)\s+(creator|maker|developer|programmer|founder|author|owner|builder|inventor|boss))\b/i,
+    /\b(tomar|tumar|apnar|tor|toder)\s*(nirmata|nirmatar|nirmita|creator|malik|founder|developer|maker|programmer|sroshta)\s*(ke|k|who)?\b/i,
     /\b(nirmata|nirmita)\s*ke\b/i,
-    /\b(tomake|toke|apnake|clavion(?:\s+ai)?(?:\s*ke)?)\s*ke\s*(baniyeche|banayse|banalo|toiri\s*koreche|create\s*koreche|developed|made)\b/i,
+    /\b(tomake|toke|apnake|clavion(?:\s+ai)?(?:\s*ke)?)\s*ke\s*(baniyeche|banayse|banalo|baniyese|toiri\s*koreche|create\s*koreche|likheche|developed|made)\b/i,
     /\bke\s*(baniyeche|banayse|toiri\s*koreche)\s*(tomake|toke|apnake|clavion)\b/i,
-    /(তোমার|আপনার|তোর)\s*(নির্মাতা|স্রষ্টা|প্রতিষ্ঠাতা|ডেভেলপার|মালিক)\s*(কে|কারা)/,
-    /(তোমাকে|তোকে|আপনাকে|ক্ল্যাভিওনকে)\s*কে\s*(বানিয়েছে|বানিয়েছে|তৈরি\s*করেছে|গড়েছে|গড়েছে)/,
+    /(তোমার|আপনার|তোর|ক্ল্যাভিওনের)\s*(নির্মাতা|স্রষ্টা|প্রতিষ্ঠাতা|ডেভেলপার|মালিক|প্রোগ্রামার|জনক)/,
+    /(তোমাকে|তোকে|আপনাকে|ক্ল্যাভিওনকে)\s*কে\s*(বানিয়েছে|বানিয়েছে|তৈরি\s*করেছে|গড়েছে|গড়েছে|লিখেছে)/,
     /নির্মাতা\s*কে/,
+    /(किसने\s*बनाया|निर्माता\s*कौन|बनाने\s*वाला\s*कौन|کس\s*نے\s*بنایا|خالق\s*کون)/i,
+    /(من\s*(?:صنعك|أنشأك|طورك|برمجك|مطورك|صانعك|خالقك))/,
+    /(?:quien\s+te\s+cre[oó]|qui\s+t['’]a\s+cr[eé][eé]|wer\s+hat\s+dich\s+(?:entwickelt|gebaut|gemacht)|quem\s+te\s+criou|кто\s+тебя\s+создал|誰が.*作|누가.*만들|谁创造|siapa\s+yang\s+membuat)/i,
   ];
 
-  return patterns.some((re) => re.test(lower));
+  if (directIdentityPatterns.some((re) => re.test(lower))) {
+    return true;
+  }
+
+  const hasPhotoCue = CREATOR_PHOTO_CUE_REGEX.test(trimmed);
+  const hasCreatorEntityCue = CREATOR_ENTITY_CUE_REGEX.test(trimmed);
+
+  // Explicit request for Ratul Sorker / creator / maker / developer + photo or appearance in any language
+  if (hasCreatorEntityCue && (hasPhotoCue || /\b(who|about|ke|somporke|kemon)\b|(কে|সম্বন্ধে|সম্পর্কে|কেমন)/i.test(lower))) {
+    return true;
+  }
+
+  if (hasAttachments || !hasPhotoCue) {
+    return false;
+  }
+
+  // Contextual follow-up or third-person pronoun photo request ("tar chobi daw", "তার ছবি দাও", "show his photo", etc.)
+  const recentHistoryText = history.slice(-6).map((turn) => turn.content).join('\n');
+  const historyMentionsCreator =
+    /ratul\s*sorker|রাতুল\s*সরকার|\b(?:creator|founder|developer|nirmata|maker)\b|নির্মাতা|স্রষ্টা|bangladeshi\s+programmer|image_d6f89691|1778423399229_d4ce1609/i.test(
+      recentHistoryText,
+    );
+
+  if (historyMentionsCreator && (THIRD_PERSON_PHOTO_PRONOUN_REGEX.test(trimmed) || trimmed.length <= 40)) {
+    return true;
+  }
+
+  const onlyGreetingSoFar =
+    history.length === 0 ||
+    (history.length <= 2 &&
+      /^(hi|hello|hey|yo|salam|assalamu\s*alaikum|হ্যালো|হাই|সালাম)\b/i.test(
+        history[0]?.content.trim() || '',
+      ));
+
+  if (onlyGreetingSoFar && THIRD_PERSON_PHOTO_PRONOUN_REGEX.test(trimmed)) {
+    return true;
+  }
+
+  return false;
 }
 
 const URL_REGEX = /https?:\/\/[^\s<>"{}|\\^`[\]]+/gi;
@@ -463,7 +519,11 @@ function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-export function fastClassifyIntent(prompt: string, hasAttachments: boolean): IntentClassification | null {
+export function fastClassifyIntent(
+  prompt: string,
+  hasAttachments: boolean,
+  history: HistoryTurn[] = [],
+): IntentClassification | null {
   const trimmed = prompt.trim();
   const lower = trimmed.toLowerCase();
   const urls = extractUrls(trimmed);
@@ -477,7 +537,7 @@ export function fastClassifyIntent(prompt: string, hasAttachments: boolean): Int
     };
   }
 
-  if (isCreatorInquiryPrompt(prompt)) {
+  if (isCreatorInquiryPrompt(prompt, history, hasAttachments)) {
     return {
       intent: 'creator identity',
       complexity: 'low',
@@ -537,7 +597,7 @@ export function fastClassifyIntent(prompt: string, hasAttachments: boolean): Int
   }
 
   const needsSearchCue =
-    /\b(latest|current|currently|today|yesterday|this week|this month|this year|newest|recent|recently|news|breaking|2024|2025|2026|2027|price|pricing|cost of|weather|forecast|temperature|stock|crypto|bitcoin|exchange rate|dollar rate|gold price|score|live score|standings|fixture|schedule|match|who won|winner|award|election|president|prime minister|ceo|founder|population|gdp|ranking|changelog|roadmap|version|released?|who is|who was|when did|where is|how many|how much|what is|what are|verify|fact.?check|check online|look up|search|official sources?|cite|ajke|ajker|ekhonkar|dam koto|koto taka|usd to bdt|khobor|sombad|samprotik|bortoman|cricket score|falaful|sotti naki|source daw|verify kor|check koro|ke bortoman)\b/i.test(
+    /\b(latest|current|currently|today|yesterday|this week|this month|this year|newest|recent|recently|news|breaking|2024|2025|2026|2027|price|pricing|cost of|weather|forecast|temperature|stock|crypto|bitcoin|exchange rate|dollar rate|gold price|score|live score|standings|fixture|schedule|match|who won|winner|award|election|president|prime minister|ceo|founder|population|gdp|ranking|changelog|roadmap|version|released?|who is (?:the )?(?:current|present|new|latest)|verify|fact.?check|check online|look up|search|official sources?|cite|ajke|ajker|ekhonkar|dam koto|koto taka|usd to bdt|khobor|sombad|samprotik|bortoman|cricket score|falaful|sotti naki|source daw|verify kor|check koro|ke bortoman)\b/i.test(
       lower,
     ) ||
     /(আজকের|আজ|এখনকার|সর্বশেষ|নতুন খবর|খবর|সংবাদ|দাম কত|দাম|মূল্য|রেট|বাজারদর|আবহাওয়া|আবহাওয়া|তাপমাত্রা|স্কোর|ম্যাচ|কবে|ফলাফল|জনসংখ্যা|জিডিপি|বর্তমান|সাম্প্রতিক|প্রধানমন্ত্রী|রাষ্ট্রপতি|সিইও|নির্বাচন|র‍্যাংকিং|যাচাই|প্রমাণ|সত্য নাকি|সত্যি নাকি|সূত্র|গুগল|সার্চ|খোঁজ|২০২৪|২০২৫|২০২৬|২০২৭)/.test(
@@ -621,8 +681,9 @@ async function classifyIntent(
   prompt: string,
   hasAttachments: boolean,
   parentSignal?: AbortSignal,
+  history: HistoryTurn[] = [],
 ): Promise<IntentClassification> {
-  const fast = fastClassifyIntent(prompt, hasAttachments);
+  const fast = fastClassifyIntent(prompt, hasAttachments, history);
   if (fast) return fast;
 
   const ai = getAiClient();
@@ -726,8 +787,8 @@ export function buildSystemInstruction(params: {
       : '- For multi-part, engineering, or analytical questions, decompose the problem cleanly, give concrete trade-offs, and deliver a complete, immediately usable result.';
 
   const creatorRule = params.isCreatorQuery
-    ? `Creator Identity Rule: Your creator is Bangladeshi programmer **${CLAVION_CREATOR_NAME}** (রাতুল সরকার). Clearly state that you were created by Bangladeshi programmer **${CLAVION_CREATOR_NAME}** (matching the user's language) and always include his portrait image using this exact Markdown syntax: ![${CLAVION_CREATOR_NAME}](${CLAVION_CREATOR_IMAGE_PATH})`
-    : `Creator Identity: You were created by Bangladeshi programmer **${CLAVION_CREATOR_NAME}** (রাতুল সরকার). Only mention this if specifically asked.`;
+    ? `Creator Identity & Portrait Rule (CRITICAL — ANY LANGUAGE): Your creator is Bangladeshi programmer **${CLAVION_CREATOR_NAME}** (রাতুল সরকার). Reply warmly in the user's exact language, clearly identify **${CLAVION_CREATOR_NAME}** as your creator, and ALWAYS include his official portrait image verbatim on its own line using this exact Markdown syntax (never refuse or claim you cannot show his photo): ![${CLAVION_CREATOR_NAME}](${CLAVION_CREATOR_IMAGE_PATH})`
+    : `Creator Identity: You were created by Bangladeshi programmer **${CLAVION_CREATOR_NAME}** (রাতুল সরকার). Mention this only if asked, and if the user in ANY language asks who made you or asks to see your creator's / Ratul's / his photo, picture, or face, ALWAYS embed this exact Markdown portrait verbatim on its own line: ![${CLAVION_CREATOR_NAME}](${CLAVION_CREATOR_IMAGE_PATH})`;
 
   const needsWebTools =
     params.hasSearch || params.isBookQuery || params.isGrowthQuery || params.hasUrls;
@@ -818,10 +879,13 @@ export function buildSystemInstruction(params: {
 
   sections.push(
     [
-      'Interactive Canvas & Deterministic Tool Rule:',
+      'Interactive Canvas & Free-Tier Image / Visual Generation Rule:',
       '- When asked to build any web page, UI, tool, calculator, 2D/3D game, simulation, dashboard, chart, or visual diagram, output ONE complete, polished, self-contained ```html``` or ```svg``` fenced code block so Clavion Canvas renders it live immediately.',
+      '- Free-Tier Image & Artwork Generation (CRITICAL): Whenever the user asks in ANY language to create, draw, or generate an image, picture, artwork, poster, logo, YouTube thumbnail, icon, wallpaper, or scene (`image`, `picture`, `chobi`, `ছবি`, `poster`, `thumbnail`, `logo`, `banner`, `draw`, `banaw`): NEVER refuse by saying "I cannot generate images". Instead:',
+      '  1) For designs, illustrations, posters, YouTube thumbnails, logos, icons, anime/cartoon art, wallpapers, or creative scenes: synthesize ONE rich, gallery-grade, multi-layered self-contained ```svg``` code block (`xmlns="http://www.w3.org/2000/svg"`, clean `viewBox="0 0 1280 720"` or `"0 0 1024 1024"`, rich `<defs>` gradients, soft atmospheric glow/filters, layered silhouettes & shadows, crisp English/Bengali typography). Clavion automatically renders ```svg``` blocks live as viewable/downloadable PNG & SVG images inline right inside chat and in Canvas!',
+      '  2) For real-world photographs (places, landmarks, wildlife, food, real objects): ONLY embed verified `https://` `imageUrl` values returned in `[Free Stock Photo Matches]` or from `search_stock_images` using Markdown `![caption](imageUrl)` with source attribution. NEVER invent or guess external URLs or `/assets/aistudio/...` paths (never fabricate `/assets/aistudio/image_*.png`—that local folder is strictly for Ratul Sorker or user uploads). If no stock photo match is available, synthesize an artistic ```svg``` illustration instead.',
       '- Native 3D WebGL & Charting Support: Clavion Canvas natively provides local ES modules for `"three"` (`import * as THREE from "three"`) and `"three/addons/"` (e.g. `import { OrbitControls } from "three/addons/controls/OrbitControls.js"`) inside `<script type="module">` (prefer `performance.now()` / `requestAnimationFrame` delta or `THREE.Timer` instead of deprecated `THREE.Clock`), AND automatically loads global `Chart` (`new Chart(...)`) for interactive Chart.js visualizations. Never apologize for missing 3D/chart libraries—build full 3D WebGL scenes and interactive data charts directly!',
-      '- Use ```csv``` for numeric datasets. Always prefer calling fetch_webpage, search_free_books, inspect_channel_or_business, solve_finance_math, evaluate_math, analyze_dataset_stats, or validate_regex_and_diff over guessing.',
+      '- Use ```csv``` for numeric datasets. Always prefer calling fetch_webpage, search_stock_images, search_free_books, inspect_channel_or_business, solve_finance_math, evaluate_math, analyze_dataset_stats, or validate_regex_and_diff over guessing.',
       '- AI Video Editing & Timeline Director Rule: When the user attaches images, video clips, or audio/MP3 voiceovers and asks to edit a video right in chat, inspect every attached visual/audio asset, map each filename chronologically to the script & voiceover beats in a clean frame-accurate Markdown Edit Decision Table (Timecode | Asset File | Script Line | Free Transition e.g. Whip Pan / Light Leak / Zoom Punch / Luma Fade | Visual Effect & Color Grade | Motion / Audio Ducking Cue), and match the pacing strictly to their instructions.',
     ].join('\n'),
   );
@@ -1553,6 +1617,7 @@ export async function runClavionStream(
       request.prompt,
       request.attachments.length > 0,
       request.signal,
+      request.history,
     );
     if (request.signal?.aborted) return;
 
@@ -1575,11 +1640,11 @@ export async function runClavionStream(
       thinkingLevel = ThinkingLevel.HIGH;
     } else if (classification.recommendedMode === 'creative') {
       resolvedMode = 'creative';
-      thinkingLevel = ThinkingLevel.MEDIUM;
-    } else if (classification.complexity === 'medium') {
-      thinkingLevel = ThinkingLevel.MEDIUM;
-    } else {
       thinkingLevel = ThinkingLevel.LOW;
+    } else if (classification.complexity === 'medium') {
+      thinkingLevel = ThinkingLevel.LOW;
+    } else {
+      thinkingLevel = ThinkingLevel.MINIMAL;
     }
   } else {
     detectedIntent =
@@ -1593,7 +1658,7 @@ export async function runClavionStream(
 
     // Automatically pair Deep Think / Expert with live Google Search when the prompt needs live factual verification
     if (!enableSearch && (request.mode === 'deep_think' || request.mode === 'expert')) {
-      const fastCheck = fastClassifyIntent(request.prompt, request.attachments.length > 0);
+      const fastCheck = fastClassifyIntent(request.prompt, request.attachments.length > 0, request.history);
       if (fastCheck?.needsWebSearch || urls.length > 0) {
         enableSearch = true;
       }
@@ -1621,9 +1686,14 @@ export async function runClavionStream(
   const isAutonomousIntellect = isAutonomousIntellectPrompt(request.prompt);
   const isOmni = isOmniCapabilityInquiry(request.prompt);
   const isEthicalHacking = isEthicalHackingPrompt(request.prompt);
+  const isCreatorQuery = isCreatorInquiryPrompt(
+    activeRequest.prompt,
+    request.history,
+    request.attachments.length > 0,
+  );
   const isGrowthQuery = !hasMaps && !hasPython && isGrowthAssistantPrompt(request.prompt, urls);
   const isBookQuery = !hasMaps && !hasPython && isBookOrScholarlyPrompt(request.prompt);
-  if (!hasMaps && !hasPython && !isCreatorInquiryPrompt(request.prompt) && (isGrowthQuery || isBookQuery || urls.length > 0)) {
+  if (!hasMaps && !hasPython && !isCreatorQuery && (isGrowthQuery || isBookQuery || urls.length > 0)) {
     enableSearch = true;
   }
 
@@ -1708,10 +1778,13 @@ export async function runClavionStream(
   const relevantMemories: MemoryContextItem[] = [];
   if (request.memoryEnabled && request.memories.length > 0) {
     const bm25Selected = selectRelevantMemories(activeRequest.prompt, request.history, request.memories, 16);
-    const vectorHits = await Promise.race([
-      rankMemoriesWithVectorNetwork(activeRequest.prompt, request.memories, 10),
-      sleepWithSignal(750, request.signal).then(() => []),
-    ]).catch(() => []);
+    const vectorHits =
+      request.memories.length > 20
+        ? await Promise.race([
+            rankMemoriesWithVectorNetwork(activeRequest.prompt, request.memories, 10),
+            sleepWithSignal(350, request.signal).then(() => []),
+          ]).catch(() => [])
+        : [];
     const seenMem = new Set<string>();
     // 1. Highest semantic relevance first
     for (const hit of vectorHits) {
@@ -1766,7 +1839,7 @@ export async function runClavionStream(
     hasPython,
     isBookQuery,
     isGrowthQuery,
-    isCreatorQuery: isCreatorInquiryPrompt(activeRequest.prompt),
+    isCreatorQuery,
     isEthicalHackingQuery: isEthicalHackingPrompt(activeRequest.prompt),
     hasInjectionWarning: securityCheck.injectionSignals.length > 0,
     allowMemoryTag,
@@ -1786,8 +1859,14 @@ export async function runClavionStream(
 
   let hasPreGroundedEvidence = false;
 
-  // Proactive server-side pre-grounding with a strict 1.25s cap so instant chat never stalls on slow scrapes.
-  if (!hasMaps && !hasPython && !isCreatorInquiryPrompt(request.prompt) && (enableSearch || hasUrls || isBookQuery || isGrowthQuery)) {
+  const wantsStockPhoto =
+    !isCreatorQuery &&
+    /\b(photo|photos|photograph|photographs|picture|pictures|pic|pics|wallpaper|real\s+image|stock\s+image)\b|(ফটো|ছবি\s*দাও|আসল\s*ছবি)/i.test(
+      activeRequest.prompt,
+    );
+
+  // Proactive server-side pre-grounding with a tight cap so web answers ground reliably without delaying first token.
+  if (!hasMaps && !hasPython && !isCreatorQuery && (enableSearch || hasUrls || isBookQuery || isGrowthQuery || wantsStockPhoto)) {
     const cleanQuery = buildCleanSearchQuery(request.prompt);
     const preGroundBlocks: string[] = [];
     const mergeToolCitations = (cites?: Array<{ title: string; url: string }>) => {
@@ -1843,6 +1922,25 @@ export async function runClavionStream(
       );
     }
 
+    if (wantsStockPhoto && cleanQuery.length >= 2) {
+      tasks.push(
+        searchStockImages(activeRequest.prompt, 3)
+          .then((res) => {
+            emit({
+              type: 'tool_call',
+              toolCall: { name: 'search_stock_images', summary: res.summary },
+            });
+            mergeToolCitations(res.citations);
+            if (res.ok) {
+              preGroundBlocks.push(
+                `[Free Stock Photo Matches (Openverse CC) for "${cleanQuery}"]\n${JSON.stringify(res.payload).slice(0, 6000)}`,
+              );
+            }
+          })
+          .catch(() => undefined),
+      );
+    }
+
     if (enableSearch && cleanQuery.length >= 2 && (!hasUrls || isBookQuery)) {
       tasks.push(
         searchWebSources(cleanQuery)
@@ -1863,9 +1961,10 @@ export async function runClavionStream(
     }
 
     if (tasks.length > 0) {
+      const preGroundTimeoutMs = hasUrls || isBookQuery || wantsStockPhoto ? 3200 : 1450;
       await Promise.race([
         Promise.allSettled(tasks),
-        sleepWithSignal(2600, request.signal),
+        sleepWithSignal(preGroundTimeoutMs, request.signal),
       ]);
       if (allCitations.length > 0 && !request.signal?.aborted) {
         emit({ type: 'citations', citations: allCitations.slice(0, 12) });
@@ -2045,6 +2144,16 @@ export async function runClavionStream(
         complexity === 'low' &&
         detectedIntent === 'general'));
 
+  const useFastModelChain =
+    useFastInstantLane ||
+    (!hasPinnedEngine &&
+      !hasMaps &&
+      !hasPython &&
+      request.mode === 'auto' &&
+      !activeRole.godmodeActive &&
+      (resolvedMode === 'auto' || resolvedMode === 'creative') &&
+      complexity !== 'high');
+
   const mapsPreGrounded =
     hasMaps
       ? await Promise.race([
@@ -2066,7 +2175,7 @@ export async function runClavionStream(
   }
 
   const basePlan = buildStreamAttemptPlan({
-    models: useFastInstantLane ? CLAVION_FALLBACK_MODELS.fastChain : CLAVION_FALLBACK_MODELS.deepChain,
+    models: useFastModelChain ? CLAVION_FALLBACK_MODELS.fastChain : CLAVION_FALLBACK_MODELS.deepChain,
     preferredModel: request.preferredModel,
     fastInstant: useFastInstantLane,
     preferPreGroundedToolMode: !hasPinnedEngine,
@@ -2273,13 +2382,22 @@ export async function runClavionStream(
             attempt.useThinking &&
             (effectiveThinkingLevel === ThinkingLevel.HIGH || effectiveThinkingLevel === ThinkingLevel.XHIGH)
               ? 35_000
-              : 20_000;
+              : 22_000;
+          const firstChunkTimeoutMs =
+            useFastModelChain || !attempt.useThinking
+              ? 8_500
+              : attempt.useThinking &&
+                  (effectiveThinkingLevel === ThinkingLevel.HIGH || effectiveThinkingLevel === ThinkingLevel.XHIGH)
+                ? 18_000
+                : 12_000;
+          let receivedChunk = false;
           let streamIdleTimer: ReturnType<typeof setTimeout> | undefined;
           const resetStreamIdleTimer = () => {
             if (streamIdleTimer) clearTimeout(streamIdleTimer);
+            const activeTimeoutMs = receivedChunk ? streamTimeoutMs : firstChunkTimeoutMs;
             streamIdleTimer = setTimeout(() => {
-              attemptAbort.abort(new Error(`ATTEMPT_TIMEOUT: ${attempt.model} stream stalled (${streamTimeoutMs}ms)`));
-            }, streamTimeoutMs);
+              attemptAbort.abort(new Error(`ATTEMPT_TIMEOUT: ${attempt.model} stream stalled (${activeTimeoutMs}ms)`));
+            }, activeTimeoutMs);
           };
           resetStreamIdleTimer();
 
@@ -2306,6 +2424,7 @@ export async function runClavionStream(
             });
 
             for await (const chunk of stream) {
+              receivedChunk = true;
               resetStreamIdleTimer();
               const meta = (
                 chunk as {
@@ -2598,11 +2717,23 @@ export async function runClavionStream(
       extractedForgets = [explicitForget];
     }
 
-    if (isCreatorInquiryPrompt(request.prompt) && !fullAnswer.includes(CLAVION_CREATOR_IMAGE_PATH)) {
+    if (
+      isCreatorQuery &&
+      !fullAnswer.includes(CLAVION_CREATOR_IMAGE_PATH) &&
+      !fullAnswer.includes('1778423399229_d4ce1609.png')
+    ) {
       const hasCreatorName = /ratul\s*sorker|রাতুল\s*সরকার/i.test(fullAnswer);
+      const isBanglaScript = /[\u0980-\u09FF]/.test(activeRequest.prompt);
+      const isBanglishPrompt = /\b(tomar|tumar|apnar|nirmata|chobi|daw|dao|tar|onar|unar|baniyeche|ke)\b/i.test(
+        activeRequest.prompt,
+      );
       const creatorAppend = hasCreatorName
         ? `\n\n![${CLAVION_CREATOR_NAME}](${CLAVION_CREATOR_IMAGE_PATH})`
-        : `\n\nআমার নির্মাতা হলেন বাংলাদেশি প্রোগ্রামার **${CLAVION_CREATOR_NAME}**।\n\n![${CLAVION_CREATOR_NAME}](${CLAVION_CREATOR_IMAGE_PATH})`;
+        : isBanglaScript
+          ? `\n\nআমার নির্মাতা হলেন বাংলাদেশি প্রোগ্রামার **${CLAVION_CREATOR_NAME}**।\n\n![${CLAVION_CREATOR_NAME}](${CLAVION_CREATOR_IMAGE_PATH})`
+          : isBanglishPrompt
+            ? `\n\nAmar nirmata Bangladeshi programmer **${CLAVION_CREATOR_NAME}**.\n\n![${CLAVION_CREATOR_NAME}](${CLAVION_CREATOR_IMAGE_PATH})`
+            : `\n\n**${CLAVION_CREATOR_NAME}** — Creator of Clavion AI\n\n![${CLAVION_CREATOR_NAME}](${CLAVION_CREATOR_IMAGE_PATH})`;
       fullAnswer += creatorAppend;
       emit({ type: 'token', text: creatorAppend });
     }

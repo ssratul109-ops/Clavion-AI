@@ -1,6 +1,11 @@
-import type { ClavionPluginCategory, ClavionPluginDefinition } from '../types/clavion';
+import type { ClavionCorePluginCategory, ClavionPluginDefinition } from '../types/clavion';
+import {
+  ECOSYSTEM_CATEGORY_LABELS,
+  ECOSYSTEM_CATEGORY_ORDER,
+  ECOSYSTEM_CLAVION_PLUGINS,
+} from './ecosystemPlugins';
 
-export const PLUGIN_CATEGORY_LABELS: Record<ClavionPluginCategory, string> = {
+export const PLUGIN_CATEGORY_LABELS: Record<ClavionCorePluginCategory, string> = {
   search: 'Web, Books & Live Search',
   video: 'HyperFrames & Video FX',
   youtube: 'YouTube & Social Growth',
@@ -10,6 +15,8 @@ export const PLUGIN_CATEGORY_LABELS: Record<ClavionPluginCategory, string> = {
   documents: '50-File Reader & Maps',
   apex: '8-Pillar Apex & Edge',
 };
+
+export { ECOSYSTEM_CATEGORY_LABELS, ECOSYSTEM_CATEGORY_ORDER, ECOSYSTEM_CLAVION_PLUGINS };
 
 export const FREE_CLAVION_PLUGINS: ClavionPluginDefinition[] = [
   {
@@ -487,4 +494,9 @@ export const FREE_CLAVION_PLUGINS: ClavionPluginDefinition[] = [
     targetTab: 'visual_studio',
     isDefaultEnabled: true,
   },
+];
+
+export const ALL_CLAVION_PLUGINS: ClavionPluginDefinition[] = [
+  ...FREE_CLAVION_PLUGINS,
+  ...ECOSYSTEM_CLAVION_PLUGINS,
 ];

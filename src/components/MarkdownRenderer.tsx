@@ -95,9 +95,10 @@ function CodeBlock({
   const [wrapLines, setWrapLines] = useState(false);
   const lineCount = useMemo(() => code.split('\n').length, [code]);
   const isLong = lineCount > 28;
-  const [collapsed, setCollapsed] = useState(false);
-  const [sandboxOpen, setSandboxOpen] = useState(false);
   const sandboxKind = useMemo(() => isSandboxSupported(language, code), [language, code]);
+  const isSvgBlock = sandboxKind === 'svg';
+  const [collapsed, setCollapsed] = useState(() => isSvgBlock);
+  const [sandboxOpen, setSandboxOpen] = useState(() => isSvgBlock);
   const showCanvasBtn = Boolean(
     onOpenArtifact && (sandboxKind || language.trim().toLowerCase() === 'json' || code.includes('\n')),
   );
@@ -124,17 +125,60 @@ function CodeBlock({
     }
   };
 
+  const handleDownloadSvg = () => {
+    const blob = new Blob([code], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `clavion-artwork-${Date.now()}.svg`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadPng = () => {
+    const svgBlob = new Blob([code], { type: 'image/svg+xml;charset=utf-8' });
+    const svgUrl = URL.createObjectURL(svgBlob);
+    const img = new Image();
+    img.onload = () => {
+      const w = img.naturalWidth || 1280;
+      const h = img.naturalHeight || 720;
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(img, 0, 0, w, h);
+        canvas.toBlob((pngBlob) => {
+          if (pngBlob) {
+            const pngUrl = URL.createObjectURL(pngBlob);
+            const a = document.createElement('a');
+            a.href = pngUrl;
+            a.download = `clavion-image-${Date.now()}.png`;
+            a.click();
+            URL.revokeObjectURL(pngUrl);
+          }
+        }, 'image/png');
+      }
+      URL.revokeObjectURL(svgUrl);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(svgUrl);
+      handleDownloadSvg();
+    };
+    img.src = svgUrl;
+  };
+
   return (
     <div className="my-4 rounded-xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface-elevated)] dark:bg-[#0B0C0F] overflow-hidden shadow-[inset_0_1px_0_0_var(--clavion-specular),var(--clavion-shadow)]">
-      <div className="flex items-center justify-between gap-3 h-9 px-3.5 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)]">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center justify-between gap-2 min-h-9 px-2.5 sm:px-3.5 py-1 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)]">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <span className="text-[12px] font-medium text-[var(--clavion-ink-muted)] truncate">
             {language || 'Code'}
           </span>
           {lineCount > 1 && (
             <>
-              <span className="text-[var(--clavion-ink-subtle)]/60 text-[10px]" aria-hidden="true">·</span>
-              <span className="text-[11px] text-[var(--clavion-ink-subtle)] tabular-nums shrink-0">
+              <span className="hidden sm:inline text-[var(--clavion-ink-subtle)]/60 text-[10px]" aria-hidden="true">·</span>
+              <span className="hidden sm:inline text-[11px] text-[var(--clavion-ink-subtle)] tabular-nums shrink-0">
                 {lineCount} lines
               </span>
             </>
@@ -147,6 +191,29 @@ function CodeBlock({
               active={sandboxOpen}
               onToggle={() => setSandboxOpen((prev) => !prev)}
             />
+          )}
+          {isSvgBlock && (
+            <button
+              type="button"
+              onClick={handleDownloadPng}
+              className="inline-flex items-center gap-1 px-1.5 sm:px-2 py-1 rounded-md text-[11.5px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
+              title="Download PNG image"
+              aria-label="Download PNG image"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>PNG</span>
+            </button>
+          )}
+          {(isLong || isSvgBlock) && (
+            <button
+              type="button"
+              onClick={() => setCollapsed((prev) => !prev)}
+              className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md text-[11.5px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
+              title={collapsed ? 'View code' : 'Hide code'}
+              aria-label={collapsed ? 'View code' : 'Hide code'}
+            >
+              {collapsed ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
+            </button>
           )}
           <button
             type="button"
@@ -161,17 +228,6 @@ function CodeBlock({
           >
             <WrapText className="w-3.5 h-3.5" />
           </button>
-          {isLong && (
-            <button
-              type="button"
-              onClick={() => setCollapsed((prev) => !prev)}
-              className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md text-[11.5px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
-              title={collapsed ? 'Expand code' : 'Collapse code'}
-              aria-label={collapsed ? 'Expand code' : 'Collapse code'}
-            >
-              {collapsed ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
-            </button>
-          )}
           {showCanvasBtn && (
             <button
               type="button"
@@ -201,12 +257,12 @@ function CodeBlock({
             {copied ? (
               <>
                 <Check className="w-3.5 h-3.5 text-[var(--clavion-success)]" />
-                <span className="text-[var(--clavion-ink)]">Copied</span>
+                <span className="hidden sm:inline text-[var(--clavion-ink)]">Copied</span>
               </>
             ) : (
               <>
                 <Copy className="w-3.5 h-3.5" />
-                <span>Copy</span>
+                <span className="hidden sm:inline">Copy</span>
               </>
             )}
           </button>
@@ -378,13 +434,13 @@ export function MarkdownRenderer({ content, onOpenArtifact }: MarkdownRendererPr
             ),
           img: ({ src, alt }) => {
             if (!isSafeImageSrc(src)) return null;
-            if (src?.includes('1778423399229_d4ce1609.png')) {
+            if (src?.includes('image_d6f89691.png') || src?.includes('1778423399229_d4ce1609.png')) {
               return (
                 <figure className="my-4 inline-flex flex-col overflow-hidden rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-subtle)] max-w-[260px]">
                   <img
                     src={src}
                     alt={alt || 'Ratul Sorker'}
-                    loading="lazy"
+                    loading="eager"
                     className="w-full aspect-square object-cover"
                   />
                   <figcaption className="px-3.5 py-2.5 border-t border-[var(--clavion-border)] bg-[var(--clavion-surface)]">
@@ -403,7 +459,10 @@ export function MarkdownRenderer({ content, onOpenArtifact }: MarkdownRendererPr
                 src={src}
                 alt={alt || 'Embedded visual'}
                 loading="lazy"
-                className="my-3 max-w-full rounded-xl border border-[var(--clavion-border)]"
+                onError={(e) => {
+                  (e.currentTarget as HTMLImageElement).style.display = 'none';
+                }}
+                className="my-3 max-w-full max-h-[420px] object-contain rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-subtle)]"
               />
             );
           },

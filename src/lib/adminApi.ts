@@ -391,6 +391,22 @@ export interface AdminApkDistributionStatus {
   fileName: string;
   fileSizeBytes: number | null;
   updatedAt: string | null;
+  twaVerified?: boolean;
+}
+
+export interface AdminTwaStatus {
+  verified: boolean;
+  source: 'custom_json' | 'config_or_env' | 'apk_auto' | 'unconfigured';
+  packageNames: string[];
+  fingerprints: string[];
+  statements: Array<{
+    relation: string[];
+    target: {
+      namespace: 'android_app';
+      package_name: string;
+      sha256_cert_fingerprints: string[];
+    };
+  }>;
 }
 
 export async function fetchAdminApkStatus(): Promise<AdminApkDistributionStatus> {
@@ -402,11 +418,38 @@ export async function uploadAdminApkFile(
   fileName: string,
   base64Data: string,
   reason: string,
-): Promise<{ status: AdminApkDistributionStatus }> {
+): Promise<{
+  status: AdminApkDistributionStatus;
+  extracted?: { packageName: string | null; sha256Fingerprints: string[] };
+  twa?: AdminTwaStatus;
+}> {
   const res = await authFetch('/api/admin/apk/upload', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ fileName, base64Data, reason, confirm: true }),
+  });
+  return parseJsonOrThrow(res);
+}
+
+export async function fetchAdminTwaStatus(): Promise<AdminTwaStatus> {
+  const res = await authFetch('/api/admin/twa');
+  return parseJsonOrThrow(res);
+}
+
+export async function saveAdminTwaConfig(payload: {
+  apkBase64?: string;
+  assetlinksJson?: string;
+  packageNames?: string;
+  sha256Fingerprints?: string;
+  reason: string;
+}): Promise<{
+  extracted?: { packageName: string | null; sha256Fingerprints: string[] };
+  twa: AdminTwaStatus;
+}> {
+  const res = await authFetch('/api/admin/twa', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...payload, confirm: true }),
   });
   return parseJsonOrThrow(res);
 }

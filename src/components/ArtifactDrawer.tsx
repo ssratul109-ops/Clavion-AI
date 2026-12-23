@@ -1,10 +1,12 @@
 import {
   AlertTriangle,
   ArrowUp,
+  BookmarkPlus,
   Check,
   Code2,
   Copy,
   Download,
+  ExternalLink,
   Eye,
   FileText,
   GitCompareArrows,
@@ -12,6 +14,8 @@ import {
   Maximize2,
   MessageSquare,
   Monitor,
+  MousePointerClick,
+  PenTool,
   Plus,
   Redo2,
   RotateCcw,
@@ -39,8 +43,10 @@ const LazyMarkdownRenderer = lazy(() =>
   import('./MarkdownRenderer').then((mod) => ({ default: mod.MarkdownRenderer })),
 );
 
+import { SvgDesignEditor } from './SvgDesignEditor';
+
 type ViewportMode = 'desktop' | 'tablet' | 'mobile';
-type CanvasTab = 'preview' | 'edit' | 'diff';
+type CanvasTab = 'preview' | 'design' | 'edit' | 'diff';
 
 interface DiffLine {
   type: 'same' | 'add' | 'del';
@@ -137,6 +143,43 @@ function getFileExtension(kind: ArtifactKind, language?: string): string {
   }
 }
 
+interface CanvasVersionEntry {
+  label: string;
+  content: string;
+  note?: string;
+  savedAtMs?: number;
+}
+
+function loadSavedVersions(artifactId: string, fallbackContent: string): CanvasVersionEntry[] {
+  if (typeof window === 'undefined') {
+    return [{ label: 'v1', content: fallbackContent, note: 'Initial', savedAtMs: Date.now() }];
+  }
+  try {
+    const raw = window.localStorage.getItem(`clavion_canvas_versions:${artifactId}`);
+    if (raw) {
+      const parsed = JSON.parse(raw) as CanvasVersionEntry[];
+      if (Array.isArray(parsed) && parsed.length > 0 && typeof parsed[0].content === 'string') {
+        return parsed.slice(-15);
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return [{ label: 'v1', content: fallbackContent, note: 'Initial', savedAtMs: Date.now() }];
+}
+
+function persistSavedVersions(artifactId: string, versions: CanvasVersionEntry[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      `clavion_canvas_versions:${artifactId}`,
+      JSON.stringify(versions.slice(-15)),
+    );
+  } catch {
+    // ignore quota errors
+  }
+}
+
 export function ArtifactDrawer({
   artifact,
   onClose,
@@ -153,17 +196,23 @@ export function ArtifactDrawer({
   const [renameDraft, setRenameDraft] = useState('');
 
   const [content, setContent] = useState(artifact.content);
-  const [tab, setTab] = useState<CanvasTab>(artifact.kind === 'code' ? 'edit' : 'preview');
+  const [tab, setTab] = useState<CanvasTab>(
+    artifact.kind === 'code' ? 'edit' : artifact.kind === 'svg' && !artifact.isStreaming ? 'design' : 'preview',
+  );
   const [viewport, setViewport] = useState<ViewportMode>('desktop');
   const [copied, setCopied] = useState(false);
+  const [checkpointSaved, setCheckpointSaved] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [refineInput, setRefineInput] = useState('');
   const [fullscreen, setFullscreen] = useState(false);
   const [drawerWidthPct, setDrawerWidthPct] = useState(48);
-  const [versions, setVersions] = useState<Array<{ label: string; content: string }>>([
-    { label: 'v1', content: stripStreamingMarkers(artifact.content) },
-  ]);
-  const [activeVersionIdx, setActiveVersionIdx] = useState(0);
+  const [versions, setVersions] = useState<CanvasVersionEntry[]>(() =>
+    loadSavedVersions(artifact.id, stripStreamingMarkers(artifact.content)),
+  );
+  const [activeVersionIdx, setActiveVersionIdx] = useState(() =>
+    Math.max(0, loadSavedVersions(artifact.id, stripStreamingMarkers(artifact.content)).length - 1),
+  );
+  const [diffBaseIdx, setDiffBaseIdx] = useState<number>(0);
   const lastArtifactIdRef = useRef(artifact.id);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -203,14 +252,22 @@ export function ArtifactDrawer({
 
     if (lastArtifactIdRef.current !== artifact.id) {
       lastArtifactIdRef.current = artifact.id;
-      setTab(artifact.kind === 'code' ? 'edit' : 'preview');
+      setTab(
+        artifact.kind === 'code'
+          ? 'edit'
+          : artifact.kind === 'svg' && !artifact.isStreaming
+            ? 'design'
+            : 'preview',
+      );
       setPreviewError(null);
       setPreviewTarget(null);
       setCodeSelection(null);
       setPreviewTextSelection(null);
       const cleanActive = stripStreamingMarkers(activeTabContent);
-      setVersions([{ label: 'v1', content: cleanActive }]);
-      setActiveVersionIdx(0);
+      const loaded = loadSavedVersions(artifact.id, cleanActive);
+      setVersions(loaded);
+      setActiveVersionIdx(Math.max(0, loaded.length - 1));
+      setDiffBaseIdx(Math.max(0, loaded.length - 2));
     } else if (!artifact.isStreaming) {
       const cleanActive = stripStreamingMarkers(activeTabContent);
       if (cleanActive.trim().length > 0) {
@@ -218,13 +275,48 @@ export function ArtifactDrawer({
           if (prev.length > 0 && prev[prev.length - 1].content === cleanActive) {
             return prev;
           }
-          const next = [...prev, { label: `v${prev.length + 1}`, content: cleanActive }].slice(-12);
+          const next: CanvasVersionEntry[] = [
+            ...prev,
+            {
+              label: `v${prev.length + 1}`,
+              content: cleanActive,
+              note: 'Updated',
+              savedAtMs: Date.now(),
+            },
+          ].slice(-15);
+          persistSavedVersions(artifact.id, next);
           setActiveVersionIdx(next.length - 1);
+          setDiffBaseIdx(Math.max(0, next.length - 2));
           return next;
         });
       }
     }
   }, [artifact]);
+
+  const handleSaveCheckpoint = () => {
+    const cleanActive = stripStreamingMarkers(content);
+    if (!cleanActive.trim()) return;
+    setVersions((prev) => {
+      if (prev.length > 0 && prev[prev.length - 1].content === cleanActive) {
+        return prev;
+      }
+      const next: CanvasVersionEntry[] = [
+        ...prev,
+        {
+          label: `v${prev.length + 1}`,
+          content: cleanActive,
+          note: 'Checkpoint',
+          savedAtMs: Date.now(),
+        },
+      ].slice(-15);
+      persistSavedVersions(artifact.id, next);
+      setActiveVersionIdx(next.length - 1);
+      setDiffBaseIdx(Math.max(0, next.length - 2));
+      return next;
+    });
+    setCheckpointSaved(true);
+    window.setTimeout(() => setCheckpointSaved(false), 1600);
+  };
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -402,7 +494,15 @@ export function ArtifactDrawer({
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-+|-+$/g, '')
         .slice(0, 48) || 'clavion-artifact';
-    const blob = new Blob([cleanEditableContent], { type: 'text/plain;charset=utf-8' });
+    const mimeType =
+      ext === 'svg'
+        ? 'image/svg+xml;charset=utf-8'
+        : ext === 'html'
+          ? 'text/html;charset=utf-8'
+          : ext === 'csv'
+            ? 'text/csv;charset=utf-8'
+            : 'text/plain;charset=utf-8';
+    const blob = new Blob([cleanEditableContent], { type: mimeType });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -583,11 +683,24 @@ export function ArtifactDrawer({
             onClick={handleDownload}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] cursor-pointer"
             aria-label="Download artifact"
-            title="Download file"
+            title={artifact.kind === 'svg' ? 'Download editable .svg for Canva / Figma' : 'Download file'}
           >
             <Download className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Download</span>
+            <span className="hidden sm:inline">{artifact.kind === 'svg' ? 'Download SVG' : 'Download'}</span>
           </button>
+
+          {artifact.kind === 'svg' && (
+            <a
+              href="https://www.canva.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-[var(--clavion-accent-ink)] hover:border-[var(--clavion-accent)] transition-colors"
+              title="Download the .svg first, then upload it into Canva to edit every text & shape layer"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Open Canva</span>
+            </a>
+          )}
 
           <button
             type="button"
@@ -714,6 +827,21 @@ export function ArtifactDrawer({
             <Eye className="w-3.5 h-3.5" />
             <span>Preview</span>
           </button>
+          {artifact.kind === 'svg' && (
+            <button
+              type="button"
+              data-testid="canvas-design-tab"
+              onClick={() => setTab('design')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                tab === 'design'
+                  ? 'bg-[var(--clavion-surface)] text-[var(--clavion-accent-ink)] border border-[var(--clavion-border)]'
+                  : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)]'
+              }`}
+            >
+              <PenTool className="w-3.5 h-3.5" />
+              <span>Design</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setTab('edit')}
@@ -743,8 +871,29 @@ export function ArtifactDrawer({
             </button>
           )}
 
+          {!artifact.isStreaming && (
+            <button
+              type="button"
+              onClick={handleSaveCheckpoint}
+              title="Save a named snapshot to version history"
+              className="ml-1 inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface)] transition-colors cursor-pointer"
+            >
+              {checkpointSaved ? (
+                <>
+                  <Check className="w-3 h-3 text-emerald-500" />
+                  <span>Saved</span>
+                </>
+              ) : (
+                <>
+                  <BookmarkPlus className="w-3 h-3" />
+                  <span className="hidden sm:inline">Save</span>
+                </>
+              )}
+            </button>
+          )}
+
           {versions.length > 1 && !artifact.isStreaming && (
-            <div className="ml-2 inline-flex items-center gap-1 text-[11px] text-[var(--clavion-ink-subtle)]">
+            <div className="ml-1 inline-flex items-center gap-1 text-[11px] text-[var(--clavion-ink-subtle)]">
               <button
                 type="button"
                 disabled={activeVersionIdx <= 0}
@@ -804,7 +953,7 @@ export function ArtifactDrawer({
               >
                 {versions.map((v, i) => (
                   <option key={v.label + i} value={i}>
-                    {v.label}
+                    {v.label}{v.note ? ` · ${v.note}` : ''}
                   </option>
                 ))}
               </select>
@@ -874,11 +1023,12 @@ export function ArtifactDrawer({
       {/* Canvas Body */}
       <div className="flex-1 min-h-0 overflow-y-auto bg-[var(--clavion-bg)]">
         {tab === 'diff' ? (() => {
+          const safeBaseIdx = Math.max(0, Math.min(versions.length - 1, diffBaseIdx));
           const baseSnapshot =
             isDirty
               ? cleanArtifactContent
               : versions.length > 1
-                ? versions[Math.max(0, activeVersionIdx - 1)].content
+                ? versions[safeBaseIdx]?.content ?? cleanArtifactContent
                 : cleanArtifactContent;
           const diff = computeSimpleLineDiff(
             stripStreamingMarkers(baseSnapshot),
@@ -886,10 +1036,26 @@ export function ArtifactDrawer({
           );
           return (
             <div className="p-4 space-y-2.5">
-              <div className="flex items-center justify-between text-xs px-1">
-                <span className="font-medium text-[var(--clavion-ink)]">
-                  Comparing {isDirty ? 'saved version' : versions[Math.max(0, activeVersionIdx - 1)]?.label || 'previous'} → current
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-1">
+                <div className="flex items-center gap-2">
+                  <span className="font-medium text-[var(--clavion-ink)]">Compare:</span>
+                  {versions.length > 1 ? (
+                    <select
+                      value={safeBaseIdx}
+                      onChange={(e) => setDiffBaseIdx(Number(e.target.value))}
+                      className="h-6 rounded-md border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-1.5 text-[11px] font-medium text-[var(--clavion-ink)]"
+                    >
+                      {versions.map((v, idx) => (
+                        <option key={`diff-${v.label}-${idx}`} value={idx}>
+                          {v.label}{v.note ? ` (${v.note})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span>saved version</span>
+                  )}
+                  <span className="text-[var(--clavion-ink-subtle)]">→ current</span>
+                </div>
                 <span className="tabular-nums font-mono-code text-[11px]">
                   <span className="text-emerald-600 dark:text-emerald-400">+{diff.added}</span>
                   {' / '}
@@ -954,6 +1120,17 @@ export function ArtifactDrawer({
               </span>
             </div>
           </div>
+        ) : tab === 'design' && artifact.kind === 'svg' ? (
+          <SvgDesignEditor
+            svgCode={cleanEditableContent}
+            title={artifact.title}
+            onChange={(updatedSvg) => {
+              const nextTabs = tabs.map((t) =>
+                t.id === activeTabId ? { ...t, content: updatedSvg } : t,
+              );
+              syncTabsAndParent(nextTabs, activeTabId, updatedSvg);
+            }}
+          />
         ) : artifact.kind === 'html' || artifact.kind === 'svg' ? (
           <div className="h-full p-4 flex justify-center overflow-auto bg-[var(--clavion-rail)]">
             <div
@@ -1032,23 +1209,77 @@ export function ArtifactDrawer({
       {/* Bottom Interactive Refinement Bar */}
       {onRefineArtifact && (
         <div className="shrink-0 border-t border-[var(--clavion-border)] bg-[var(--clavion-bg)] px-3.5 py-2.5 space-y-2">
-          {tab === 'preview' && previewTextSelection && (
-            <div className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-lg border border-[var(--clavion-accent)]/35 bg-[var(--clavion-accent-soft)] text-[11px] text-[var(--clavion-ink)]">
-              <span className="truncate">
-                Selected: &ldquo;{previewTextSelection.snippet.slice(0, 70)}
-                {previewTextSelection.snippet.length > 70 ? '…' : ''}&rdquo;
+          {tab === 'preview' && previewTarget && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-[var(--clavion-accent)]/40 bg-[var(--clavion-accent-soft)] text-[11px] text-[var(--clavion-ink)]">
+              <span className="inline-flex items-center gap-1.5 min-w-0 truncate font-medium">
+                <MousePointerClick className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
+                <span className="truncate">
+                  Selected: {previewTarget.textSnippet ? `"${previewTarget.textSnippet.slice(0, 48)}"` : previewTarget.selector}
+                </span>
               </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setPreviewTextSelection(null);
-                  window.getSelection()?.removeAllRanges();
-                }}
-                aria-label="Clear selected excerpt"
-                className="text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] shrink-0 cursor-pointer"
-              >
-                <X className="w-3 h-3" />
-              </button>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => triggerRefine('Make this selected element bigger, clearer, and more prominent.')}
+                  className="px-2 py-0.5 rounded bg-[var(--clavion-surface)] border border-[var(--clavion-border)] text-[10.5px] font-medium hover:border-[var(--clavion-accent)] cursor-pointer"
+                >
+                  Bigger
+                </button>
+                <button
+                  type="button"
+                  onClick={() => triggerRefine('Rewrite this selected element to be shorter and punchier.')}
+                  className="px-2 py-0.5 rounded bg-[var(--clavion-surface)] border border-[var(--clavion-border)] text-[10.5px] font-medium hover:border-[var(--clavion-accent)] cursor-pointer"
+                >
+                  Shorten
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreviewTarget(null);
+                    iframeRef.current?.contentWindow?.postMessage({ source: 'clavion-clear-selection' }, '*');
+                  }}
+                  aria-label="Clear selected element"
+                  className="text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] p-0.5 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {tab === 'preview' && previewTextSelection && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-[var(--clavion-accent)]/35 bg-[var(--clavion-accent-soft)] text-[11px] text-[var(--clavion-ink)]">
+              <span className="truncate">
+                Selected: &ldquo;{previewTextSelection.snippet.slice(0, 60)}
+                {previewTextSelection.snippet.length > 60 ? '…' : ''}&rdquo;
+              </span>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => triggerRefine('Polish and sharpen this selected passage while keeping its meaning.')}
+                  className="px-2 py-0.5 rounded bg-[var(--clavion-surface)] border border-[var(--clavion-border)] text-[10.5px] font-medium hover:border-[var(--clavion-accent)] cursor-pointer"
+                >
+                  Rewrite
+                </button>
+                <button
+                  type="button"
+                  onClick={() => triggerRefine('Make this selected passage much shorter and clearer.')}
+                  className="px-2 py-0.5 rounded bg-[var(--clavion-surface)] border border-[var(--clavion-border)] text-[10.5px] font-medium hover:border-[var(--clavion-accent)] cursor-pointer"
+                >
+                  Shorten
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreviewTextSelection(null);
+                    window.getSelection()?.removeAllRanges();
+                  }}
+                  aria-label="Clear selected excerpt"
+                  className="text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] p-0.5 shrink-0 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
             </div>
           )}
 

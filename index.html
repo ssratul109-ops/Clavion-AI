@@ -16,29 +16,70 @@
     <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
     <link rel="icon" type="image/png" sizes="512x512" href="/pwa-512x512.png" />
     <link rel="shortcut icon" href="/favicon.ico" />
-    <title>Clavion AI</title>
-    <meta name="description" content="An intelligent, structured all-in-one AI assistant with deep analysis, live web research, memory, and multimodal reasoning." />
-    <meta property="og:title" content="Clavion AI" />
-    <meta property="og:description" content="An intelligent, structured all-in-one AI assistant with deep analysis, live web research, memory, and multimodal reasoning." />
+    <title>Clavion AI – Workspace, Research &amp; Design Studio</title>
+    <meta name="description" content="Chat, research the live web, edit designs visually, run code, and connect your favorite tools in one fast workspace with Clavion AI." />
     <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Clavion AI" />
+    <meta property="og:title" content="Clavion AI – Workspace, Research &amp; Design Studio" />
+    <meta property="og:description" content="Chat, research the live web, edit designs visually, run code, and connect your favorite tools in one fast workspace with Clavion AI." />
+    <meta property="og:image" content="/og-card.jpg" />
+    <meta property="og:image:alt" content="Clavion AI — Smart Workspace, Live Research &amp; Design Studio" />
+    <meta property="og:image:width" content="1376" />
+    <meta property="og:image:height" content="768" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Clavion AI" />
-    <meta name="twitter:description" content="An intelligent, structured all-in-one AI assistant with deep analysis, live web research, memory, and multimodal reasoning." />
+    <meta name="twitter:title" content="Clavion AI – Workspace, Research &amp; Design Studio" />
+    <meta name="twitter:description" content="Chat, research the live web, edit designs visually, run code, and connect your favorite tools in one fast workspace with Clavion AI." />
+    <meta name="twitter:image" content="/og-card.jpg" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Clavion AI",
+        "applicationCategory": "ProductivityApplication",
+        "operatingSystem": "All",
+        "description": "Chat, research the live web, edit designs visually, run code, and connect your favorite tools in one fast workspace with Clavion AI.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      }
+    </script>
+    <script>
+      (function () {
+        try {
+          var url = window.location.origin + window.location.pathname;
+          var canonical = document.createElement('link');
+          canonical.rel = 'canonical';
+          canonical.href = url;
+          document.head.appendChild(canonical);
+          var ogUrl = document.createElement('meta');
+          ogUrl.setAttribute('property', 'og:url');
+          ogUrl.content = url;
+          document.head.appendChild(ogUrl);
+          var ogImg = document.querySelector('meta[property="og:image"]');
+          var twImg = document.querySelector('meta[name="twitter:image"]');
+          var absImg = window.location.origin + '/og-card.jpg';
+          if (ogImg) ogImg.setAttribute('content', absImg);
+          if (twImg) twImg.setAttribute('content', absImg);
+        } catch (e) {}
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Great+Vibes&family=JetBrains+Mono:wght@400;500&family=Playfair+Display:ital,wght@0,600;1,500;1,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet" />
     <style>
       html, body {
         margin: 0;
         padding: 0;
         height: 100%;
         overflow: hidden;
-        background-color: #FAF9F6;
-        color: #1F1D1A;
+        background-color: #FFFFFF;
+        color: #0D0D0D;
       }
       html.dark, html.dark body {
-        background-color: #121214;
-        color: #F4F2EE;
+        background-color: #212121;
+        color: #ECECEC;
       }
       #root {
         height: 100%;
@@ -58,63 +99,64 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 14px;
-        background-color: #FAF9F6;
-        color: #1F1D1A;
-        transition: opacity 260ms cubic-bezier(0.16, 1, 0.3, 1), transform 260ms cubic-bezier(0.16, 1, 0.3, 1);
+        gap: 12px;
+        background-color: #FFFFFF;
+        color: #0D0D0D;
+        transition: opacity 240ms cubic-bezier(0.16, 1, 0.3, 1), transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
         will-change: opacity, transform;
       }
       html.dark #clavion-boot-splash {
-        background-color: #121214;
-        color: #F4F2EE;
+        background-color: #212121;
+        color: #ECECEC;
       }
       #clavion-boot-splash.is-hidden {
         opacity: 0;
-        transform: scale(1.03);
+        transform: scale(1.02);
         pointer-events: none;
       }
       .clavion-splash-emblem {
-        width: 56px;
-        height: 56px;
-        border-radius: 16px;
+        width: 48px;
+        height: 48px;
+        border-radius: 14px;
         display: flex;
         align-items: center;
         justify-content: center;
-        background: rgba(82, 88, 196, 0.12);
-        border: 1px solid rgba(82, 88, 196, 0.25);
+        background: rgba(37, 99, 235, 0.08);
+        border: 1px solid rgba(37, 99, 235, 0.16);
         animation: clavionSplashPulse 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
       }
       html.dark .clavion-splash-emblem {
-        background: rgba(115, 122, 223, 0.14);
-        border-color: rgba(115, 122, 223, 0.28);
+        background: rgba(59, 130, 246, 0.14);
+        border-color: rgba(59, 130, 246, 0.25);
       }
       .clavion-splash-wordmark {
-        font-family: 'Cinzel', Georgia, serif;
+        font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
         font-size: 13px;
-        letter-spacing: 0.26em;
+        letter-spacing: 0.14em;
         font-weight: 600;
-        opacity: 0.85;
+        opacity: 0.8;
       }
       @keyframes clavionSplashPulse {
         0%, 100% { transform: scale(1); opacity: 0.92; }
-        50% { transform: scale(1.045); opacity: 1; }
+        50% { transform: scale(1.04); opacity: 1; }
       }
     </style>
     <script>
       (function () {
-        var isDark = true;
+        var isDark = false;
         try {
+          var migrated = window.localStorage.getItem('clavion_studio_light_v3_migrated') === '1';
           var raw = window.localStorage.getItem('clavion_workspace_prefs_v1');
           var parsed = raw ? JSON.parse(raw) : null;
-          var pref = parsed && parsed.theme ? parsed.theme : 'dark';
-          isDark = pref !== 'light';
+          var pref = migrated && parsed && parsed.theme ? parsed.theme : 'light';
+          isDark = pref === 'dark';
         } catch (e) {
-          isDark = true;
+          isDark = false;
         }
         document.documentElement.classList.toggle('dark', isDark);
         var metaTheme = document.querySelector('meta[name="theme-color"]');
         if (metaTheme) {
-          metaTheme.setAttribute('content', isDark ? '#121214' : '#FAF9F6');
+          metaTheme.setAttribute('content', isDark ? '#212121' : '#FFFFFF');
         }
       })();
       window.__clavionDismissBootSplash = function () {
@@ -127,7 +169,7 @@
         splash.classList.add('is-hidden');
         window.setTimeout(function () {
           if (splash && splash.parentNode) splash.parentNode.removeChild(splash);
-        }, 300);
+        }, 280);
       };
       window.setTimeout(window.__clavionDismissBootSplash, 3800);
       window.__clavionInstallPrompt = null;
@@ -147,12 +189,12 @@
   <body>
     <div id="clavion-boot-splash" aria-hidden="true">
       <div class="clavion-splash-emblem">
-        <svg width="30" height="30" viewBox="2 2 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <svg width="28" height="28" viewBox="2 2 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
           <defs>
             <linearGradient id="splash-orb" x1="15.2" y1="11.2" x2="24.2" y2="20.8" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stop-color="#A5B4FC"/>
-              <stop offset="46%" stop-color="#5B61DC"/>
-              <stop offset="100%" stop-color="#312E81"/>
+              <stop offset="0%" stop-color="#93C5FD"/>
+              <stop offset="46%" stop-color="#2563EB"/>
+              <stop offset="100%" stop-color="#1D4ED8"/>
             </linearGradient>
             <mask id="splash-orb-mask">
               <circle cx="19.6" cy="15.9" r="4.65" fill="#FFFFFF"/>
@@ -164,7 +206,7 @@
           <path fill="currentColor" d="M 12.6 20.1 Q 18.8 13.7 28.6 11.4 Q 20.4 17.5 12.6 20.1 Z"/>
         </svg>
       </div>
-      <div class="clavion-splash-wordmark">CLAVION</div>
+      <div class="clavion-splash-wordmark">Clavion</div>
     </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>

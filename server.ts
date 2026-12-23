@@ -9,6 +9,7 @@ import { attachLiveWebSocketServer } from './server/ai/live.ts';
 import adminRouter from './server/routes/admin.ts';
 import apiRouter, { handleApkDownloadRequest } from './server/routes/api.ts';
 import paymentsRouter from './server/routes/payments.ts';
+import { resolveDigitalAssetLinksPayload } from './server/store/apkDistribution.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -33,7 +34,11 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
     compression({
       threshold: 1024,
       filter: (req, res) => {
-        if (req.headers['accept']?.includes('text/event-stream')) {
+        if (
+          req.headers['accept']?.includes('text/event-stream') ||
+          req.path.endsWith('/stream') ||
+          res.getHeader('Content-Type')?.toString().includes('text/event-stream')
+        ) {
           return false;
         }
         return compression.filter(req, res);
@@ -66,26 +71,11 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
   }
 
   app.get('/.well-known/assetlinks.json', (_req: Request, res: Response) => {
-    const packageName = (process.env.ANDROID_TWA_PACKAGE_NAME || 'ai.clavion.twa').trim();
-    const fingerprints = (process.env.ANDROID_TWA_SHA256 || '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const payload = resolveDigitalAssetLinksPayload();
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=300');
-    res.json([
-      {
-        relation: ['delegate_permission/common.handle_all_urls'],
-        target: {
-          namespace: 'android_app',
-          package_name: packageName,
-          sha256_cert_fingerprints:
-            fingerprints.length > 0
-              ? fingerprints
-              : ['REPLACE_WITH_YOUR_PLAY_OR_KEYSTORE_SHA256_FINGERPRINT'],
-        },
-      },
-    ]);
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'public, max-age=60, must-revalidate');
+    res.json(payload.statements);
   });
 
   const sendWebManifest = (_req: Request, res: Response) => {
@@ -102,7 +92,7 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
       theme_color: '#121214',
       background_color: '#121214',
       display: 'standalone',
-      display_override: ['standalone', 'minimal-ui'],
+      display_override: ['standalone'],
       prefer_related_applications: false,
       orientation: 'any',
       start_url: '/',
@@ -137,6 +127,7 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
   };
 
   app.get('/manifest.json', sendWebManifest);
+  app.get('/manifest.webmanifest', sendWebManifest);
 
   app.get('/downloads/clavion-ai.apk', handleApkDownloadRequest);
 
@@ -233,7 +224,6 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
         },
       }),
     );
-    app.get('/manifest.webmanifest', sendWebManifest);
     app.use((_req, res) => {
       const indexPath = path.join(distDir, 'index.html');
       if (fs.existsSync(indexPath)) {

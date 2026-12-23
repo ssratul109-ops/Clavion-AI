@@ -13,6 +13,7 @@ import {
   Globe,
   Headphones,
   Image as ImageIcon,
+  Loader2,
   MapPin,
   MoreHorizontal,
   PanelRightOpen,
@@ -38,7 +39,6 @@ import type {
   IntelligenceMode,
 } from '../types/clavion';
 import { ActivityTimeline } from './ActivityTimeline';
-import { ClavionLogo } from './ClavionLogo';
 import { CompareAnswerPane } from './CompareAnswerPane';
 import { authFetch } from '../lib/adminApi';
 import { extractLiveDocFromMessage, stripStreamingMarkers } from '../lib/liveDocUtils';
@@ -159,9 +159,7 @@ function MessageItemComponent({
   const [briefOpen, setBriefOpen] = useState(false);
   const [docsTraceOpen, setDocsTraceOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
-  const [refineOpen, setRefineOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
-  const refineRef = useRef<HTMLDivElement | null>(null);
   const moreRef = useRef<HTMLDivElement | null>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.content);
@@ -194,24 +192,6 @@ function MessageItemComponent({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [previewImage]);
-
-  useEffect(() => {
-    if (!refineOpen) return;
-    const onPointerDown = (e: globalThis.MouseEvent) => {
-      if (refineRef.current && !refineRef.current.contains(e.target as Node)) {
-        setRefineOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setRefineOpen(false);
-    };
-    window.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [refineOpen]);
 
   useEffect(() => {
     if (!moreOpen) return;
@@ -486,74 +466,72 @@ function MessageItemComponent({
     const chipAttachments = message.attachments.filter((att) => !att.previewUrl);
 
     return (
-      <div id={`turn-${message.id}`} data-turn-id={message.id} className="group flex flex-col items-end scroll-mt-6">
-        <div className="clavion-glass-card max-w-[90%] sm:max-w-[78%] rounded-2xl bg-[var(--clavion-surface-elevated)] border border-[var(--clavion-border-strong)] px-4.5 sm:px-5 py-3 text-[15px] leading-relaxed text-[var(--clavion-ink)] shadow-[inset_0_1px_0_0_var(--clavion-specular),var(--clavion-shadow)]">
-          {previewableImages.length > 0 && (
-            <div
-              className={`grid gap-2 mb-2.5 ${
-                previewableImages.length === 1
-                  ? 'grid-cols-1 max-w-[320px]'
-                  : 'grid-cols-2 max-w-[440px]'
-              }`}
-            >
-              {previewableImages.map((att, idx) => (
-                <button
-                  key={`img_${att.name}_${idx}`}
-                  type="button"
-                  onClick={() => setPreviewImage({ src: att.previewUrl!, name: att.name })}
-                  className="group/msgimg relative overflow-hidden rounded-2xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface-subtle)] cursor-zoom-in text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--clavion-accent)]"
-                  title={`Click to view ${att.name}`}
-                  aria-label={`View attached image ${att.name}`}
-                >
-                  <img
-                    src={att.previewUrl}
-                    alt={att.name}
-                    referrerPolicy="no-referrer"
-                    className={`w-full object-cover transition-transform duration-200 group-hover/msgimg:scale-[1.02] ${
-                      previewableImages.length === 1 ? 'max-h-64' : 'h-36'
-                    }`}
-                  />
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-2.5 py-1.5 flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-medium text-white truncate">
-                      {att.name}
-                    </span>
-                    <ZoomIn className="w-3.5 h-3.5 text-white/90 shrink-0 opacity-80 group-hover/msgimg:opacity-100" />
-                  </div>
-                </button>
-              ))}
-            </div>
-          )}
+      <div id={`turn-${message.id}`} data-turn-id={message.id} className="group flex flex-col items-end gap-2 scroll-mt-6">
+        {previewableImages.length > 0 && (
+          <div
+            className={`grid gap-2 justify-items-end ${
+              previewableImages.length === 1
+                ? 'grid-cols-1 max-w-[240px]'
+                : 'grid-cols-2 max-w-[360px]'
+            }`}
+          >
+            {previewableImages.map((att, idx) => (
+              <button
+                key={`img_${att.name}_${idx}`}
+                type="button"
+                onClick={() => setPreviewImage({ src: att.previewUrl!, name: att.name })}
+                className="group/msgimg relative overflow-hidden rounded-2xl bg-[var(--clavion-surface-subtle)] cursor-zoom-in text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--clavion-accent)]"
+                title={`Click to view ${att.name}`}
+                aria-label={`View attached image ${att.name}`}
+              >
+                <img
+                  src={att.previewUrl}
+                  alt={att.name}
+                  referrerPolicy="no-referrer"
+                  className={`w-full object-cover transition-transform duration-200 group-hover/msgimg:scale-[1.02] ${
+                    previewableImages.length === 1 ? 'max-h-48' : 'h-32'
+                  }`}
+                />
+                <span className="pointer-events-none absolute top-2 right-2 w-7 h-7 rounded-full bg-black/55 text-white flex items-center justify-center opacity-0 group-hover/msgimg:opacity-100 transition-opacity">
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
 
-          {chipAttachments.length > 0 && (
-            <div className="flex flex-wrap gap-2 mb-2.5">
-              {chipAttachments.map((att, idx) => {
-                const mime = att.mimeType?.toLowerCase() || '';
-                const ext = att.name.split('.').pop()?.toLowerCase() || '';
-                const isImg =
-                  mime.startsWith('image/') ||
-                  ['png', 'jpg', 'jpeg', 'jfif', 'webp', 'gif', 'avif', 'svg', 'bmp'].includes(ext);
-                const isAudio = mime.startsWith('audio/') || ['mp3', 'wav', 'aac', 'm4a', 'ogg', 'flac'].includes(ext);
-                const isVideo = mime.startsWith('video/') || ['mp4', 'webm', 'mov', 'mkv', 'avi'].includes(ext);
-                return (
-                  <div
-                    key={`${att.name}_${idx}`}
-                    className="inline-flex items-center gap-1.5 text-xs text-[var(--clavion-ink-muted)] bg-[var(--clavion-surface)] border border-[var(--clavion-border)] rounded-lg px-2.5 py-1"
-                  >
-                    {isImg ? (
-                      <ImageIcon className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-                    ) : isAudio ? (
-                      <Volume2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                    ) : isVideo ? (
-                      <Video className="w-3.5 h-3.5 text-purple-500 shrink-0" />
-                    ) : (
-                      <FileText className="w-3.5 h-3.5 text-[var(--clavion-ink-muted)] shrink-0" />
-                    )}
-                    <span className="truncate max-w-[180px] font-medium">{att.name}</span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+        {(chipAttachments.length > 0 || editing || message.content.trim().length > 0) && (
+          <div className="max-w-[90%] sm:max-w-[78%] rounded-[20px] bg-[var(--clavion-user-bubble)] px-4.5 py-2.5 text-[15px] leading-[1.55] text-[var(--clavion-user-bubble-ink)]">
+            {chipAttachments.length > 0 && (
+              <div className="flex flex-wrap gap-2 mb-2">
+                {chipAttachments.map((att, idx) => {
+                  const mime = att.mimeType?.toLowerCase() || '';
+                  const ext = att.name.split('.').pop()?.toLowerCase() || '';
+                  const isImg =
+                    mime.startsWith('image/') ||
+                    ['png', 'jpg', 'jpeg', 'jfif', 'webp', 'gif', 'avif', 'svg', 'bmp'].includes(ext);
+                  const isAudio = mime.startsWith('audio/') || ['mp3', 'wav', 'aac', 'm4a', 'ogg', 'flac'].includes(ext);
+                  const isVideo = mime.startsWith('video/') || ['mp4', 'webm', 'mov', 'mkv', 'avi'].includes(ext);
+                  return (
+                    <div
+                      key={`${att.name}_${idx}`}
+                      className="inline-flex items-center gap-1.5 text-xs text-[var(--clavion-ink-muted)] bg-[var(--clavion-surface)] rounded-lg px-2.5 py-1"
+                    >
+                      {isImg ? (
+                        <ImageIcon className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                      ) : isAudio ? (
+                        <Volume2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                      ) : isVideo ? (
+                        <Video className="w-3.5 h-3.5 text-purple-500 shrink-0" />
+                      ) : (
+                        <FileText className="w-3.5 h-3.5 text-[var(--clavion-ink-muted)] shrink-0" />
+                      )}
+                      <span className="truncate max-w-[180px] font-medium">{att.name}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
 
           {editing ? (
             <div className="space-y-2.5 min-w-[240px] sm:min-w-[380px]">
@@ -620,7 +598,8 @@ function MessageItemComponent({
                 : message.content}
             </div>
           )}
-        </div>
+          </div>
+        )}
 
         {!editing && (
           <div className="mt-1.5 flex items-center gap-2 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-150">
@@ -740,31 +719,8 @@ function MessageItemComponent({
   };
 
   return (
-    <article id={`turn-${message.id}`} className="group flex gap-3.5 sm:gap-5 items-start scroll-mt-6">
-      <div className="mt-0.5 shrink-0">
-        <ClavionLogo size={28} active={isStreaming} />
-      </div>
-
-      <div className="flex-1 min-w-0 space-y-4">
-        <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--clavion-ink-muted)]">
-          <span className="font-semibold text-[var(--clavion-ink)]">Clavion</span>
-          {message.mode !== 'auto' && (
-            <>
-              <span aria-hidden="true" className="opacity-45">·</span>
-              <span>{MODE_LABELS[message.mode]}</span>
-            </>
-          )}
-          <span className="inline-flex items-center gap-2 text-[var(--clavion-ink-subtle)] opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-150">
-            {message.modelUsed && (
-              <>
-                <span aria-hidden="true" className="opacity-45">·</span>
-                <span className="font-mono-code text-[11px]">{message.modelUsed}</span>
-              </>
-            )}
-            <span aria-hidden="true" className="opacity-45">·</span>
-            <span className="tabular-nums">{formattedTime}</span>
-          </span>
-        </div>
+    <article id={`turn-${message.id}`} className="group w-full min-w-0 scroll-mt-6">
+      <div className="w-full min-w-0 space-y-3.5">
 
         {isStreaming && !message.content && (
           <ActivityTimeline
@@ -1113,22 +1069,72 @@ function MessageItemComponent({
         )}
 
         {!isStreaming && message.content && (
-          <div className="pt-2 flex flex-wrap items-center gap-x-1 gap-y-1 text-[12px] text-[var(--clavion-ink-subtle)] opacity-90 sm:opacity-75 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-150">
+          <div className="pt-1 flex flex-wrap items-center gap-0.5 text-[var(--clavion-ink-subtle)]">
             <button
               type="button"
               onClick={handleCopy}
-              className="inline-flex items-center gap-1.5 px-2 min-h-[30px] rounded-md hover:bg-[var(--clavion-surface-hover)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
+              aria-label={copied ? 'Copied response' : 'Copy response'}
+              title={copied ? 'Copied' : 'Copy'}
+              className="w-8 h-8 inline-flex items-center justify-center rounded-lg hover:bg-[var(--clavion-surface-hover)] hover:text-[var(--clavion-ink)] transition-colors cursor-pointer"
             >
               {copied ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-[var(--clavion-success)]" />
-                  <span className="text-[var(--clavion-ink)]">Copied</span>
-                </>
+                <Check className="w-4 h-4 text-[var(--clavion-success)]" />
               ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>Copy</span>
-                </>
+                <Copy className="w-4 h-4" />
+              )}
+            </button>
+
+            {onFeedback && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onFeedback(message.id, feedback === 'up' ? null : 'up')}
+                  aria-label="Helpful reply"
+                  aria-pressed={feedback === 'up'}
+                  title="Good answer"
+                  className={`w-8 h-8 inline-flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                    feedback === 'up'
+                      ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                      : 'hover:bg-[var(--clavion-surface-hover)] hover:text-[var(--clavion-ink)]'
+                  }`}
+                >
+                  <ThumbsUp className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onFeedback(message.id, feedback === 'down' ? null : 'down')}
+                  aria-label="Needs improvement"
+                  aria-pressed={feedback === 'down'}
+                  title="Could be better"
+                  className={`w-8 h-8 inline-flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                    feedback === 'down'
+                      ? 'bg-[var(--clavion-error-bg)] text-[var(--clavion-error-accent)]'
+                      : 'hover:bg-[var(--clavion-surface-hover)] hover:text-[var(--clavion-ink)]'
+                  }`}
+                >
+                  <ThumbsDown className="w-4 h-4" />
+                </button>
+              </>
+            )}
+
+            <button
+              type="button"
+              disabled={audioLoading || podcastLoading}
+              onClick={() => void handleToggleSpeak()}
+              aria-label={audioPlaying ? 'Stop audio' : 'Read aloud'}
+              title={audioPlaying ? 'Stop audio' : audioLoading ? 'Preparing voice…' : 'Read aloud'}
+              className={`w-8 h-8 inline-flex items-center justify-center rounded-lg transition-colors disabled:opacity-50 cursor-pointer ${
+                audioPlaying
+                  ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                  : 'hover:bg-[var(--clavion-surface-hover)] hover:text-[var(--clavion-ink)]'
+              }`}
+            >
+              {audioLoading ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : audioPlaying ? (
+                <Square className="w-3.5 h-3.5 fill-current" />
+              ) : (
+                <Volume2 className="w-4 h-4" />
               )}
             </button>
 
@@ -1136,61 +1142,17 @@ function MessageItemComponent({
               <button
                 type="button"
                 onClick={() => onRegenerateAssistant(message.id)}
-                className="inline-flex items-center gap-1.5 px-2 min-h-[30px] rounded-md hover:bg-[var(--clavion-surface-hover)] hover:text-[var(--clavion-ink)] transition-colors whitespace-nowrap cursor-pointer"
+                aria-label="Regenerate response"
+                title="Try again"
+                className="w-8 h-8 inline-flex items-center justify-center rounded-lg hover:bg-[var(--clavion-surface-hover)] hover:text-[var(--clavion-ink)] transition-colors cursor-pointer"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Try again</span>
+                <RotateCcw className="w-4 h-4" />
               </button>
-            )}
-
-            {onSelectFollowUp && (
-              <div className="relative" ref={refineRef}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMoreOpen(false);
-                    setRefineOpen((prev) => !prev);
-                  }}
-                  className={`inline-flex items-center gap-1.5 px-2 min-h-[30px] rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                    refineOpen
-                      ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
-                      : 'hover:bg-[var(--clavion-surface-hover)] hover:text-[var(--clavion-ink)]'
-                  }`}
-                  title="Rewrite, translate, or turn this answer into an interactive app"
-                  aria-haspopup="menu"
-                  aria-expanded={refineOpen}
-                >
-                  <Wand2 className="w-3.5 h-3.5" />
-                  <span>Refine</span>
-                </button>
-                {refineOpen && (
-                  <div
-                    role="menu"
-                    style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
-                    className="absolute left-0 bottom-full mb-1.5 w-52 max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface-elevated)] p-1 z-40 space-y-0.5"
-                  >
-                    {REFINE_ACTIONS.map((act) => (
-                      <button
-                        key={act.id}
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setRefineOpen(false);
-                          onSelectFollowUp(act.buildPrompt(message.content));
-                        }}
-                        className="w-full text-left px-2.5 py-2 rounded-lg text-[12px] font-medium text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
-                      >
-                        {act.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
             )}
 
             {versionCount > 1 && onSwitchVersion && (
               <div
-                className="inline-flex items-center gap-0.5 px-1 min-h-[30px] rounded-md border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-[11.5px] font-medium text-[var(--clavion-ink-muted)] tabular-nums"
+                className="inline-flex items-center gap-0.5 px-1.5 h-7 rounded-lg text-[12px] font-medium text-[var(--clavion-ink-muted)] tabular-nums"
                 aria-label="Answer version switcher"
               >
                 <button
@@ -1202,7 +1164,7 @@ function MessageItemComponent({
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
                 </button>
-                <span className="px-1">
+                <span className="px-0.5">
                   {activeVersionIdx + 1}/{versionCount}
                 </span>
                 <button
@@ -1217,53 +1179,17 @@ function MessageItemComponent({
               </div>
             )}
 
-            {onFeedback && (
-              <div className="inline-flex items-center gap-0.5">
-                <button
-                  type="button"
-                  onClick={() => onFeedback(message.id, feedback === 'up' ? null : 'up')}
-                  aria-label="Helpful reply"
-                  aria-pressed={feedback === 'up'}
-                  title="Good answer"
-                  className={`p-1.5 min-h-[30px] min-w-[30px] inline-flex items-center justify-center rounded-md transition-colors cursor-pointer ${
-                    feedback === 'up'
-                      ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
-                      : 'hover:bg-[var(--clavion-surface-hover)] hover:text-[var(--clavion-ink)]'
-                  }`}
-                >
-                  <ThumbsUp className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onFeedback(message.id, feedback === 'down' ? null : 'down')}
-                  aria-label="Needs improvement"
-                  aria-pressed={feedback === 'down'}
-                  title="Could be better"
-                  className={`p-1.5 min-h-[30px] min-w-[30px] inline-flex items-center justify-center rounded-md transition-colors cursor-pointer ${
-                    feedback === 'down'
-                      ? 'bg-[var(--clavion-error-bg)] text-[var(--clavion-error-accent)]'
-                      : 'hover:bg-[var(--clavion-surface-hover)] hover:text-[var(--clavion-ink)]'
-                  }`}
-                >
-                  <ThumbsDown className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
-
-            {/* Progressive-disclosure More menu for secondary power actions */}
+            {/* Clean More menu for Refine, Podcast, Fact Check, Canvas, Compare, Branch & Export */}
             <div className="relative" ref={moreRef}>
               <button
                 type="button"
-                onClick={() => {
-                  setRefineOpen(false);
-                  setMoreOpen((prev) => !prev);
-                }}
+                onClick={() => setMoreOpen((prev) => !prev)}
                 aria-label="More actions"
                 aria-haspopup="menu"
                 aria-expanded={moreOpen}
                 title="More actions"
-                className={`inline-flex items-center gap-1 px-1.5 min-h-[30px] min-w-[30px] justify-center rounded-md transition-colors cursor-pointer ${
-                  moreOpen || compareOpen || audioPlaying || podcastPlaying
+                className={`w-8 h-8 inline-flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                  moreOpen || compareOpen || podcastPlaying
                     ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
                     : 'hover:bg-[var(--clavion-surface-hover)] hover:text-[var(--clavion-ink)]'
                 }`}
@@ -1275,21 +1201,31 @@ function MessageItemComponent({
                 <div
                   role="menu"
                   style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
-                  className="absolute left-0 sm:left-auto sm:right-0 bottom-full mb-1.5 w-52 max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface-elevated)] p-1 z-40 space-y-0.5 text-[12px]"
+                  className="absolute left-0 bottom-full mb-1.5 w-56 max-w-[calc(100vw-2rem)] rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] p-1.5 z-40 space-y-0.5 text-[12.5px]"
                 >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={audioLoading || podcastLoading}
-                    onClick={() => {
-                      setMoreOpen(false);
-                      void handleToggleSpeak();
-                    }}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left font-medium text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] disabled:opacity-50 cursor-pointer"
-                  >
-                    {audioPlaying ? <Square className="w-3.5 h-3.5 shrink-0" /> : <Volume2 className="w-3.5 h-3.5 shrink-0" />}
-                    <span>{audioPlaying ? 'Stop audio' : audioLoading ? 'Preparing voice…' : 'Read aloud'}</span>
-                  </button>
+                  {onSelectFollowUp && (
+                    <>
+                      <div className="px-2.5 py-1 text-[11px] font-medium text-[var(--clavion-ink-subtle)] flex items-center gap-1.5">
+                        <Wand2 className="w-3 h-3" />
+                        <span>Refine response</span>
+                      </div>
+                      {REFINE_ACTIONS.map((act) => (
+                        <button
+                          key={act.id}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMoreOpen(false);
+                            onSelectFollowUp(act.buildPrompt(message.content));
+                          }}
+                          className="w-full text-left px-2.5 py-1.5 rounded-xl font-medium text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
+                        >
+                          {act.label}
+                        </button>
+                      ))}
+                      <div className="my-1 border-t border-[var(--clavion-border)]" />
+                    </>
+                  )}
 
                   <button
                     type="button"
@@ -1299,7 +1235,7 @@ function MessageItemComponent({
                       setMoreOpen(false);
                       void handleTogglePodcast();
                     }}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left font-medium text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] disabled:opacity-50 cursor-pointer"
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left font-medium text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] disabled:opacity-50 cursor-pointer"
                   >
                     {podcastPlaying ? <Square className="w-3.5 h-3.5 shrink-0" /> : <Headphones className="w-3.5 h-3.5 shrink-0" />}
                     <span>{podcastPlaying ? 'Stop podcast' : podcastLoading ? 'Making podcast…' : 'Podcast summary'}</span>

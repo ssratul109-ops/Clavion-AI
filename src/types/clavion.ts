@@ -412,7 +412,7 @@ export interface VideoEditingProject {
   };
 }
 
-export type ClavionPluginCategory =
+export type ClavionCorePluginCategory =
   | 'search'
   | 'video'
   | 'youtube'
@@ -421,6 +421,32 @@ export type ClavionPluginCategory =
   | 'developer'
   | 'documents'
   | 'apex';
+
+export type ClavionEcosystemPluginCategory =
+  | 'popular'
+  | 'new_noteworthy'
+  | 'small_business'
+  | 'real_estate'
+  | 'productivity'
+  | 'communication'
+  | 'creativity'
+  | 'developer_tools'
+  | 'healthcare'
+  | 'finance'
+  | 'travel'
+  | 'entertainment'
+  | 'education'
+  | 'sales'
+  | 'marketing'
+  | 'legal'
+  | 'accounting'
+  | 'business_ops'
+  | 'data_analytics'
+  | 'scientific_research'
+  | 'security'
+  | 'other';
+
+export type ClavionPluginCategory = ClavionCorePluginCategory | ClavionEcosystemPluginCategory;
 
 export interface ClavionPluginDefinition {
   id: string;
@@ -448,6 +474,10 @@ export interface ClavionPluginDefinition {
     | 'autopilot';
   recommendedTool?: ToolPreset;
   isDefaultEnabled: boolean;
+  sourceGroup?: 'core' | 'ecosystem';
+  directorySections?: ClavionEcosystemPluginCategory[];
+  brandColor?: string;
+  brandGlyph?: string;
 }
 
 export type FrontierToolProfile = 'fusion' | 'python' | 'maps' | 'none';

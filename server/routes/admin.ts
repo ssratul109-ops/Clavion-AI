@@ -43,10 +43,16 @@ import {
 } from '../store/biStore.ts';
 import { probeFirestoreConnectivity, syncBiSnapshotToFirestore } from '../store/firestoreRest.ts';
 import {
+  extractApkSigningInfo,
   getApkDistributionStatus,
   isValidSafeApkUrl,
+  parseCustomAssetLinksJson,
+  parsePackageNameList,
+  parseSha256FingerprintList,
   removeUploadedApkFile,
+  resolveDigitalAssetLinksPayload,
   saveUploadedApkBuffer,
+  validateApkBuffer,
 } from '../store/apkDistribution.ts';
 import type {
   AccountStatus,
@@ -931,7 +937,29 @@ router.post('/apk/upload', (req: AuthenticatedAdminRequest, res: Response) => {
   try {
     const cleanBase64 = base64Data.includes(',') ? base64Data.split(',')[1] || '' : base64Data;
     const buffer = Buffer.from(cleanBase64.trim(), 'base64');
+    const extracted = extractApkSigningInfo(buffer);
+    if (extracted.packageName) {
+      updateSystemConfiguration({
+        key: 'android_twa_package_name',
+        value: extracted.packageName,
+        reason: `${conf.reason} (auto-extracted package_name)`,
+        actorUid: req.authUser!.uid,
+        actorEmail: req.authUser!.email || req.authUser!.uid,
+        ipAddress: getClientIp(req),
+      });
+    }
+    if (extracted.sha256Fingerprints.length > 0) {
+      updateSystemConfiguration({
+        key: 'android_twa_sha256',
+        value: extracted.sha256Fingerprints.join(','),
+        reason: `${conf.reason} (auto-extracted signing SHA-256)`,
+        actorUid: req.authUser!.uid,
+        actorEmail: req.authUser!.email || req.authUser!.uid,
+        ipAddress: getClientIp(req),
+      });
+    }
     const status = saveUploadedApkBuffer(buffer);
+    const twa = resolveDigitalAssetLinksPayload();
     recordAdminAuditLog({
       actorUid: req.authUser!.uid,
       actorEmail: req.authUser!.email || req.authUser!.uid,
@@ -943,10 +971,12 @@ router.post('/apk/upload', (req: AuthenticatedAdminRequest, res: Response) => {
       metadata: {
         fileName: cleanedName,
         fileSizeBytes: status.fileSizeBytes,
+        twaPackage: extracted.packageName,
+        twaFingerprints: extracted.sha256Fingerprints,
       },
       ipAddress: getClientIp(req),
     });
-    res.status(201).json({ status });
+    res.status(201).json({ status, extracted, twa });
   } catch (err) {
     res.status(400).json({
       error: err instanceof Error ? err.message : 'Unable to save Android APK file.',
@@ -998,6 +1028,131 @@ router.delete('/apk', (req: AuthenticatedAdminRequest, res: Response) => {
     ipAddress: getClientIp(req),
   });
   res.json({ status });
+});
+
+router.get('/twa', (_req: AuthenticatedAdminRequest, res: Response) => {
+  res.json(resolveDigitalAssetLinksPayload());
+});
+
+router.post('/twa', (req: AuthenticatedAdminRequest, res: Response) => {
+  const conf = validateSensitiveConfirmation(req, res, 4);
+  if (!conf.ok) return;
+
+  const { apkBase64, assetlinksJson, packageNames, sha256Fingerprints } = (req.body || {}) as {
+    apkBase64?: unknown;
+    assetlinksJson?: unknown;
+    packageNames?: unknown;
+    sha256Fingerprints?: unknown;
+  };
+
+  try {
+    if (typeof apkBase64 === 'string' && apkBase64.trim()) {
+      const cleanBase64 = apkBase64.includes(',') ? apkBase64.split(',')[1] || '' : apkBase64;
+      const buffer = Buffer.from(cleanBase64.trim(), 'base64');
+      const check = validateApkBuffer(buffer);
+      if (!check.ok) {
+        res.status(400).json({ error: check.error });
+        return;
+      }
+      const extracted = extractApkSigningInfo(buffer);
+      if (extracted.sha256Fingerprints.length === 0) {
+        res.status(400).json({
+          error: 'Could not find a signing certificate inside this APK. Make sure it is a signed release APK.',
+        });
+        return;
+      }
+      if (extracted.packageName) {
+        updateSystemConfiguration({
+          key: 'android_twa_package_name',
+          value: extracted.packageName,
+          reason: conf.reason,
+          actorUid: req.authUser!.uid,
+          actorEmail: req.authUser!.email || req.authUser!.uid,
+          ipAddress: getClientIp(req),
+        });
+      }
+      updateSystemConfiguration({
+        key: 'android_twa_sha256',
+        value: extracted.sha256Fingerprints.join(','),
+        reason: conf.reason,
+        actorUid: req.authUser!.uid,
+        actorEmail: req.authUser!.email || req.authUser!.uid,
+        ipAddress: getClientIp(req),
+      });
+      updateSystemConfiguration({
+        key: 'android_assetlinks_json',
+        value: '',
+        reason: conf.reason,
+        actorUid: req.authUser!.uid,
+        actorEmail: req.authUser!.email || req.authUser!.uid,
+        ipAddress: getClientIp(req),
+      });
+      res.json({ extracted, twa: resolveDigitalAssetLinksPayload() });
+      return;
+    }
+
+    if (typeof assetlinksJson === 'string' && assetlinksJson.trim()) {
+      const parsed = parseCustomAssetLinksJson(assetlinksJson);
+      if (!parsed) {
+        res.status(400).json({
+          error:
+            'Invalid assetlinks.json: must be a JSON array with namespace "android_app", valid package_name, and real 64-hex SHA-256 fingerprint(s).',
+        });
+        return;
+      }
+      updateSystemConfiguration({
+        key: 'android_assetlinks_json',
+        value: JSON.stringify(parsed),
+        reason: conf.reason,
+        actorUid: req.authUser!.uid,
+        actorEmail: req.authUser!.email || req.authUser!.uid,
+        ipAddress: getClientIp(req),
+      });
+      res.json({ twa: resolveDigitalAssetLinksPayload() });
+      return;
+    }
+
+    const pkgList = typeof packageNames === 'string' ? parsePackageNameList(packageNames) : [];
+    const fpList =
+      typeof sha256Fingerprints === 'string' ? parseSha256FingerprintList(sha256Fingerprints) : [];
+    if (fpList.length === 0) {
+      res.status(400).json({
+        error: 'Enter a valid 64-character SHA-256 certificate fingerprint (with or without colons).',
+      });
+      return;
+    }
+    if (pkgList.length > 0) {
+      updateSystemConfiguration({
+        key: 'android_twa_package_name',
+        value: pkgList.join(','),
+        reason: conf.reason,
+        actorUid: req.authUser!.uid,
+        actorEmail: req.authUser!.email || req.authUser!.uid,
+        ipAddress: getClientIp(req),
+      });
+    }
+    updateSystemConfiguration({
+      key: 'android_twa_sha256',
+      value: fpList.join(','),
+      reason: conf.reason,
+      actorUid: req.authUser!.uid,
+      actorEmail: req.authUser!.email || req.authUser!.uid,
+      ipAddress: getClientIp(req),
+    });
+    updateSystemConfiguration({
+      key: 'android_assetlinks_json',
+      value: '',
+      reason: conf.reason,
+      actorUid: req.authUser!.uid,
+      actorEmail: req.authUser!.email || req.authUser!.uid,
+      ipAddress: getClientIp(req),
+    });
+    res.json({ twa: resolveDigitalAssetLinksPayload() });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Unable to save Digital Asset Links configuration.',
+    });
+  }
 });
 
 export default router;

@@ -4,30 +4,32 @@
 @layer base {
   :root {
     color-scheme: light;
-    --font-display: 'Cinzel', Georgia, serif;
+    --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
-    /* Light Theme — Warm Paper & Editorial Charcoal */
-    --clavion-bg: #FAF9F6;
-    --clavion-rail: rgba(243, 240, 234, 0.9);
-    --clavion-surface: rgba(255, 255, 255, 0.94);
-    --clavion-surface-subtle: #F2EFE9;
-    --clavion-surface-hover: #EAE6DE;
+    /* Clean Studio Light — Spotless White Canvas, Crisp Neutral Rail & Royal Blue Accent */
+    --clavion-bg: #FFFFFF;
+    --clavion-rail: #F9F9F9;
+    --clavion-surface: #FFFFFF;
+    --clavion-surface-subtle: #F4F4F5;
+    --clavion-surface-hover: #EFEFEF;
     --clavion-surface-elevated: #FFFFFF;
-    --clavion-border: rgba(34, 30, 24, 0.085);
-    --clavion-border-strong: rgba(34, 30, 24, 0.16);
+    --clavion-user-bubble: #E8F1FD;
+    --clavion-user-bubble-ink: #111827;
+    --clavion-border: rgba(0, 0, 0, 0.08);
+    --clavion-border-strong: rgba(0, 0, 0, 0.14);
     --clavion-specular: rgba(255, 255, 255, 0.96);
-    --clavion-ink: #1F1D1A;
-    --clavion-ink-muted: #5C574F;
-    --clavion-ink-subtle: #7B746A;
-    --clavion-accent: #5258C4;
-    --clavion-accent-hover: #4349B0;
-    --clavion-accent-soft: rgba(82, 88, 196, 0.09);
-    --clavion-accent-ink: #4349B0;
+    --clavion-ink: #0D0D0D;
+    --clavion-ink-muted: #52525B;
+    --clavion-ink-subtle: #71717A;
+    --clavion-accent: #2563EB;
+    --clavion-accent-hover: #1D4ED8;
+    --clavion-accent-soft: rgba(37, 99, 235, 0.1);
+    --clavion-accent-ink: #1D4ED8;
     --clavion-accent-contrast: #FFFFFF;
-    --clavion-grid-line: rgba(34, 30, 24, 0.065);
-    --clavion-spotlight: rgba(217, 149, 78, 0.1);
+    --clavion-grid-line: rgba(0, 0, 0, 0.05);
+    --clavion-spotlight: rgba(37, 99, 235, 0.06);
     --clavion-success: #16803C;
     --clavion-error: #DC2626;
     --clavion-error-bg: #FEF2F2;
@@ -37,35 +39,37 @@
     --clavion-warning-bg: #FFFBEB;
     --clavion-warning-border: #FDE68A;
     --clavion-warning-ink: #78350F;
-    --clavion-overlay: rgba(28, 25, 20, 0.34);
-    --clavion-scrollbar: rgba(34, 30, 24, 0.15);
-    --clavion-scrollbar-hover: rgba(34, 30, 24, 0.28);
-    --clavion-shadow: 0 2px 6px rgba(34, 30, 24, 0.04), 0 10px 26px -10px rgba(34, 30, 24, 0.08);
-    --clavion-shadow-elevated: 0 24px 60px -16px rgba(34, 30, 24, 0.16), 0 0 0 1px rgba(34, 30, 24, 0.06);
+    --clavion-overlay: rgba(15, 23, 42, 0.32);
+    --clavion-scrollbar: rgba(0, 0, 0, 0.14);
+    --clavion-scrollbar-hover: rgba(0, 0, 0, 0.26);
+    --clavion-shadow: 0 1px 3px rgba(0, 0, 0, 0.04), 0 8px 24px -10px rgba(0, 0, 0, 0.07);
+    --clavion-shadow-elevated: 0 20px 50px -14px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.06);
   }
 
   html.dark {
     color-scheme: dark;
-    /* Warm Charcoal Studio — Calm, Inviting, Human-Friendly Dark Mode */
-    --clavion-bg: #121214;
-    --clavion-rail: rgba(20, 20, 23, 0.88);
-    --clavion-surface: rgba(26, 26, 30, 0.8);
-    --clavion-surface-subtle: rgba(35, 34, 39, 0.86);
-    --clavion-surface-hover: rgba(255, 248, 238, 0.065);
-    --clavion-surface-elevated: rgba(28, 28, 32, 0.96);
-    --clavion-border: rgba(255, 248, 238, 0.085);
-    --clavion-border-strong: rgba(255, 248, 238, 0.16);
-    --clavion-specular: rgba(255, 250, 242, 0.09);
-    --clavion-ink: #F4F2EE;
-    --clavion-ink-muted: #ABA69E;
-    --clavion-ink-subtle: #7E7972;
-    --clavion-accent: #737ADF;
-    --clavion-accent-hover: #8389E8;
-    --clavion-accent-soft: rgba(115, 122, 223, 0.16);
-    --clavion-accent-ink: #B7BCFA;
+    /* Studio Neutral Dark — Crisp Matte Slate */
+    --clavion-bg: #212121;
+    --clavion-rail: #171717;
+    --clavion-surface: #2B2B2E;
+    --clavion-surface-subtle: #2F2F33;
+    --clavion-surface-hover: #2E2E32;
+    --clavion-surface-elevated: #2B2B2F;
+    --clavion-user-bubble: #26344A;
+    --clavion-user-bubble-ink: #F4F4F5;
+    --clavion-border: rgba(255, 255, 255, 0.09);
+    --clavion-border-strong: rgba(255, 255, 255, 0.16);
+    --clavion-specular: rgba(255, 255, 255, 0.06);
+    --clavion-ink: #ECECEC;
+    --clavion-ink-muted: #B4B4BC;
+    --clavion-ink-subtle: #8E8E98;
+    --clavion-accent: #3B82F6;
+    --clavion-accent-hover: #60A5FA;
+    --clavion-accent-soft: rgba(59, 130, 246, 0.16);
+    --clavion-accent-ink: #93C5FD;
     --clavion-accent-contrast: #FFFFFF;
-    --clavion-grid-line: rgba(255, 246, 232, 0.065);
-    --clavion-spotlight: rgba(218, 165, 108, 0.11);
+    --clavion-grid-line: rgba(255, 255, 255, 0.06);
+    --clavion-spotlight: rgba(59, 130, 246, 0.11);
     --clavion-crimson: #8B0000;
     --clavion-crimson-glow: rgba(139, 0, 0, 0.28);
     --clavion-spectral: #A6CFFF;
@@ -78,11 +82,11 @@
     --clavion-warning-bg: rgba(38, 27, 15, 0.9);
     --clavion-warning-border: rgba(217, 154, 62, 0.34);
     --clavion-warning-ink: #FDE68A;
-    --clavion-overlay: rgba(8, 7, 7, 0.72);
-    --clavion-scrollbar: rgba(255, 248, 238, 0.13);
-    --clavion-scrollbar-hover: rgba(255, 248, 238, 0.26);
-    --clavion-shadow: 0 1px 0 0 rgba(255, 250, 242, 0.04) inset, 0 12px 32px -12px rgba(0, 0, 0, 0.55);
-    --clavion-shadow-elevated: 0 1px 0 0 rgba(255, 250, 242, 0.08) inset, 0 28px 70px -16px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 248, 238, 0.08);
+    --clavion-overlay: rgba(0, 0, 0, 0.65);
+    --clavion-scrollbar: rgba(255, 255, 255, 0.14);
+    --clavion-scrollbar-hover: rgba(255, 255, 255, 0.28);
+    --clavion-shadow: 0 2px 6px rgba(0, 0, 0, 0.25), 0 12px 32px -14px rgba(0, 0, 0, 0.48);
+    --clavion-shadow-elevated: 0 24px 60px -16px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.08);
   }
 
   html,
@@ -234,35 +238,38 @@
   box-shadow: 0 1px 0 0 var(--clavion-border);
 }
 
-/* Calm architectural command composer shell */
+/* Calm, floating pill command composer shell */
 .clavion-composer-shell {
   position: relative;
-  border-radius: 18px;
-  border: 1px solid var(--clavion-border);
-  background: var(--clavion-surface);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 14px 36px -20px rgba(0, 0, 0, 0.14);
-  transition: border-color 180ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  border-radius: 28px;
+  border: 1px solid rgba(0, 0, 0, 0.09);
+  background: #FFFFFF;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04), 0 10px 28px -12px rgba(0, 0, 0, 0.09);
+  transition: border-color 180ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1), border-radius 180ms ease;
 }
 
 .dark .clavion-composer-shell {
-  background: rgba(24, 24, 28, 0.9);
-  box-shadow: 0 1px 0 0 rgba(255, 250, 242, 0.04) inset, 0 18px 44px -22px rgba(0, 0, 0, 0.65);
+  background: #2C2C30;
+  border-color: rgba(255, 255, 255, 0.1);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28), 0 14px 36px -14px rgba(0, 0, 0, 0.52);
 }
 
 .clavion-composer-shell:hover {
-  border-color: var(--clavion-border-strong);
+  border-color: rgba(0, 0, 0, 0.14);
+}
+
+.dark .clavion-composer-shell:hover {
+  border-color: rgba(255, 255, 255, 0.16);
 }
 
 .clavion-composer-shell:focus-within {
-  border-color: var(--clavion-border-strong);
-  box-shadow: 0 0 0 1px var(--clavion-accent-soft), 0 16px 40px -20px rgba(0, 0, 0, 0.22);
+  border-color: rgba(0, 0, 0, 0.18);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.06), 0 14px 34px -12px rgba(0, 0, 0, 0.12);
 }
 
 .dark .clavion-composer-shell:focus-within {
-  border-color: rgba(145, 152, 232, 0.45);
-  box-shadow: 0 0 0 1px rgba(115, 122, 223, 0.18), 0 22px 52px -22px rgba(0, 0, 0, 0.78);
+  border-color: rgba(59, 130, 246, 0.45);
+  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.15), 0 18px 44px -16px rgba(0, 0, 0, 0.65);
 }
 
 /* Responsive home screen tuning: generous breathing room on desktop while keeping compact screens crisp */

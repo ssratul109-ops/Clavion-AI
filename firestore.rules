@@ -509,6 +509,35 @@ service cloud.firestore {
           && isValidId(messageId)
           && request.auth.uid == userId;
       }
+
+      // Private per-user custom AI agents synced across devices
+      match /custom_agents/{agentId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(agentId)
+          && request.auth.uid == userId;
+        allow list: if isSignedIn()
+          && isValidId(userId)
+          && request.auth.uid == userId;
+        allow create, update: if isVerified()
+          && isValidId(userId)
+          && isValidId(agentId)
+          && request.auth.uid == userId
+          && incoming().userId == request.auth.uid
+          && incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 60
+          && incoming().role is string && incoming().role.size() <= 140
+          && incoming().emoji is string && incoming().emoji.size() <= 8
+          && incoming().instructions is string && incoming().instructions.size() <= 4000
+          && isValidMode(incoming().defaultMode)
+          && incoming().defaultModel is string && incoming().defaultModel.size() <= 64
+          && incoming().pinnedPluginIds is list && incoming().pinnedPluginIds.size() <= 8
+          && incoming().starterPrompt is string && incoming().starterPrompt.size() <= 500
+          && incoming().updatedAt == request.time;
+        allow delete: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(agentId)
+          && request.auth.uid == userId;
+      }
     }
 
     // 2. Conversations

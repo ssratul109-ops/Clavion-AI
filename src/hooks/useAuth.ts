@@ -1,9 +1,21 @@
 import { useCallback, useEffect, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import type { UserProfileRecord } from '../types/clavion';
 import { fetchAdminSession, syncUserSession } from '../lib/adminApi';
 import { ensureUserProfile, updateUserProfile } from '../lib/clavionStore';
-import { auth, googleAuthProvider } from '../lib/firebase';
+import {
+  auth,
+  clearWorkspaceAccessToken,
+  googleAuthProvider,
+  setWorkspaceAccessToken,
+  subscribeWorkspaceAccessToken,
+} from '../lib/firebase';
 
 export function useAuth() {
   const [user, setUser] = useState<User | null>(null);
@@ -12,6 +24,11 @@ export function useAuth() {
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [workspaceToken, setWorkspaceToken] = useState<string | null>(null);
+
+  useEffect(() => {
+    return subscribeWorkspaceAccessToken(setWorkspaceToken);
+  }, []);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
@@ -41,6 +58,7 @@ export function useAuth() {
           setIsSuperAdmin(false);
         }
       } else {
+        clearWorkspaceAccessToken();
         setProfile(null);
         setIsSuperAdmin(false);
       }
@@ -53,7 +71,11 @@ export function useAuth() {
     setSigningIn(true);
     setAuthError(null);
     try {
-      await signInWithPopup(auth, googleAuthProvider);
+      const result = await signInWithPopup(auth, googleAuthProvider);
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      if (credential?.accessToken) {
+        setWorkspaceAccessToken(credential.accessToken);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Sign-in could not be completed.';
       if (!msg.includes('popup-closed-by-user')) {
@@ -64,9 +86,30 @@ export function useAuth() {
     }
   }, []);
 
+  const reconnectWorkspace = useCallback(async (): Promise<string | null> => {
+    setSigningIn(true);
+    setAuthError(null);
+    try {
+      const result = await signInWithPopup(auth, googleAuthProvider);
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      const token = credential?.accessToken || null;
+      setWorkspaceAccessToken(token);
+      return token;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not connect Google Workspace.';
+      if (!msg.includes('popup-closed-by-user')) {
+        setAuthError(msg);
+      }
+      return null;
+    } finally {
+      setSigningIn(false);
+    }
+  }, []);
+
   const signOutUser = useCallback(async () => {
     setAuthError(null);
     setIsSuperAdmin(false);
+    clearWorkspaceAccessToken();
     await signOut(auth);
   }, []);
 
@@ -90,7 +133,9 @@ export function useAuth() {
     signingIn,
     authError,
     isSuperAdmin,
+    workspaceToken,
     signInWithGoogle,
+    reconnectWorkspace,
     signOutUser,
     saveProfile,
   };

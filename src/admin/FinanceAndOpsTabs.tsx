@@ -1,4 +1,18 @@
-import { Check, Download, RefreshCw, Shield, Smartphone, Trash2, Upload, X } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  KeyRound,
+  RefreshCw,
+  Shield,
+  ShieldAlert,
+  ShieldCheck,
+  Smartphone,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import {
   assignSubscription,
@@ -6,6 +20,7 @@ import {
   downloadAuthorizedFile,
   fetchAdminApkStatus,
   fetchAdminSettings,
+  fetchAdminTwaStatus,
   fetchAuditLogs,
   fetchFinanceReport,
   fetchQuotasData,
@@ -14,12 +29,14 @@ import {
   fetchSystemHealth,
   grantAdminRole,
   revokeAdminRole,
+  saveAdminTwaConfig,
   saveSubscriptionPlan,
   setAdminApkDownloadUrl,
   triggerFirestoreSync,
   updateAdminSetting,
   uploadAdminApkFile,
   type AdminApkDistributionStatus,
+  type AdminTwaStatus,
 } from '../lib/adminApi';
 import type {
   AdminAuditLogRecord,
@@ -885,20 +902,45 @@ export function SettingsTab() {
   const [apkUrlDraft, setApkUrlDraft] = useState('');
   const [apkBusy, setApkBusy] = useState(false);
   const [apkFeedback, setApkFeedback] = useState<string | null>(null);
+  const [twaStatus, setTwaStatus] = useState<AdminTwaStatus | null>(null);
+  const [twaPkgDraft, setTwaPkgDraft] = useState('ai.clavion.twa');
+  const [twaShaDraft, setTwaShaDraft] = useState('');
+  const [twaJsonDraft, setTwaJsonDraft] = useState('');
+  const [twaBusy, setTwaBusy] = useState(false);
+  const [twaFeedback, setTwaFeedback] = useState<string | null>(null);
+  const [copiedField, setCopiedField] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
-    const [res, apkRes] = await Promise.all([fetchAdminSettings(), fetchAdminApkStatus()]);
+    const [res, apkRes, twaRes] = await Promise.all([
+      fetchAdminSettings(),
+      fetchAdminApkStatus(),
+      fetchAdminTwaStatus(),
+    ]);
     setData(res);
     setApkStatus(apkRes);
+    setTwaStatus(twaRes);
     const map: Record<string, string> = {};
     for (const c of res.config) map[c.key] = c.value;
     setDrafts(map);
     setApkUrlDraft(map.android_apk_download_url || apkRes.externalUrl || '');
+    setTwaPkgDraft(twaRes.packageNames.join(', ') || map.android_twa_package_name || 'ai.clavion.twa');
+    setTwaShaDraft(twaRes.fingerprints.join(', ') || map.android_twa_sha256 || '');
+    setTwaJsonDraft(map.android_assetlinks_json || '');
   }, []);
 
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  const handleCopyField = async (key: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedField(key);
+      window.setTimeout(() => setCopiedField((prev) => (prev === key ? null : prev)), 2000);
+    } catch {
+      // Clipboard blocked
+    }
+  };
 
   const handleUploadApkFile = async (file: File | undefined) => {
     if (!file) return;
@@ -921,14 +963,109 @@ export function SettingsTab() {
         `Published ${file.name} for all Clavion website visitors`,
       );
       setApkStatus(res.status);
+      if (res.twa) {
+        setTwaStatus(res.twa);
+        setTwaPkgDraft(res.twa.packageNames.join(', '));
+        setTwaShaDraft(res.twa.fingerprints.join(', '));
+      }
       window.dispatchEvent(new Event('clavion:apk-updated'));
+      const twaNote =
+        res.twa?.verified && res.extracted?.sha256Fingerprints?.length
+          ? ` Digital Asset Links verified automatically (${res.extracted.packageName || res.twa.packageNames[0]}) — URL bar will be hidden in the Android app.`
+          : ' Signing certificate could not be auto-detected from this binary; verify Digital Asset Links below to hide the Chrome URL bar.';
       setApkFeedback(
-        `Uploaded ${file.name} (${((res.status.fileSizeBytes || 0) / (1024 * 1024)).toFixed(2)} MB). Every website visitor now sees a 1-click Download APK button!`,
+        `Uploaded ${file.name} (${((res.status.fileSizeBytes || 0) / (1024 * 1024)).toFixed(2)} MB).${twaNote}`,
       );
     } catch (err) {
       setApkFeedback(err instanceof Error ? err.message : 'APK upload failed.');
     } finally {
       setApkBusy(false);
+    }
+  };
+
+  const handleExtractApkTwaOnly = async (file: File | undefined) => {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.apk')) {
+      setTwaFeedback('Please select a valid signed .apk file.');
+      return;
+    }
+    setTwaBusy(true);
+    setTwaFeedback(null);
+    try {
+      const apkBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Failed to read .apk file'));
+        reader.readAsDataURL(file);
+      });
+      const res = await saveAdminTwaConfig({
+        apkBase64,
+        reason: `Extracted Digital Asset Links signing identity from ${file.name}`,
+      });
+      setTwaStatus(res.twa);
+      setTwaPkgDraft(res.twa.packageNames.join(', '));
+      setTwaShaDraft(res.twa.fingerprints.join(', '));
+      setTwaJsonDraft('');
+      setTwaFeedback(
+        `Verified! Extracted ${res.extracted?.packageName || res.twa.packageNames.join(', ')} with ${res.twa.fingerprints.length} SHA-256 fingerprint(s). /.well-known/assetlinks.json is now live.`,
+      );
+      await reload();
+    } catch (err) {
+      setTwaFeedback(err instanceof Error ? err.message : 'Unable to extract signing identity from APK.');
+    } finally {
+      setTwaBusy(false);
+    }
+  };
+
+  const handleSaveManualTwa = async () => {
+    setTwaBusy(true);
+    setTwaFeedback(null);
+    try {
+      const res = await saveAdminTwaConfig({
+        packageNames: twaPkgDraft.trim(),
+        sha256Fingerprints: twaShaDraft.trim(),
+        reason: 'Updated Android TWA package_name and SHA-256 fingerprint(s)',
+      });
+      setTwaStatus(res.twa);
+      setTwaPkgDraft(res.twa.packageNames.join(', '));
+      setTwaShaDraft(res.twa.fingerprints.join(', '));
+      setTwaJsonDraft('');
+      setTwaFeedback(
+        `Saved! /.well-known/assetlinks.json now verifies ${res.twa.packageNames.join(', ')}. Clear Chrome cache or reinstall the APK on Android to hide the URL bar.`,
+      );
+      await reload();
+    } catch (err) {
+      setTwaFeedback(err instanceof Error ? err.message : 'Unable to save TWA fingerprint.');
+    } finally {
+      setTwaBusy(false);
+    }
+  };
+
+  const handleSaveAssetLinksJson = async (overrideRaw?: string) => {
+    const payload = (overrideRaw ?? twaJsonDraft).trim();
+    if (!payload) {
+      setTwaFeedback('Paste valid JSON or upload the assetlinks.json file from PWABuilder.');
+      return;
+    }
+    setTwaBusy(true);
+    setTwaFeedback(null);
+    try {
+      const res = await saveAdminTwaConfig({
+        assetlinksJson: payload,
+        reason: 'Imported PWABuilder assetlinks.json for Android URL-bar removal',
+      });
+      setTwaStatus(res.twa);
+      setTwaPkgDraft(res.twa.packageNames.join(', '));
+      setTwaShaDraft(res.twa.fingerprints.join(', '));
+      setTwaJsonDraft(JSON.stringify(res.twa.statements, null, 2));
+      setTwaFeedback(
+        `Imported assetlinks.json! Verified ${res.twa.packageNames.join(', ')} with ${res.twa.fingerprints.length} SHA-256 key(s).`,
+      );
+      await reload();
+    } catch (err) {
+      setTwaFeedback(err instanceof Error ? err.message : 'Invalid assetlinks.json payload.');
+    } finally {
+      setTwaBusy(false);
     }
   };
 
@@ -1078,6 +1215,195 @@ export function SettingsTab() {
         {apkFeedback && (
           <div className="rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface-subtle)] px-3.5 py-2.5 text-[var(--clavion-ink)]">
             {apkFeedback}
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-5 sm:p-6 space-y-4 text-xs">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              {twaStatus?.verified ? (
+                <ShieldCheck className="w-4 h-4 text-[var(--clavion-success)] shrink-0" />
+              ) : (
+                <ShieldAlert className="w-4 h-4 text-[var(--clavion-warning-ink)] shrink-0" />
+              )}
+              <h3 className="font-display text-sm font-semibold text-[var(--clavion-ink)]">
+                Hide Android APK URL Bar (Digital Asset Links Verification)
+              </h3>
+              <span
+                className={`text-[10.5px] font-mono-code font-semibold uppercase tracking-wider ${
+                  twaStatus?.verified
+                    ? 'text-[var(--clavion-success)]'
+                    : 'text-[var(--clavion-warning-ink)]'
+                }`}
+              >
+                {twaStatus?.verified
+                  ? `· VERIFIED (${twaStatus.source})`
+                  : '· UNVERIFIED (CHROME URL BAR WILL SHOW IN APK)'}
+              </span>
+            </div>
+            <p className="text-[var(--clavion-ink-muted)] leading-relaxed">
+              Android Chrome shows the top address bar (<code className="font-mono-code">× domain.com</code>) inside a Trusted Web Activity APK until{' '}
+              <code className="font-mono-code">/.well-known/assetlinks.json</code> serves your APK&apos;s real{' '}
+              <strong>package name</strong> and <strong>SHA-256 signing fingerprint</strong>.
+            </p>
+          </div>
+          <a
+            href="/.well-known/assetlinks.json"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] hover:border-[var(--clavion-accent)] text-xs font-medium text-[var(--clavion-ink)] shrink-0 whitespace-nowrap"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span>View assetlinks.json</span>
+          </a>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] p-4 space-y-3">
+            <div className="flex items-center gap-2 font-semibold text-[var(--clavion-ink)]">
+              <KeyRound className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
+              <span>Option 1: Auto-Extract from Signed .APK or assetlinks.json</span>
+            </div>
+            <p className="text-[11.5px] text-[var(--clavion-ink-muted)] leading-relaxed">
+              Select your <code className="font-mono-code">.apk</code> (we scan its certificate &amp; manifest directly without needing to host it) or upload the{' '}
+              <code className="font-mono-code">assetlinks.json</code> file inside PWABuilder&apos;s zip.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] font-medium cursor-pointer whitespace-nowrap">
+                <Upload className="w-3.5 h-3.5" />
+                <span>{twaBusy ? 'Inspecting…' : 'Scan .APK Signing Key'}</span>
+                <input
+                  type="file"
+                  accept=".apk,application/vnd.android.package-archive"
+                  disabled={twaBusy}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    void handleExtractApkTwaOnly(file);
+                  }}
+                  className="hidden"
+                />
+              </label>
+              <label className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-xl border border-[var(--clavion-border)] hover:border-[var(--clavion-accent)] bg-[var(--clavion-surface)] text-[var(--clavion-ink)] font-medium cursor-pointer whitespace-nowrap">
+                <Upload className="w-3.5 h-3.5" />
+                <span>Import assetlinks.json</span>
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  disabled={twaBusy}
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    const text = await file.text();
+                    setTwaJsonDraft(text);
+                    await handleSaveAssetLinksJson(text);
+                  }}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            <div className="space-y-1.5 pt-1">
+              <label className="block text-[11px] font-medium text-[var(--clavion-ink-muted)]">
+                Or paste assetlinks.json content directly
+              </label>
+              <textarea
+                rows={4}
+                value={twaJsonDraft}
+                onChange={(e) => setTwaJsonDraft(e.target.value)}
+                placeholder={'[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app","package_name":"ai.clavion.twa","sha256_cert_fingerprints":["AA:BB:..."]}}]'}
+                className="w-full rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3 py-2 font-mono-code text-[11px] focus:outline-none focus:border-[var(--clavion-accent)]"
+              />
+              <button
+                type="button"
+                disabled={twaBusy || !twaJsonDraft.trim()}
+                onClick={() => void handleSaveAssetLinksJson()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--clavion-border)] hover:bg-[var(--clavion-surface-hover)] text-xs font-medium disabled:opacity-50 cursor-pointer"
+              >
+                <Check className="w-3.5 h-3.5" /> Apply assetlinks.json
+              </button>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] p-4 space-y-3">
+            <div className="font-semibold text-[var(--clavion-ink)]">
+              Option 2: Enter Package Name &amp; SHA-256 Fingerprint
+            </div>
+            <label className="block space-y-1">
+              <span className="text-[11px] text-[var(--clavion-ink-muted)]">
+                Android Package Name (from PWABuilder or Play Console, comma-separated if multiple)
+              </span>
+              <input
+                type="text"
+                value={twaPkgDraft}
+                onChange={(e) => setTwaPkgDraft(e.target.value)}
+                placeholder="ai.clavion.twa"
+                className="w-full px-3 py-2 min-h-[38px] rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface)] font-mono-code text-xs focus:outline-none focus:border-[var(--clavion-accent)]"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[11px] text-[var(--clavion-ink-muted)]">
+                SHA-256 Certificate Fingerprint(s) (64 hex chars, comma-separated for Upload + Play App Signing keys)
+              </span>
+              <input
+                type="text"
+                value={twaShaDraft}
+                onChange={(e) => setTwaShaDraft(e.target.value)}
+                placeholder="AB:CD:EF:12:34:56:... (paste directly from PWABuilder / Play Console)"
+                className="w-full px-3 py-2 min-h-[38px] rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface)] font-mono-code text-xs focus:outline-none focus:border-[var(--clavion-accent)]"
+              />
+            </label>
+            <button
+              type="button"
+              disabled={twaBusy}
+              onClick={() => void handleSaveManualTwa()}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-lg bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] font-medium cursor-pointer"
+            >
+              <Check className="w-3.5 h-3.5" /> Save &amp; Verify Asset Links
+            </button>
+
+            {twaStatus?.verified && (
+              <div className="rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface-subtle)] p-3 space-y-2 mt-1">
+                <div className="text-[11px] font-semibold text-[var(--clavion-ink)]">
+                  Keep Permanent Across Render Redeploys (Copy to Render Env Vars)
+                </div>
+                <div className="flex items-center justify-between gap-2 font-mono-code text-[10.5px] bg-[var(--clavion-bg)] border border-[var(--clavion-border)] rounded px-2.5 py-1.5">
+                  <span className="truncate">
+                    ANDROID_TWA_PACKAGE_NAME={twaStatus.packageNames.join(',')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyField('pkg', twaStatus.packageNames.join(','))}
+                    className="inline-flex items-center gap-1 text-[var(--clavion-accent-ink)] shrink-0 cursor-pointer"
+                  >
+                    {copiedField === 'pkg' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedField === 'pkg' ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+                <div className="flex items-center justify-between gap-2 font-mono-code text-[10.5px] bg-[var(--clavion-bg)] border border-[var(--clavion-border)] rounded px-2.5 py-1.5">
+                  <span className="truncate">
+                    ANDROID_TWA_SHA256={twaStatus.fingerprints.join(',')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyField('sha', twaStatus.fingerprints.join(','))}
+                    className="inline-flex items-center gap-1 text-[var(--clavion-accent-ink)] shrink-0 cursor-pointer"
+                  >
+                    {copiedField === 'sha' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedField === 'sha' ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {twaFeedback && (
+          <div className="rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface-subtle)] px-3.5 py-2.5 text-[var(--clavion-ink)]">
+            {twaFeedback}
           </div>
         )}
       </div>

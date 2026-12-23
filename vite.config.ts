@@ -32,7 +32,7 @@ export default defineConfig(() => {
           theme_color: '#121214',
           background_color: '#121214',
           display: 'standalone',
-          display_override: ['standalone', 'minimal-ui'],
+          display_override: ['standalone'],
           prefer_related_applications: false,
           orientation: 'any',
           start_url: '/',

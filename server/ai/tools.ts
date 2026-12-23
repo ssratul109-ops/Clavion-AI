@@ -166,6 +166,79 @@ export async function fetchWebpageContent(rawUrl: string): Promise<{
   }
 }
 
+export async function searchStockImages(
+  rawQuery: string,
+  count = 4,
+): Promise<{
+  ok: boolean;
+  summary: string;
+  payload: Record<string, unknown>;
+  citations: Array<{ title: string; url: string }>;
+}> {
+  const cleanedTokens = rawQuery
+    .trim()
+    .replace(/[^\p{L}\p{N}\s'-]/gu, ' ')
+    .split(/\s+/)
+    .filter(
+      (w) =>
+        w.length >= 2 &&
+        !/^(show|give|find|send|get|make|create|draw|generate|me|please|the|for|with|and|from|real|actual|hd|4k|high|quality|photo|photos|photograph|photographs|picture|pictures|pic|pics|image|images|stock|wallpaper|ekta|ektu|dao|dekhao|chobi|ছবি|ফটো|দাও|দেখাও|আসল)$/i.test(
+          w,
+        ),
+    );
+  const query = (cleanedTokens.length > 0 ? cleanedTokens.join(' ') : rawQuery.trim()).slice(0, 160);
+  if (!query) {
+    return { ok: false, summary: 'Empty image query', payload: { error: 'Query required.' }, citations: [] };
+  }
+  const limit = Math.min(6, Math.max(1, count));
+  try {
+    const endpoint = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&page_size=${limit}`;
+    const res = await fetch(endpoint, {
+      signal: AbortSignal.timeout(5500),
+      headers: { 'User-Agent': 'ClavionAI-ImageSearch/1.0' },
+    });
+    if (!res.ok) {
+      throw new Error(`Openverse returned HTTP ${res.status}`);
+    }
+    const data = (await res.json()) as {
+      results?: Array<{
+        title?: string;
+        url?: string;
+        thumbnail?: string;
+        foreign_landing_url?: string;
+        creator?: string;
+        license?: string;
+        width?: number;
+        height?: number;
+      }>;
+    };
+    const items = (data.results || [])
+      .filter((r) => typeof r.url === 'string' && r.url.startsWith('https://'))
+      .slice(0, limit)
+      .map((r) => ({
+        title: (r.title || query).slice(0, 120),
+        imageUrl: r.url!,
+        thumbnailUrl: r.thumbnail || r.url!,
+        sourcePage: r.foreign_landing_url || r.url!,
+        creator: r.creator || 'Openverse contributor',
+        license: r.license || 'CC',
+        dimensions: r.width && r.height ? `${r.width}x${r.height}` : undefined,
+      }));
+    if (items.length === 0) {
+      return { ok: false, summary: `No free stock images found for "${query}"`, payload: { query, images: [] }, citations: [] };
+    }
+    return {
+      ok: true,
+      summary: `Found ${items.length} free CC-licensed photos for "${query}"`,
+      payload: { query, images: items },
+      citations: items.map((item) => ({ title: `${item.title} (${item.license})`, url: item.sourcePage })),
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Stock image search failed.';
+    return { ok: false, summary: `Image search failed: ${msg}`, payload: { query, error: msg }, citations: [] };
+  }
+}
+
 export async function searchWebSources(
   rawQuery: string,
   locationHint?: string,
@@ -2234,6 +2307,26 @@ export function buildClavionFunctionDeclarations(options?: {
         required: ['code'],
       },
     },
+    {
+      name: 'search_stock_images',
+      description:
+        'Searches free Creative Commons & public stock photographs via Openverse (zero API key required). Returns verified HTTPS imageUrl links that can be embedded directly in Markdown ![title](imageUrl) along with creator & license attribution.',
+      ...behaviorProp,
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          query: {
+            type: Type.STRING,
+            description: 'Concise English keywords describing the photo subject (e.g. "Coxs Bazar beach sunset", "bengal tiger portrait").',
+          },
+          count: {
+            type: Type.NUMBER,
+            description: 'Number of curated image results (1 to 4).',
+          },
+        },
+        required: ['query'],
+      },
+    },
   ];
 }
 
@@ -2534,6 +2627,16 @@ export async function executeClavionToolCallAsync(
     return {
       summary: res.summary,
       payload: res.payload,
+    };
+  }
+  if (name === 'search_stock_images') {
+    const query = typeof args?.query === 'string' ? args.query : '';
+    const count = typeof args?.count === 'number' ? args.count : 3;
+    const res = await searchStockImages(query, count);
+    return {
+      summary: res.summary,
+      payload: res.payload,
+      citations: res.citations,
     };
   }
   return executeClavionToolCall(name, args, memories);

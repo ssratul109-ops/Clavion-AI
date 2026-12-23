@@ -51,6 +51,12 @@ import {
   solveFinanceMath,
   validateRegexAndDiff,
 } from '../server/ai/tools.ts';
+import {
+  clampSidebarWidth,
+  DEFAULT_SIDEBAR_WIDTH,
+  MAX_SIDEBAR_WIDTH,
+  MIN_SIDEBAR_WIDTH,
+} from '../src/lib/workspaceStorage.ts';
 
 describe('Clavion AI Intelligence Engine Helpers', () => {
   it('extractUrls filters safe HTTP/HTTPS links, strips trailing punctuation, and deduplicates', () => {
@@ -252,13 +258,34 @@ describe('Clavion AI Intelligence Engine Helpers', () => {
     assert.deepEqual(tried, ['gemini-4-hydrogen', 'gemini-3.6-flash']);
   });
 
-  it('isCreatorInquiryPrompt detects creator questions across Banglish, Bengali, and English', () => {
+  it('isCreatorInquiryPrompt detects creator questions and photo requests across languages and follow-up context', () => {
     assert.equal(isCreatorInquiryPrompt('tomar nirmata ke?'), true);
     assert.equal(isCreatorInquiryPrompt('তোমার নির্মাতা কে?'), true);
     assert.equal(isCreatorInquiryPrompt('tomake ke baniyeche?'), true);
     assert.equal(isCreatorInquiryPrompt('Who created Clavion AI?'), true);
+    assert.equal(isCreatorInquiryPrompt('tar chobi daw'), true);
+    assert.equal(isCreatorInquiryPrompt('তার ছবি দাও'), true);
+    assert.equal(isCreatorInquiryPrompt('Show me your creator photo'), true);
+    assert.equal(isCreatorInquiryPrompt('Ratul Sorker er chobi dao'), true);
+    assert.equal(isCreatorInquiryPrompt('उनका फोटो दो'), true);
+    assert.equal(isCreatorInquiryPrompt('أرني صورة المطور'), true);
+    assert.equal(
+      isCreatorInquiryPrompt('tar chobi daw', [
+        { role: 'user', content: 'tomar nirmata ke?' },
+        { role: 'assistant', content: 'Amar nirmata Ratul Sorker.' },
+      ]),
+      true,
+    );
+    assert.equal(
+      isCreatorInquiryPrompt('tar chobi daw', [
+        { role: 'user', content: 'Who is Lionel Messi?' },
+        { role: 'assistant', content: 'Lionel Messi is an Argentine footballer.' },
+      ]),
+      false,
+    );
     assert.equal(isCreatorInquiryPrompt('Write a React navbar component'), false);
-    assert.equal(CLAVION_CREATOR_IMAGE_PATH, '/assets/aistudio/1778423399229_d4ce1609.png');
+    assert.equal(isCreatorInquiryPrompt('Generate a photo of a sunset over Cox Bazar'), false);
+    assert.equal(CLAVION_CREATOR_IMAGE_PATH, '/assets/aistudio/image_d6f89691.png');
   });
 
   it('solveFinanceMath computes compound interest, loan EMI, CAGR, and SaaS LTV/CAC accurately', () => {
@@ -957,5 +984,30 @@ describe('Clavion AI Intelligence Engine Helpers', () => {
     assert.match(sys, /Name is Ratul; prefers Banglish/);
     assert.match(sys, /<clavion_forget>/);
   });
+
+  it('keeps evergreen conceptual questions instant instead of stalling on blocking web search while routing live queries to research', () => {
+    const evergreen = fastClassifyIntent('What is photosynthesis?', false);
+    assert.ok(evergreen);
+    assert.equal(evergreen.needsWebSearch, false);
+    assert.equal(evergreen.recommendedMode, 'auto');
+
+    const pluralConcept = fastClassifyIntent('What are closure functions in programming?', false);
+    assert.ok(pluralConcept);
+    assert.equal(pluralConcept.needsWebSearch, false);
+
+    const liveCurrent = fastClassifyIntent('Who is the current CEO of OpenAI?', false);
+    assert.ok(liveCurrent);
+    assert.equal(liveCurrent.needsWebSearch, true);
+    assert.equal(liveCurrent.recommendedMode, 'research');
+  });
+
+  it('clamps desktop sidebar resize widths safely within ergonomic min/max bounds', () => {
+    assert.equal(clampSidebarWidth(100), MIN_SIDEBAR_WIDTH);
+    assert.equal(clampSidebarWidth(284.4), 284);
+    assert.equal(clampSidebarWidth(900), MAX_SIDEBAR_WIDTH);
+    assert.equal(clampSidebarWidth(Number.NaN), DEFAULT_SIDEBAR_WIDTH);
+    assert.equal(clampSidebarWidth(-40), DEFAULT_SIDEBAR_WIDTH);
+  });
 });
+
 

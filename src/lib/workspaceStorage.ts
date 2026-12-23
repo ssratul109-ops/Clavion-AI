@@ -33,7 +33,7 @@ export interface LocalPrefs {
 
 export const PREFS_STORAGE_KEY = 'clavion_workspace_prefs_v1';
 export const THEME_EXPLICIT_STORAGE_KEY = 'clavion_theme_explicit_v1';
-export const HAUNTED_DEFAULT_MIGRATED_KEY = 'clavion_haunted_v2_theme_migrated';
+export const HAUNTED_DEFAULT_MIGRATED_KEY = 'clavion_studio_light_v3_migrated';
 export const GUEST_CONVS_STORAGE_KEY = 'clavion_guest_conversations_v1';
 export const GUEST_MSGS_STORAGE_KEY = 'clavion_guest_messages_v1';
 export const GUEST_MEMS_STORAGE_KEY = 'clavion_guest_memories_v1';
@@ -44,6 +44,34 @@ export const YOUTUBE_CLONE_STORAGE_KEY = 'clavion_youtube_clone_v1';
 export const ANSWER_VERSIONS_STORAGE_KEY = 'clavion_answer_versions_v1';
 export const ANSWER_VERSION_IDX_STORAGE_KEY = 'clavion_answer_version_idx_v1';
 export const MESSAGE_FEEDBACK_STORAGE_KEY = 'clavion_message_feedback_v1';
+export const SIDEBAR_WIDTH_STORAGE_KEY = 'clavion_sidebar_width_v1';
+export const DEFAULT_SIDEBAR_WIDTH = 260;
+export const MIN_SIDEBAR_WIDTH = 220;
+export const MAX_SIDEBAR_WIDTH = 440;
+
+export function clampSidebarWidth(value: unknown): number {
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num) || num <= 0) return DEFAULT_SIDEBAR_WIDTH;
+  return Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, Math.round(num)));
+}
+
+export function loadSidebarWidth(): number {
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY);
+    if (!raw) return DEFAULT_SIDEBAR_WIDTH;
+    return clampSidebarWidth(JSON.parse(raw));
+  } catch {
+    return DEFAULT_SIDEBAR_WIDTH;
+  }
+}
+
+export function saveSidebarWidth(width: number): void {
+  try {
+    window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, JSON.stringify(clampSidebarWidth(width)));
+  } catch {
+    // Ignore storage quota restrictions
+  }
+}
 
 export const ALLOWED_CLIENT_ENGINES = new Set<ClavionEngineId>([
   'auto',
@@ -72,8 +100,8 @@ export const THEME_MENU_OPTIONS: Array<{
   label: string;
   swatch: string;
 }> = [
-  { id: 'dark', label: 'Warm Dark', swatch: '#121214' },
-  { id: 'light', label: 'Warm Paper', swatch: '#FAF9F6' },
+  { id: 'light', label: 'Clean Light', swatch: '#FFFFFF' },
+  { id: 'dark', label: 'Studio Dark', swatch: '#212121' },
 ];
 
 export function readJsonStorage<T>(key: string, fallback: T): T {
@@ -144,7 +172,7 @@ export function extractPrimaryCanvasArtifact(markdown: string, msgId: string): A
 
 export function loadInitialPrefs(): LocalPrefs {
   const defaults: LocalPrefs = {
-    theme: 'dark',
+    theme: 'light',
     defaultMode: 'auto',
     preferredModel: 'auto',
     customInstructions: '',
@@ -161,10 +189,10 @@ export function loadInitialPrefs(): LocalPrefs {
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<LocalPrefs>;
     const resolvedTheme: ThemePreference = !migrated
-      ? 'dark'
+      ? 'light'
       : parsed.theme === 'light' || parsed.theme === 'dark'
         ? parsed.theme
-        : 'dark';
+        : 'light';
     return {
       theme: resolvedTheme,
       defaultMode:

@@ -5,10 +5,12 @@ import {
   ChevronDown,
   EyeOff,
   Menu,
-  Plus,
+  Pin,
   RotateCcw,
   Search,
   Share2,
+  SquarePen,
+  Trash2,
   Upload,
   Volume2,
   VolumeX,
@@ -19,6 +21,12 @@ import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { Composer } from './components/Composer';
 import { EmptyState, type ClavionPillarId } from './components/EmptyState';
 import { HauntedWorldBackdrop } from './components/HauntedWorldBackdrop';
+import {
+  FallingEventPhrases,
+  SeasonalCanvas,
+  SeasonalCornerControl,
+  useSeasonalController,
+} from './components/SeasonalOverlay';
 import { MessageItem } from './components/MessageItem';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -35,14 +43,21 @@ import {
   runEdgeLocalInference,
   upsertLocalMetaRule,
 } from './lib/edgeCompute';
-import { getActivePluginDirectives } from './lib/pluginStore';
+import {
+  getActiveCustomAgent,
+  setActiveAgentId,
+  type CustomAgent,
+} from './lib/agentStore';
+import { getActivePluginDirectives, pinPluginToComposer } from './lib/pluginStore';
 import { supernaturalAudio } from './lib/supernaturalAudio';
 import { TurnJumpRail } from './components/TurnJumpRail';
 import {
   ACTIVE_PROJECT_STORAGE_KEY,
   ANSWER_VERSION_IDX_STORAGE_KEY,
   ANSWER_VERSIONS_STORAGE_KEY,
+  clampSidebarWidth,
   CONV_PROJECT_MAP_STORAGE_KEY,
+  DEFAULT_SIDEBAR_WIDTH,
   extractPrimaryCanvasArtifact,
   formatUserFacingError,
   GUEST_CONVS_STORAGE_KEY,
@@ -50,11 +65,13 @@ import {
   GUEST_MSGS_STORAGE_KEY,
   HAUNTED_DEFAULT_MIGRATED_KEY,
   loadInitialPrefs,
+  loadSidebarWidth,
   MESSAGE_FEEDBACK_STORAGE_KEY,
   MODE_LABELS,
   PROJECTS_STORAGE_KEY,
   readJsonStorage,
   saveLocalPrefs,
+  saveSidebarWidth,
   THEME_EXPLICIT_STORAGE_KEY,
   THEME_MENU_OPTIONS,
   writeJsonStorage,
@@ -178,6 +195,7 @@ export default function App() {
     authError,
     isSuperAdmin,
     signInWithGoogle,
+    reconnectWorkspace,
     signOutUser,
     saveProfile,
   } = useAuth();
@@ -238,6 +256,15 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
   );
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? loadSidebarWidth() : DEFAULT_SIDEBAR_WIDTH,
+  );
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      saveSidebarWidth(sidebarWidth);
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [sidebarWidth]);
   const [memoryModalOpen, setMemoryModalOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [liveStudioOpen, setLiveStudioOpen] = useState(false);
@@ -251,8 +278,11 @@ export default function App() {
   const [activeArtifact, setActiveArtifact] = useState<ArtifactItem | null>(null);
   const [followUpsByMsgId, setFollowUpsByMsgId] = useState<Record<string, string[]>>({});
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const [titleMenuOpen, setTitleMenuOpen] = useState(false);
   const [ambientAudioEnabled, setAmbientAudioEnabled] = useState(false);
   const themeMenuRef = useRef<HTMLDivElement | null>(null);
+  const titleMenuRef = useRef<HTMLDivElement | null>(null);
+  const seasonal = useSeasonalController();
 
   useEffect(() => {
     return () => {
@@ -574,16 +604,23 @@ export default function App() {
     }
   }, [themePref]);
 
-  // Close header theme popover on outside click or Escape
+  // Close header popovers on outside click or Escape
   useEffect(() => {
-    if (!themeMenuOpen) return;
+    if (!themeMenuOpen && !titleMenuOpen) return;
     const onPointerDown = (e: MouseEvent) => {
-      if (themeMenuRef.current && !themeMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (themeMenuRef.current && !themeMenuRef.current.contains(target)) {
         setThemeMenuOpen(false);
+      }
+      if (titleMenuRef.current && !titleMenuRef.current.contains(target)) {
+        setTitleMenuOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setThemeMenuOpen(false);
+      if (e.key === 'Escape') {
+        setThemeMenuOpen(false);
+        setTitleMenuOpen(false);
+      }
     };
     window.addEventListener('mousedown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
@@ -591,7 +628,7 @@ export default function App() {
       window.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [themeMenuOpen]);
+  }, [themeMenuOpen, titleMenuOpen]);
 
   // Power keyboard shortcuts:
   // Cmd/Ctrl + K: Command Center | Cmd/Ctrl + Shift + O: New Chat | Cmd/Ctrl + Shift + C: Copy latest reply | Esc: Stop stream
@@ -1248,7 +1285,12 @@ export default function App() {
             canvasPreloadTriggered = true;
             void import('./components/ArtifactDrawer');
           }
-          scheduleStreamingFlush();
+          if (accumulatedText === event.text) {
+            streamDirty = true;
+            flushStreamingMessage();
+          } else {
+            scheduleStreamingFlush();
+          }
         } else if (event.type === 'citations' && event.citations) {
           citations = event.citations;
           scheduleStreamingFlush();
@@ -1571,7 +1613,14 @@ export default function App() {
             })),
             memories: activeMemories,
             recentThreads,
-            customInstructions,
+            customInstructions: (() => {
+              const agent = getActiveCustomAgent();
+              if (!agent) return customInstructions;
+              const header = `[Active Specialist Agent: ${agent.name}${agent.role ? ` — ${agent.role}` : ''}]\n${agent.instructions}`;
+              return customInstructions?.trim()
+                ? `${header}\n\n[User Custom Instructions]\n${customInstructions.trim()}`
+                : header;
+            })(),
             memoryEnabled: useSavedMemory,
             youtubeChannelContext: activeYoutubeChannelContext,
             metaRules: loadLocalMetaRules(),
@@ -2908,6 +2957,8 @@ export default function App() {
     <div className="h-dvh w-full flex overflow-hidden bg-[var(--clavion-bg)] text-[var(--clavion-ink)] clavion-safe-shell">
       <Sidebar
         open={sidebarOpen}
+        width={sidebarWidth}
+        onChangeWidth={(nextWidth) => setSidebarWidth(clampSidebarWidth(nextWidth))}
         loadingConversations={loadingConversations}
         onCloseMobile={() => setSidebarOpen(false)}
         onCollapseDesktop={() => setSidebarOpen(false)}
@@ -2948,35 +2999,140 @@ export default function App() {
         onOpenAdmin={() => navigateTo('/admin')}
         onSignIn={() => void signInWithGoogle()}
         onSignOut={() => void signOutUser()}
+        streamingConversationId={streamingMessage ? activeConversationId : null}
       />
 
-      <div className="relative flex-1 flex flex-col min-w-0 min-h-0 clavion-ambient-backdrop">
+      <div className="relative flex-1 flex flex-col min-w-0 min-h-0 clavion-ambient-backdrop overflow-hidden">
         <HauntedWorldBackdrop dimmed={displayedMessages.length > 0} />
+        <SeasonalCanvas
+          event={seasonal.activeEvent}
+          enabled={!seasonal.disabled}
+          isDark={themePref === 'dark'}
+        />
+        <FallingEventPhrases
+          event={seasonal.activeEvent}
+          phrases={seasonal.fallingPhrases}
+          enabled={!seasonal.disabled}
+          dimmed={displayedMessages.length > 0}
+          isDark={themePref === 'dark'}
+        />
 
-        {/* Calm, minimalist workspace header */}
-        <header className="relative z-20 h-[56px] shrink-0 flex items-center justify-between gap-2 sm:gap-3 px-2.5 sm:px-6">
-          <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+        {/* Uncluttered studio workspace header */}
+        <header className="relative z-20 h-[52px] shrink-0 flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-5">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             {!sidebarOpen && (
               <button
                 type="button"
                 onClick={() => setSidebarOpen(true)}
-                className="lg:hidden w-10 h-10 sm:w-auto sm:h-auto sm:p-2 sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded-full sm:rounded-lg text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer shrink-0"
+                className="lg:hidden w-9 h-9 flex items-center justify-center rounded-lg text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer shrink-0"
                 aria-label="Open sidebar"
               >
-                <Menu className="w-[18px] h-[18px] sm:w-4 sm:h-4" />
+                <Menu className="w-[18px] h-[18px]" />
               </button>
             )}
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="font-display text-[14.5px] sm:text-[13.5px] font-medium tracking-tight text-[var(--clavion-ink)] sm:text-[var(--clavion-ink-muted)] truncate">
-                {isTemporaryChat
-                  ? 'Temporary Chat'
-                  : activeConversation
-                    ? activeConversation.title
-                    : activeProject
-                      ? activeProject.name
-                      : 'Clavion'}
-              </span>
-            </div>
+
+            {(displayedMessages.length > 0 || isTemporaryChat || Boolean(activeProject)) && (
+              <div className="relative min-w-0" ref={titleMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => setTitleMenuOpen((prev) => !prev)}
+                  aria-haspopup="menu"
+                  aria-expanded={titleMenuOpen}
+                  className="inline-flex items-center gap-1.5 px-2 py-1.5 -ml-2 rounded-lg hover:bg-[var(--clavion-surface-hover)] transition-colors max-w-full cursor-pointer"
+                >
+                  <span className="text-[15px] font-medium tracking-tight text-[var(--clavion-ink)] truncate">
+                    {isTemporaryChat
+                      ? 'Temporary Chat'
+                      : activeConversation
+                        ? activeConversation.title
+                        : activeProject
+                          ? activeProject.name
+                          : 'Clavion'}
+                  </span>
+                  <ChevronDown className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] shrink-0" />
+                </button>
+
+                {titleMenuOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Conversation actions"
+                    style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
+                    className="absolute left-0 mt-1.5 w-52 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] p-1.5 z-50 space-y-0.5 text-[13px]"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setTitleMenuOpen(false);
+                        handleNewChat();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
+                    >
+                      <SquarePen className="w-4 h-4 text-[var(--clavion-ink-muted)] shrink-0" />
+                      <span>New chat</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setTitleMenuOpen(false);
+                        handleStartTemporaryChat();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
+                    >
+                      <EyeOff className="w-4 h-4 text-[var(--clavion-ink-muted)] shrink-0" />
+                      <span>Temporary chat</span>
+                    </button>
+
+                    {activeConversation && (
+                      <>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setTitleMenuOpen(false);
+                            void handleTogglePin(activeConversation.id, !activeConversation.pinned);
+                          }}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
+                        >
+                          <Pin className="w-4 h-4 text-[var(--clavion-ink-muted)] shrink-0" />
+                          <span>{activeConversation.pinned ? 'Unpin chat' : 'Pin chat'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setTitleMenuOpen(false);
+                            setShareModalOpen(true);
+                          }}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
+                        >
+                          <Share2 className="w-4 h-4 text-[var(--clavion-ink-muted)] shrink-0" />
+                          <span>Share or export</span>
+                        </button>
+
+                        <div className="my-1 border-t border-[var(--clavion-border)]" />
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setTitleMenuOpen(false);
+                            void handleDeleteConversation(activeConversation.id);
+                          }}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-[var(--clavion-error-accent)] hover:bg-[var(--clavion-error-bg)] transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4 shrink-0" />
+                          <span>Delete chat</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
@@ -3087,12 +3243,11 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShareModalOpen(true)}
-                className="inline-flex items-center justify-center gap-1.5 w-10 h-10 sm:w-auto sm:h-auto sm:px-2.5 sm:min-h-[36px] rounded-full sm:rounded-lg text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center justify-center w-9 h-9 rounded-lg text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors shrink-0 cursor-pointer"
                 aria-label="Share or export conversation"
                 title="Share / Export (.md or .html)"
               >
-                <Share2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-                <span className="hidden md:inline">Share</span>
+                <Share2 className="w-[17px] h-[17px] stroke-[1.75]" />
               </button>
             )}
 
@@ -3101,12 +3256,30 @@ export default function App() {
                 type="button"
                 onClick={handleNewChat}
                 aria-label="Start new chat"
-                className="inline-flex items-center justify-center gap-1.5 w-9 h-9 sm:w-auto sm:h-auto sm:px-3 sm:min-h-[34px] rounded-full sm:rounded-lg bg-[var(--clavion-ink)] text-[var(--clavion-bg)] hover:opacity-90 text-xs font-medium transition-opacity whitespace-nowrap shrink-0 cursor-pointer ml-1"
+                title="New chat"
+                className="inline-flex items-center justify-center w-9 h-9 rounded-lg text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors shrink-0 cursor-pointer"
               >
-                <Plus className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-                <span className="hidden sm:inline">New</span>
+                <SquarePen className="w-[17px] h-[17px] stroke-[1.75]" />
               </button>
             )}
+
+            <SeasonalCornerControl
+              activeEvent={seasonal.activeEvent}
+              autoEvent={seasonal.autoEvent}
+              title={seasonal.title}
+              disabled={seasonal.disabled}
+              isPreviewing={seasonal.isPreviewing}
+              calendarOpen={seasonal.calendarOpen}
+              onToggleCalendar={() => seasonal.setCalendarOpen((prev) => !prev)}
+              onCloseCalendar={() => seasonal.setCalendarOpen(false)}
+              onDisable={seasonal.disableEffects}
+              onEnable={seasonal.enableEffects}
+              onSelectPreview={seasonal.selectPreviewEvent}
+              onSendWishInChat={(wishPrompt) => {
+                void handleSend(wishPrompt, [], mode);
+              }}
+              onToast={showToast}
+            />
           </div>
         </header>
 
@@ -3213,6 +3386,11 @@ export default function App() {
                     setMode(starterMode);
                     void handleSend(starterPrompt, [], starterMode);
                   }}
+                  onFocusDraft={(draftText, nextMode, nextTool) => {
+                    if (nextMode) setMode(nextMode);
+                    if (nextTool) setToolPreset(nextTool);
+                    setExternalDraft({ id: Date.now(), text: draftText });
+                  }}
                   onSelectPillar={handleSelectPillar}
                   onOpenWorkbench={(tab) => {
                     setWorkbenchInitialTab(tab || 'deep_research');
@@ -3220,9 +3398,39 @@ export default function App() {
                   }}
                   onOpenCommandPalette={() => setCommandPaletteOpen(true)}
                   onOpenPrompts={() => setPromptLibraryOpen(true)}
+                  composerSlot={
+                    <Composer
+                      centeredHome
+                      mode={mode}
+                      onModeChange={setMode}
+                      preferredModel={preferredModel}
+                      onPreferredModelChange={setPreferredModel}
+                      toolPreset={toolPreset}
+                      onToolPresetChange={setToolPreset}
+                      onLocationResolved={setUserLocation}
+                      onOpenLiveStudio={() => setLiveStudioOpen(true)}
+                      onOpenWorkbench={(requestedTab) => {
+                        setWorkbenchInitialTab(requestedTab || 'deep_research');
+                        setWorkbenchOpen(true);
+                      }}
+                      onOpenPrompts={() => setPromptLibraryOpen(true)}
+                      externalAppendText={externalDraft}
+                      externalDropFiles={externalDroppedFiles}
+                      activeConversationId={activeConversationId}
+                      activeMessages={displayedMessages}
+                      globalVisualEnabled={globalVisualEnabled}
+                      isDark={themePref === 'dark'}
+                      confirmedModeState={serverModeState}
+                      isStreaming={Boolean(streamingMessage)}
+                      onStopStreaming={() => {
+                        abortControllerRef.current?.abort();
+                      }}
+                      onSend={(prompt, attachments) => void handleSend(prompt, attachments)}
+                    />
+                  }
                 />
               ) : (
-                <div className="max-w-[760px] mx-auto px-4 sm:px-8 py-6 sm:py-12 space-y-8 sm:space-y-11">
+                <div className="max-w-[740px] mx-auto px-4 sm:px-6 pt-3 pb-10 space-y-6 sm:space-y-8">
                   {displayedMessages.map((msg, msgIndex) => {
                     let comparePrompt: string | undefined;
                     let compareHistory: Array<{ role: 'user' | 'assistant'; content: string }> | undefined;
@@ -3496,33 +3704,35 @@ export default function App() {
               </div>
             )}
 
-            <Composer
-              mode={mode}
-              onModeChange={setMode}
-              preferredModel={preferredModel}
-              onPreferredModelChange={setPreferredModel}
-              toolPreset={toolPreset}
-              onToolPresetChange={setToolPreset}
-              onLocationResolved={setUserLocation}
-              onOpenLiveStudio={() => setLiveStudioOpen(true)}
-              onOpenWorkbench={(requestedTab) => {
-                setWorkbenchInitialTab(requestedTab || 'deep_research');
-                setWorkbenchOpen(true);
-              }}
-              onOpenPrompts={() => setPromptLibraryOpen(true)}
-              externalAppendText={externalDraft}
-              externalDropFiles={externalDroppedFiles}
-              activeConversationId={activeConversationId}
-              activeMessages={displayedMessages}
-              globalVisualEnabled={globalVisualEnabled}
-              isDark={themePref === 'dark'}
-              confirmedModeState={serverModeState}
-              isStreaming={Boolean(streamingMessage)}
-              onStopStreaming={() => {
-                abortControllerRef.current?.abort();
-              }}
-              onSend={(prompt, attachments) => void handleSend(prompt, attachments)}
-            />
+            {(loadingMessages || displayedMessages.length > 0) && (
+              <Composer
+                mode={mode}
+                onModeChange={setMode}
+                preferredModel={preferredModel}
+                onPreferredModelChange={setPreferredModel}
+                toolPreset={toolPreset}
+                onToolPresetChange={setToolPreset}
+                onLocationResolved={setUserLocation}
+                onOpenLiveStudio={() => setLiveStudioOpen(true)}
+                onOpenWorkbench={(requestedTab) => {
+                  setWorkbenchInitialTab(requestedTab || 'deep_research');
+                  setWorkbenchOpen(true);
+                }}
+                onOpenPrompts={() => setPromptLibraryOpen(true)}
+                externalAppendText={externalDraft}
+                externalDropFiles={externalDroppedFiles}
+                activeConversationId={activeConversationId}
+                activeMessages={displayedMessages}
+                globalVisualEnabled={globalVisualEnabled}
+                isDark={themePref === 'dark'}
+                confirmedModeState={serverModeState}
+                isStreaming={Boolean(streamingMessage)}
+                onStopStreaming={() => {
+                  abortControllerRef.current?.abort();
+                }}
+                onSend={(prompt, attachments) => void handleSend(prompt, attachments)}
+              />
+            )}
           </div>
 
           {activeArtifact && (
@@ -3613,6 +3823,23 @@ export default function App() {
               content: m.content,
             }))}
             activeYoutubeContext={activeYoutubeChannelContext}
+            onReconnectWorkspace={reconnectWorkspace}
+            isConnectingWorkspace={signingIn}
+            onActivateAgent={(agent: CustomAgent, useStarterPrompt?: boolean) => {
+              setActiveAgentId(agent.id);
+              if (agent.defaultMode) setMode(agent.defaultMode);
+              if (agent.defaultModel) setPreferredModel(agent.defaultModel);
+              if (Array.isArray(agent.pinnedPluginIds)) {
+                agent.pinnedPluginIds.forEach((pid) => pinPluginToComposer(pid));
+              }
+              if (useStarterPrompt && agent.starterPrompt) {
+                setExternalDraft({ id: Date.now(), text: agent.starterPrompt });
+              }
+              showToast(`${agent.emoji || '🤖'} ${agent.name} activated`);
+            }}
+            onDraftPromptToChat={(text: string) => {
+              setExternalDraft({ id: Date.now(), text });
+            }}
           />
         </Suspense>
       )}
@@ -3691,6 +3918,45 @@ export default function App() {
         }}
         onOpenPrompts={() => setPromptLibraryOpen(true)}
         onOpenShare={displayedMessages.length > 0 ? () => setShareModalOpen(true) : undefined}
+        onExportChat={
+          displayedMessages.length > 0
+            ? () => {
+                const title = isTemporaryChat
+                  ? 'temporary-chat'
+                  : (activeConversation?.title || 'clavion-chat')
+                      .toLowerCase()
+                      .replace(/[^a-z0-9]+/g, '-')
+                      .slice(0, 48);
+                const md = displayedMessages
+                  .map((m) => `### ${m.role === 'user' ? 'You' : 'Clavion'}\n\n${m.content}`)
+                  .join('\n\n---\n\n');
+                const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `${title || 'clavion-chat'}.md`;
+                a.click();
+                URL.revokeObjectURL(url);
+              }
+            : undefined
+        }
+        seasonalDisabled={seasonal.disabled}
+        onToggleSeasonalEffects={() => {
+          if (seasonal.disabled) seasonal.enableEffects();
+          else seasonal.disableEffects();
+        }}
+        onActivateAgent={(agent: CustomAgent, useStarterPrompt?: boolean) => {
+          setActiveAgentId(agent.id);
+          if (agent.defaultMode) setMode(agent.defaultMode);
+          if (agent.defaultModel) setPreferredModel(agent.defaultModel);
+          if (Array.isArray(agent.pinnedPluginIds)) {
+            agent.pinnedPluginIds.forEach((pid) => pinPluginToComposer(pid));
+          }
+          if (useStarterPrompt && agent.starterPrompt) {
+            setExternalDraft({ id: Date.now(), text: agent.starterPrompt });
+          }
+          showToast(`${agent.emoji || '🤖'} ${agent.name} activated`);
+        }}
         onOpenWorkbench={(tab) => {
           setWorkbenchInitialTab(tab);
           setWorkbenchOpen(true);

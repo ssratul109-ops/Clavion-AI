@@ -1,5 +1,5 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getAuth, GoogleAuthProvider, onAuthStateChanged } from 'firebase/auth';
 import {
   doc,
   getDocFromServer,
@@ -11,6 +11,10 @@ import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
+const FIRESTORE_DATABASE_ID =
+  (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
+  'ai-studio-0f45ea02-e176-44d7-a743-aa09f415e505';
+
 function createFirestoreClient(): Firestore {
   try {
     return initializeFirestore(
@@ -21,16 +25,60 @@ function createFirestoreClient(): Firestore {
           timeoutSeconds: 20,
         },
       },
-      firebaseConfig.firestoreDatabaseId,
+      FIRESTORE_DATABASE_ID,
     );
   } catch {
-    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+    return getFirestore(app, FIRESTORE_DATABASE_ID);
   }
 }
+
+export const WORKSPACE_SCOPES = [
+  'https://www.googleapis.com/auth/drive.readonly',
+  'https://www.googleapis.com/auth/gmail.readonly',
+  'https://www.googleapis.com/auth/gmail.compose',
+  'https://www.googleapis.com/auth/calendar.events',
+] as const;
 
 export const db = createFirestoreClient();
 export const auth = getAuth(app);
 export const googleAuthProvider = new GoogleAuthProvider();
+for (const scope of WORKSPACE_SCOPES) {
+  googleAuthProvider.addScope(scope);
+}
+googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
+
+// Strictly in-memory OAuth access token cache (never stored in localStorage/sessionStorage).
+let cachedWorkspaceAccessToken: string | null = null;
+const workspaceTokenListeners = new Set<(token: string | null) => void>();
+
+export function setWorkspaceAccessToken(token: string | null): void {
+  cachedWorkspaceAccessToken = token && token.trim() ? token.trim() : null;
+  workspaceTokenListeners.forEach((fn) => fn(cachedWorkspaceAccessToken));
+}
+
+export function getWorkspaceAccessToken(): string | null {
+  return cachedWorkspaceAccessToken;
+}
+
+export function clearWorkspaceAccessToken(): void {
+  setWorkspaceAccessToken(null);
+}
+
+export function subscribeWorkspaceAccessToken(
+  listener: (token: string | null) => void,
+): () => void {
+  workspaceTokenListeners.add(listener);
+  listener(cachedWorkspaceAccessToken);
+  return () => {
+    workspaceTokenListeners.delete(listener);
+  };
+}
+
+onAuthStateChanged(auth, (user) => {
+  if (!user) {
+    clearWorkspaceAccessToken();
+  }
+});
 
 async function testConnection() {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
