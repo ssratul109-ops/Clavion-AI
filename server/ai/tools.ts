@@ -173,7 +173,7 @@ export async function searchStockImages(
   ok: boolean;
   summary: string;
   payload: Record<string, unknown>;
-  citations: Array<{ title: string; url: string }>;
+  citations: Array<{ title: string; url: string; snippet?: string; source?: string; imageUrl?: string }>;
 }> {
   const cleanedTokens = rawQuery
     .trim()
@@ -182,7 +182,7 @@ export async function searchStockImages(
     .filter(
       (w) =>
         w.length >= 2 &&
-        !/^(show|give|find|send|get|make|create|draw|generate|me|please|the|for|with|and|from|real|actual|hd|4k|high|quality|photo|photos|photograph|photographs|picture|pictures|pic|pics|image|images|stock|wallpaper|ekta|ektu|dao|dekhao|chobi|ছবি|ফটো|দাও|দেখাও|আসল)$/i.test(
+        !/^(show|give|find|send|get|make|create|draw|generate|research|investigate|tell|explain|describe|about|overview|what|who|where|when|why|how|are|was|were|me|please|the|for|with|and|from|real|actual|hd|4k|high|quality|photo|photos|photograph|photographs|picture|pictures|pic|pics|image|images|stock|wallpaper|ekta|ektu|dao|dekhao|chobi|ছবি|ফটো|দাও|দেখাও|আসল|গবেষণা|সম্পর্কে)$/i.test(
           w,
         ),
     );
@@ -231,7 +231,13 @@ export async function searchStockImages(
       ok: true,
       summary: `Found ${items.length} free CC-licensed photos for "${query}"`,
       payload: { query, images: items },
-      citations: items.map((item) => ({ title: `${item.title} (${item.license})`, url: item.sourcePage })),
+      citations: items.map((item) => ({
+        title: `${item.title} (${item.license})`,
+        url: item.sourcePage,
+        snippet: `Openverse ${item.license.toUpperCase()} image by ${item.creator}${item.dimensions ? ` (${item.dimensions})` : ''}.`,
+        source: 'openverse.org',
+        imageUrl: item.imageUrl,
+      })),
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Stock image search failed.';
@@ -246,7 +252,7 @@ export async function searchWebSources(
   ok: boolean;
   summary: string;
   payload: Record<string, unknown>;
-  citations: Array<{ title: string; url: string }>;
+  citations: Array<{ title: string; url: string; snippet?: string; source?: string; imageUrl?: string }>;
 }> {
   const query = rawQuery.trim().slice(0, 300);
   if (!query) {
@@ -258,12 +264,31 @@ export async function searchWebSources(
   const results: Array<{ title: string; url: string; snippet: string; source: string }> = [];
   const liveData: Record<string, unknown> = {};
   const seenUrls = new Set<string>();
-  const citations: Array<{ title: string; url: string }> = [];
+  const citations: Array<{ title: string; url: string; snippet?: string; source?: string; imageUrl?: string }> = [];
 
-  const pushCite = (title: string, url: string) => {
-    if (!url || seenUrls.has(url)) return;
-    seenUrls.add(url);
-    citations.push({ title: title.slice(0, 200), url: url.slice(0, 500) });
+  const pushCite = (title: string, url: string, snippet?: string, source?: string, imageUrl?: string) => {
+    if (!url) return;
+    const cleanUrl = url.slice(0, 500);
+    if (seenUrls.has(cleanUrl)) {
+      const existing = citations.find((c) => c.url === cleanUrl);
+      if (existing) {
+        if (snippet && (!existing.snippet || snippet.length > existing.snippet.length)) {
+          existing.snippet = snippet.slice(0, 320);
+        }
+        if (imageUrl && !existing.imageUrl) {
+          existing.imageUrl = imageUrl;
+        }
+      }
+      return;
+    }
+    seenUrls.add(cleanUrl);
+    citations.push({
+      title: title.slice(0, 200),
+      url: cleanUrl,
+      ...(snippet ? { snippet: snippet.slice(0, 320) } : {}),
+      ...(source ? { source: source.slice(0, 80) } : {}),
+      ...(imageUrl ? { imageUrl: imageUrl.slice(0, 500) } : {}),
+    });
   };
 
   const tasks: Array<Promise<void>> = [];
@@ -419,7 +444,7 @@ export async function searchWebSources(
         for (const item of hits) {
           const cleanSnippet = item.snippet.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
           const pageUrl = `https://${host}/wiki/${encodeURIComponent(item.title.replace(/ /g, '_'))}`;
-          pushCite(`${item.title} — Wikipedia`, pageUrl);
+          pushCite(`${item.title} — Wikipedia`, pageUrl, cleanSnippet, host);
           results.push({
             title: item.title,
             url: pageUrl,
@@ -430,22 +455,30 @@ export async function searchWebSources(
         if (hits[0]?.title) {
           try {
             const extRes = await fetch(
-              `https://${host}/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&exchars=1400&titles=${encodeURIComponent(hits[0].title)}&format=json`,
+              `https://${host}/w/api.php?action=query&prop=extracts|pageimages&exintro=1&explaintext=1&exchars=1400&pithumbsize=640&titles=${encodeURIComponent(hits[0].title)}&format=json`,
               { signal: AbortSignal.timeout(3500), headers: { 'User-Agent': 'ClavionAI-WebReader/1.0' } },
             );
             if (extRes.ok) {
               const extJson = (await extRes.json()) as {
-                query?: { pages?: Record<string, { title?: string; extract?: string }> };
+                query?: { pages?: Record<string, { title?: string; extract?: string; thumbnail?: { source?: string } }> };
               };
               const pageObj = extJson.query?.pages ? Object.values(extJson.query.pages)[0] : undefined;
+              const topUrl = `https://${host}/wiki/${encodeURIComponent((pageObj?.title || hits[0].title).replace(/ /g, '_'))}`;
+              const thumbUrl =
+                pageObj?.thumbnail?.source && pageObj.thumbnail.source.startsWith('https://')
+                  ? pageObj.thumbnail.source
+                  : undefined;
               if (pageObj?.extract && pageObj.extract.trim().length > 80) {
-                const topUrl = `https://${host}/wiki/${encodeURIComponent((pageObj.title || hits[0].title).replace(/ /g, '_'))}`;
+                const cleanExt = pageObj.extract.trim();
+                pushCite(`${pageObj.title || hits[0].title} — Wikipedia`, topUrl, cleanExt.slice(0, 320), host, thumbUrl);
                 results.unshift({
                   title: `${pageObj.title || hits[0].title} (Full Summary)`,
                   url: topUrl,
-                  snippet: pageObj.extract.trim().slice(0, 1400),
+                  snippet: cleanExt.slice(0, 1400),
                   source: host,
                 });
+              } else if (thumbUrl) {
+                pushCite(`${pageObj?.title || hits[0].title} — Wikipedia`, topUrl, undefined, host, thumbUrl);
               }
             }
           } catch {
@@ -471,17 +504,18 @@ export async function searchWebSources(
         RelatedTopics?: Array<{ Text?: string; FirstURL?: string }>;
       };
       if (ddg.AbstractText && ddg.AbstractURL) {
-        pushCite(ddg.Heading || 'DuckDuckGo Reference', ddg.AbstractURL);
+        const cleanAbs = ddg.AbstractText.slice(0, 700);
+        pushCite(ddg.Heading || 'DuckDuckGo Reference', ddg.AbstractURL, cleanAbs, 'duckduckgo.com');
         results.push({
           title: ddg.Heading || query,
           url: ddg.AbstractURL,
-          snippet: ddg.AbstractText.slice(0, 700),
+          snippet: cleanAbs,
           source: 'duckduckgo.com',
         });
       }
       for (const rel of (ddg.RelatedTopics ?? []).slice(0, 2)) {
         if (rel.Text && rel.FirstURL) {
-          pushCite(rel.Text.slice(0, 80), rel.FirstURL);
+          pushCite(rel.Text.slice(0, 80), rel.FirstURL, rel.Text.slice(0, 320), 'duckduckgo.com');
           results.push({
             title: rel.Text.slice(0, 80),
             url: rel.FirstURL,
@@ -552,11 +586,12 @@ export async function searchWebSources(
             .filter(Boolean)
             .join(', ');
           const year = item['published-print']?.['date-parts']?.[0]?.[0];
-          pushCite(`${title.slice(0, 120)} (Crossref)`, url);
+          const snippetText = `Academic source${authors ? ` by ${authors}` : ''}${year ? ` (${year})` : ''} — DOI: ${item.DOI || url}`;
+          pushCite(`${title.slice(0, 120)} (Crossref)`, url, snippetText, 'api.crossref.org');
           results.push({
             title,
             url,
-            snippet: `Academic source${authors ? ` by ${authors}` : ''}${year ? ` (${year})` : ''} — DOI: ${item.DOI || url}`,
+            snippet: snippetText,
             source: 'api.crossref.org',
           });
         }
@@ -2558,17 +2593,18 @@ export async function executeClavionToolCallAsync(
 ): Promise<{
   summary: string;
   payload: Record<string, unknown>;
-  citations?: Array<{ title: string; url: string }>;
+  citations?: Array<{ title: string; url: string; snippet?: string; source?: string; imageUrl?: string }>;
 }> {
   if (name === 'fetch_webpage') {
     const url = typeof args?.url === 'string' ? args.url : '';
     const res = await fetchWebpageContent(url);
     const title = typeof res.payload.title === 'string' ? res.payload.title : url;
     const cleanUrl = typeof res.payload.url === 'string' ? res.payload.url : '';
+    const excerpt = typeof res.payload.text === 'string' ? res.payload.text.slice(0, 260) : undefined;
     return {
       summary: res.summary,
       payload: res.payload,
-      citations: res.ok && cleanUrl ? [{ title, url: cleanUrl }] : undefined,
+      citations: res.ok && cleanUrl ? [{ title, url: cleanUrl, snippet: excerpt }] : undefined,
     };
   }
   if (name === 'search_web_sources') {

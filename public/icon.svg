@@ -1,33 +1,15 @@
-<svg width="512" height="512" viewBox="2 2 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+<svg width="512" height="512" viewBox="1 1 30 30" fill="none" xmlns="http://www.w3.org/2000/svg">
   <style>
-    .clavion-crest { fill: #141418; }
-    .clavion-wing-start { stop-color: #141418; stop-opacity: 0.9; }
-    .clavion-wing-mid { stop-color: #141418; }
-    .clavion-wing-end { stop-color: #4F46E5; }
+    .clavion-mark { fill: #141418; }
     @media (prefers-color-scheme: dark) {
-      .clavion-crest { fill: #F4F2EE; }
-      .clavion-wing-start { stop-color: #E4E2DC; stop-opacity: 0.9; }
-      .clavion-wing-mid { stop-color: #F4F2EE; }
-      .clavion-wing-end { stop-color: #93C5FD; }
+      .clavion-mark { fill: #F4F2EE; }
     }
   </style>
-  <defs>
-    <linearGradient id="orb-grad" x1="15.2" y1="11.2" x2="24.2" y2="20.8" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#A5B4FC"/>
-      <stop offset="46%" stop-color="#5B61DC"/>
-      <stop offset="100%" stop-color="#312E81"/>
-    </linearGradient>
-    <linearGradient id="wing-grad" x1="12.6" y1="20.1" x2="28.6" y2="11.4" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" class="clavion-wing-start"/>
-      <stop offset="55%" class="clavion-wing-mid"/>
-      <stop offset="100%" class="clavion-wing-end"/>
-    </linearGradient>
-    <mask id="orb-mask">
-      <circle cx="19.6" cy="15.9" r="4.65" fill="#FFFFFF"/>
-      <path d="M 12.6 20.1 Q 18.8 13.7 28.6 11.4 Q 20.4 17.5 12.6 20.1 Z" fill="#000000" stroke="#000000" stroke-width="2.1" stroke-linejoin="round"/>
-    </mask>
-  </defs>
-  <path class="clavion-crest" d="M 24.92 7.39 A 12.4 12.4 0 1 0 24.92 24.61 L 23.52 22.82 A 8.9 8.9 0 1 1 23.52 9.18 Z"/>
-  <circle cx="19.6" cy="15.9" r="4.65" fill="url(#orb-grad)" mask="url(#orb-mask)"/>
-  <path d="M 12.6 20.1 Q 18.8 13.7 28.6 11.4 Q 20.4 17.5 12.6 20.1 Z" fill="url(#wing-grad)"/>
+  <g class="clavion-mark">
+    <path d="M 15.2 4.1 Q 15.2 3.0 16.3 3.0 A 13 13 0 0 1 28.49 12.4 Q 28.72 13.4 27.6 13.4 L 24.9 13.4 Q 24.05 13.4 23.81 12.4 A 8.6 8.6 0 0 0 16.3 7.41 Q 15.2 7.41 15.2 6.3 Z"/>
+    <path d="M 15.2 4.1 Q 15.2 3.0 16.3 3.0 A 13 13 0 0 1 28.49 12.4 Q 28.72 13.4 27.6 13.4 L 24.9 13.4 Q 24.05 13.4 23.81 12.4 A 8.6 8.6 0 0 0 16.3 7.41 Q 15.2 7.41 15.2 6.3 Z" transform="rotate(90 16 16)"/>
+    <path d="M 15.2 4.1 Q 15.2 3.0 16.3 3.0 A 13 13 0 0 1 28.49 12.4 Q 28.72 13.4 27.6 13.4 L 24.9 13.4 Q 24.05 13.4 23.81 12.4 A 8.6 8.6 0 0 0 16.3 7.41 Q 15.2 7.41 15.2 6.3 Z" transform="rotate(180 16 16)"/>
+    <path d="M 15.2 4.1 Q 15.2 3.0 16.3 3.0 A 13 13 0 0 1 28.49 12.4 Q 28.72 13.4 27.6 13.4 L 24.9 13.4 Q 24.05 13.4 23.81 12.4 A 8.6 8.6 0 0 0 16.3 7.41 Q 15.2 7.41 15.2 6.3 Z" transform="rotate(270 16 16)"/>
+    <path d="M 16 9.9 C 16.55 14.35 17.65 15.45 22.1 16 C 17.65 16.55 16.55 17.65 16 22.1 C 15.45 17.65 14.35 16.55 9.9 16 C 14.35 15.45 15.45 14.35 16 9.9 Z"/>
+  </g>
 </svg>

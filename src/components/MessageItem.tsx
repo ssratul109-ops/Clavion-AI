@@ -13,6 +13,7 @@ import {
   Globe,
   Headphones,
   Image as ImageIcon,
+  Link2,
   Loader2,
   MapPin,
   MoreHorizontal,
@@ -31,7 +32,7 @@ import {
   X,
   ZoomIn,
 } from 'lucide-react';
-import { lazy, memo, Suspense, useEffect, useRef, useState, type MouseEvent } from 'react';
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import type {
   ArtifactItem,
   ChatMessageRecord,
@@ -39,8 +40,11 @@ import type {
   IntelligenceMode,
 } from '../types/clavion';
 import { ActivityTimeline } from './ActivityTimeline';
+import { ClavionLogo } from './ClavionLogo';
 import { CompareAnswerPane } from './CompareAnswerPane';
+import { FaviconStack, SourceFavicon } from './SourcesPanel';
 import { authFetch } from '../lib/adminApi';
+import { enrichCitationsFromCache, getCitationHost } from '../lib/citationCache';
 import { extractLiveDocFromMessage, stripStreamingMarkers } from '../lib/liveDocUtils';
 import { formatNotebookMathMarkdown } from '../lib/mathNotebookFormatter';
 import { getAdaptiveCommandColor, hexToSoftTint, tokenizeMessageForHighlight } from '../lib/commandRegistry';
@@ -114,6 +118,7 @@ interface MessageItemProps {
   onEditUserMessage?: (messageId: string, updatedContent: string) => void;
   onRegenerateAssistant?: (messageId: string) => void;
   onOpenArtifact?: (artifact: ArtifactItem) => void;
+  onOpenSources?: (messageId: string) => void;
   followUps?: string[];
   onSelectFollowUp?: (prompt: string) => void;
   comparePrompt?: string;
@@ -140,6 +145,7 @@ function MessageItemComponent({
   onEditUserMessage,
   onRegenerateAssistant,
   onOpenArtifact,
+  onOpenSources,
   followUps,
   onSelectFollowUp,
   comparePrompt,
@@ -157,6 +163,8 @@ function MessageItemComponent({
 }: MessageItemProps) {
   const [copied, setCopied] = useState(false);
   const [briefOpen, setBriefOpen] = useState(false);
+  const [stepsOpen, setStepsOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<'answer' | 'links' | 'images'>('answer');
   const [docsTraceOpen, setDocsTraceOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -698,7 +706,31 @@ function MessageItemComponent({
   );
 
   const placeUrls = new Set((message.places ?? []).map((p) => p.url));
-  const webCitations = message.citations.filter((c) => !placeUrls.has(c.url));
+  const rawWebCitations = message.citations.filter((c) => !placeUrls.has(c.url));
+  const webCitations = useMemo(
+    () => enrichCitationsFromCache(rawWebCitations),
+    [rawWebCitations],
+  );
+  const responseImages = useMemo(() => {
+    const items: Array<{ src: string; title: string; sourceUrl?: string }> = [];
+    const seen = new Set<string>();
+    const imgRegex = /!\[([^\]]*)\]\(([^)\s]+)\)/g;
+    let match: RegExpExecArray | null;
+    while ((match = imgRegex.exec(effectiveProse)) !== null) {
+      const src = match[2]?.trim();
+      if (src && (src.startsWith('https://') || src.startsWith('/assets/aistudio/')) && !seen.has(src)) {
+        seen.add(src);
+        items.push({ src, title: match[1]?.trim() || 'Visual result' });
+      }
+    }
+    for (const cit of webCitations) {
+      if (cit.imageUrl && cit.imageUrl.startsWith('https://') && !seen.has(cit.imageUrl)) {
+        seen.add(cit.imageUrl);
+        items.push({ src: cit.imageUrl, title: cit.title, sourceUrl: cit.url });
+      }
+    }
+    return items.slice(0, 12);
+  }, [effectiveProse, webCitations]);
   const readableForMetrics = docArtifact
     ? `${stripStreamingMarkers(docArtifact.content)}\n\n${effectiveProse}`
     : message.content;
@@ -722,6 +754,81 @@ function MessageItemComponent({
     <article id={`turn-${message.id}`} className="group w-full min-w-0 scroll-mt-6">
       <div className="w-full min-w-0 space-y-3.5">
 
+        {!isStreaming &&
+          (webCitations.length > 0 || (message.places?.length ?? 0) > 0 || responseImages.length > 0) && (
+            <div className="flex items-center justify-between gap-3 border-b border-[var(--clavion-border)] pb-2">
+              <div className="flex items-center gap-1" role="tablist" aria-label="Response views">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'answer'}
+                  onClick={() => setActiveTab('answer')}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12.5px] font-medium transition-colors cursor-pointer ${
+                    activeTab === 'answer'
+                      ? 'text-[var(--clavion-ink)] bg-[var(--clavion-surface-hover)]'
+                      : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)]'
+                  }`}
+                >
+                  <ClavionLogo size={13} />
+                  <span>Answer</span>
+                </button>
+                {webCitations.length > 0 && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'links'}
+                    onClick={() => setActiveTab('links')}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12.5px] font-medium transition-colors cursor-pointer ${
+                      activeTab === 'links'
+                        ? 'text-[var(--clavion-ink)] bg-[var(--clavion-surface-hover)]'
+                        : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)]'
+                    }`}
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>Links</span>
+                    <span className="text-[11px] text-[var(--clavion-ink-subtle)] tabular-nums">
+                      {webCitations.length}
+                    </span>
+                  </button>
+                )}
+                {responseImages.length > 0 && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'images'}
+                    onClick={() => setActiveTab('images')}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12.5px] font-medium transition-colors cursor-pointer ${
+                      activeTab === 'images'
+                        ? 'text-[var(--clavion-ink)] bg-[var(--clavion-surface-hover)]'
+                        : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)]'
+                    }`}
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" />
+                    <span>Images</span>
+                    <span className="text-[11px] text-[var(--clavion-ink-subtle)] tabular-nums">
+                      {responseImages.length}
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              {onOpenSources && (webCitations.length > 0 || (message.places?.length ?? 0) > 0) && (
+                <button
+                  type="button"
+                  onClick={() => onOpenSources(message.id)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer shrink-0"
+                  title="Inspect all sources in side panel"
+                >
+                  {webCitations.length > 0 && <FaviconStack citations={webCitations} max={3} />}
+                  <span className="tabular-nums">
+                    {webCitations.length + (message.places?.length ?? 0)}
+                  </span>
+                  <ChevronRight className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)]" />
+                </button>
+              )}
+            </div>
+          )}
+
         {isStreaming && !message.content && (
           <ActivityTimeline
             stages={streamingStages}
@@ -731,23 +838,123 @@ function MessageItemComponent({
           />
         )}
 
-        {message.toolSteps && message.toolSteps.length > 0 && (
-          <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] divide-y divide-[var(--clavion-border)] overflow-hidden shadow-[inset_0_1px_0_0_var(--clavion-specular)]">
-            {message.toolSteps.map((step, idx) => (
+        {message.toolSteps && message.toolSteps.length > 0 && activeTab === 'answer' && (
+          <div className="space-y-1.5">
+            <button
+              type="button"
+              onClick={() => setStepsOpen((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] transition-colors cursor-pointer"
+            >
+              <span>
+                {isStreaming
+                  ? `Working · ${message.toolSteps.length} ${message.toolSteps.length === 1 ? 'step' : 'steps'}`
+                  : `Finished · ${message.toolSteps.length} ${message.toolSteps.length === 1 ? 'step' : 'steps'}`}
+              </span>
+              {stepsOpen ? (
+                <ChevronDown className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5" />
+              )}
+            </button>
+            {stepsOpen && (
+              <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] divide-y divide-[var(--clavion-border)] overflow-hidden">
+                {message.toolSteps.map((step, idx) => (
+                  <div
+                    key={`${step.name}_${idx}`}
+                    className="flex items-center gap-2 px-3.5 py-2 text-xs text-[var(--clavion-ink-muted)]"
+                  >
+                    <Wrench className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
+                    <span className="font-mono-code font-medium text-[var(--clavion-ink)]">{step.name}</span>
+                    <span className="text-[var(--clavion-ink-subtle)]" aria-hidden="true">·</span>
+                    <span className="truncate">{step.summary}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === 'links' && (
+          <div className="space-y-2">
+            {webCitations.map((cit, idx) => {
+              const host = getCitationHost(cit.url, cit.source);
+              return (
+                <a
+                  key={`lnk_${cit.url}_${idx}`}
+                  href={cit.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="group/card block rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-border-strong)] p-3.5 transition-colors space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-[11px] font-mono-code tabular-nums text-[var(--clavion-ink-subtle)]">
+                        {idx + 1}.
+                      </span>
+                      <SourceFavicon url={cit.url} source={cit.source} size={15} />
+                      <span className="text-[11.5px] font-medium text-[var(--clavion-ink-muted)] truncate">
+                        {host}
+                      </span>
+                    </div>
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0 text-[var(--clavion-ink-subtle)] group-hover/card:text-[var(--clavion-ink)]" />
+                  </div>
+                  <div className="text-[13.5px] font-semibold text-[var(--clavion-ink)] group-hover/card:text-[var(--clavion-accent-ink)] transition-colors">
+                    {cit.title}
+                  </div>
+                  {cit.snippet && (
+                    <p className="text-[12.5px] text-[var(--clavion-ink-muted)] leading-relaxed line-clamp-3">
+                      {cit.snippet}
+                    </p>
+                  )}
+                </a>
+              );
+            })}
+          </div>
+        )}
+
+        {activeTab === 'images' && (
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+            {responseImages.map((img, idx) => (
               <div
-                key={`${step.name}_${idx}`}
-                className="flex items-center gap-2 px-3.5 py-2 text-xs text-[var(--clavion-ink-muted)]"
+                key={`imgtab_${img.src}_${idx}`}
+                className="group/imgcard rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] overflow-hidden flex flex-col"
               >
-                <Wrench className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
-                <span className="font-mono-code font-medium text-[var(--clavion-ink)]">{step.name}</span>
-                <span className="text-[var(--clavion-ink-subtle)]" aria-hidden="true">·</span>
-                <span className="truncate">{step.summary}</span>
+                <button
+                  type="button"
+                  onClick={() => setPreviewImage({ src: img.src, name: img.title })}
+                  className="relative aspect-[4/3] w-full overflow-hidden bg-[var(--clavion-surface-subtle)] cursor-zoom-in"
+                >
+                  <img
+                    src={img.src}
+                    alt={img.title}
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      const parent = e.currentTarget.closest('.group\\/imgcard') as HTMLElement | null;
+                      if (parent) parent.style.display = 'none';
+                    }}
+                    className="w-full h-full object-cover group-hover/imgcard:scale-[1.03] transition-transform duration-200"
+                  />
+                </button>
+                <div className="px-2.5 py-2 flex items-center justify-between gap-2 text-[11px]">
+                  <span className="text-[var(--clavion-ink)] font-medium truncate">{img.title}</span>
+                  {img.sourceUrl && (
+                    <a
+                      href={img.sourceUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] shrink-0"
+                      title="Open image source"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
               </div>
             ))}
           </div>
         )}
 
-        {message.codeExecutions && message.codeExecutions.length > 0 && (
+        {activeTab === 'answer' && message.codeExecutions && message.codeExecutions.length > 0 && (
           <div className="space-y-2.5">
             {message.codeExecutions.map((exec, idx) => (
               <div
@@ -791,7 +998,7 @@ function MessageItemComponent({
           </div>
         )}
 
-        {message.reasoningSummary && (
+        {activeTab === 'answer' && message.reasoningSummary && (
           <div className="rounded-xl border border-[var(--clavion-border)] hover:border-[var(--clavion-border-strong)] bg-[var(--clavion-surface)] transition-colors shadow-[inset_0_1px_0_0_var(--clavion-specular)] overflow-hidden">
             <button
               type="button"
@@ -815,38 +1022,7 @@ function MessageItemComponent({
           </div>
         )}
 
-        {webCitations.length > 0 && (
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--clavion-ink-muted)] tabular-nums">
-              <Globe className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
-              <span>Sources ({webCitations.length})</span>
-            </div>
-            <div className="flex items-stretch gap-2 overflow-x-auto no-scrollbar pb-0.5">
-              {webCitations.slice(0, 4).map((cit, idx) => {
-                const host = formatCitationDomain(cit.url, cit.title);
-                return (
-                  <a
-                    key={`top_${cit.url}_${idx}`}
-                    href={cit.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onMouseMove={handleSpotlightMove}
-                    className="clavion-spotlight-card min-w-[160px] max-w-[215px] shrink-0 flex flex-col justify-between gap-1.5 px-3 py-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-border-strong)] hover:bg-[var(--clavion-surface-elevated)] shadow-[inset_0_1px_0_0_var(--clavion-specular)] transition-colors text-xs"
-                  >
-                    <div className="relative z-10 text-[11.5px] font-medium text-[var(--clavion-ink)] line-clamp-2 leading-snug">
-                      {cit.title}
-                    </div>
-                    <div className="relative z-10 text-[10.5px] text-[var(--clavion-ink-subtle)] truncate tabular-nums">
-                      {host}
-                    </div>
-                  </a>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {(effectiveDocOps.length > 0 || docArtifact) && (
+        {(effectiveDocOps.length > 0 || docArtifact) && activeTab === 'answer' && (
           <div className="space-y-2.5">
             {effectiveDocOps.length > 0 && (() => {
               const runningOp = [...effectiveDocOps].reverse().find((op) => op.status === 'running');
@@ -958,7 +1134,7 @@ function MessageItemComponent({
           </div>
         )}
 
-        {effectiveProse ? (
+        {activeTab === 'answer' && effectiveProse ? (
           <div className="space-y-1">
             <Suspense fallback={markdownFallback}>
               <LazyMarkdownRenderer content={effectiveProse} onOpenArtifact={onOpenArtifact} />
@@ -1005,36 +1181,32 @@ function MessageItemComponent({
           </div>
         )}
 
-        {webCitations.length > 0 && (
-          <div className="pt-3 border-t border-[var(--clavion-border)]">
-            <div className="text-[12px] font-medium text-[var(--clavion-ink-muted)] mb-2.5 tabular-nums">
-              More sources ({webCitations.length})
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {webCitations.map((cit, idx) => {
-                const host = formatCitationDomain(cit.url, cit.title);
-                return (
-                  <a
-                    key={`${cit.url}_${idx}`}
-                    href={cit.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onMouseMove={handleSpotlightMove}
-                    className="clavion-spotlight-card group/card flex items-start justify-between gap-2.5 px-3.5 py-2.5 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-border-strong)] hover:bg-[var(--clavion-surface-elevated)] shadow-[inset_0_1px_0_0_var(--clavion-specular)] transition-colors text-xs"
-                  >
-                    <div className="relative z-10 min-w-0">
-                      <div className="font-medium text-[var(--clavion-ink)] truncate">
-                        {cit.title}
-                      </div>
-                      <div className="text-[11px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
-                        {host}
-                      </div>
-                    </div>
-                    <ExternalLink className="relative z-10 w-3.5 h-3.5 shrink-0 text-[var(--clavion-ink-subtle)] group-hover/card:text-[var(--clavion-ink)] transition-colors mt-0.5" />
-                  </a>
-                );
-              })}
-            </div>
+        {activeTab === 'answer' && webCitations.length > 0 && (
+          <div className="pt-2 flex flex-wrap items-center gap-2">
+            {onOpenSources ? (
+              <button
+                type="button"
+                onClick={() => onOpenSources(message.id)}
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-border-strong)] hover:bg-[var(--clavion-surface-elevated)] text-xs font-medium text-[var(--clavion-ink)] transition-colors cursor-pointer"
+              >
+                <FaviconStack citations={webCitations} max={4} />
+                <span className="tabular-nums">
+                  {webCitations.length} {webCitations.length === 1 ? 'source' : 'sources'}
+                </span>
+                <ChevronRight className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)]" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setActiveTab('links')}
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-border-strong)] text-xs font-medium text-[var(--clavion-ink)] transition-colors cursor-pointer"
+              >
+                <FaviconStack citations={webCitations} max={4} />
+                <span className="tabular-nums">
+                  {webCitations.length} {webCitations.length === 1 ? 'source' : 'sources'}
+                </span>
+              </button>
+            )}
           </div>
         )}
 
@@ -1505,6 +1677,7 @@ export const MessageItem = memo(MessageItemComponent, (prev, next) => {
     prev.onEditUserMessage === next.onEditUserMessage &&
     prev.onRegenerateAssistant === next.onRegenerateAssistant &&
     prev.onOpenArtifact === next.onOpenArtifact &&
+    prev.onOpenSources === next.onOpenSources &&
     prev.onSelectFollowUp === next.onSelectFollowUp &&
     prev.comparePrompt === next.comparePrompt &&
     prev.versionCount === next.versionCount &&

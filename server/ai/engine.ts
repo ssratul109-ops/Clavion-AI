@@ -1170,6 +1170,10 @@ export function extractCitationsFromChunk(chunk: unknown, seenUrls: Set<string>)
           web?: { uri?: string; title?: string };
           maps?: { uri?: string; title?: string };
         }>;
+        groundingSupports?: Array<{
+          segment?: { text?: string };
+          groundingChunkIndices?: number[];
+        }>;
       };
       urlContextMetadata?: {
         urlMetadata?: Array<{
@@ -1180,8 +1184,21 @@ export function extractCitationsFromChunk(chunk: unknown, seenUrls: Set<string>)
     }>;
   };
   const results: CitationItem[] = [];
+  const snippetByChunkIdx = new Map<number, string>();
+  const supports = c?.candidates?.[0]?.groundingMetadata?.groundingSupports;
+  if (Array.isArray(supports)) {
+    for (const sup of supports) {
+      const segText = sup?.segment?.text?.trim();
+      if (!segText || !Array.isArray(sup?.groundingChunkIndices)) continue;
+      for (const idx of sup.groundingChunkIndices) {
+        if (!snippetByChunkIdx.has(idx)) {
+          snippetByChunkIdx.set(idx, segText.slice(0, 260));
+        }
+      }
+    }
+  }
 
-  const pushUrl = (rawUrl?: string, rawTitle?: string) => {
+  const pushUrl = (rawUrl?: string, rawTitle?: string, snippet?: string) => {
     if (!rawUrl || typeof rawUrl !== 'string') return;
     try {
       const parsed = new URL(rawUrl);
@@ -1193,6 +1210,8 @@ export function extractCitationsFromChunk(chunk: unknown, seenUrls: Set<string>)
       results.push({
         title: (typeof rawTitle === 'string' && rawTitle.trim() ? rawTitle.trim() : fallbackTitle).slice(0, 200),
         url: cleanUrl,
+        ...(snippet ? { snippet } : {}),
+        source: fallbackTitle,
       });
     } catch {
       // Skip invalid URL
@@ -1201,10 +1220,11 @@ export function extractCitationsFromChunk(chunk: unknown, seenUrls: Set<string>)
 
   const groundingChunks = c?.candidates?.[0]?.groundingMetadata?.groundingChunks;
   if (Array.isArray(groundingChunks)) {
-    for (const item of groundingChunks) {
-      pushUrl(item?.web?.uri, item?.web?.title);
-      pushUrl(item?.maps?.uri, item?.maps?.title);
-    }
+    groundingChunks.forEach((item, idx) => {
+      const supportText = snippetByChunkIdx.get(idx);
+      pushUrl(item?.web?.uri, item?.web?.title, supportText);
+      pushUrl(item?.maps?.uri, item?.maps?.title, supportText);
+    });
   }
 
   const urlMetadata = c?.candidates?.[0]?.urlContextMetadata?.urlMetadata;
@@ -1693,7 +1713,15 @@ export async function runClavionStream(
   );
   const isGrowthQuery = !hasMaps && !hasPython && isGrowthAssistantPrompt(request.prompt, urls);
   const isBookQuery = !hasMaps && !hasPython && isBookOrScholarlyPrompt(request.prompt);
-  if (!hasMaps && !hasPython && !isCreatorQuery && (isGrowthQuery || isBookQuery || urls.length > 0)) {
+  const isResearchPrompt =
+    !hasMaps &&
+    !hasPython &&
+    !isCreatorQuery &&
+    (/\b(research|investigate|biography|history\s+of|overview\s+of|sources|citations|references|archeology|archaeology|civilization)\b|(গবেষণা|ইতিহাস|রেফারেন্স|তথ্যসূত্র)/i.test(
+      request.prompt,
+    ) ||
+      resolvedMode === 'research');
+  if (!hasMaps && !hasPython && !isCreatorQuery && (isGrowthQuery || isBookQuery || isResearchPrompt || urls.length > 0)) {
     enableSearch = true;
   }
 
@@ -1861,23 +1889,42 @@ export async function runClavionStream(
 
   const wantsStockPhoto =
     !isCreatorQuery &&
-    /\b(photo|photos|photograph|photographs|picture|pictures|pic|pics|wallpaper|real\s+image|stock\s+image)\b|(ফটো|ছবি\s*দাও|আসল\s*ছবি)/i.test(
+    (/\b(photo|photos|photograph|photographs|picture|pictures|pic|pics|wallpaper|real\s+image|stock\s+image)\b|(ফটো|ছবি\s*দাও|আসল\s*ছবি)/i.test(
       activeRequest.prompt,
-    );
+    ) ||
+      isResearchPrompt);
 
   // Proactive server-side pre-grounding with a tight cap so web answers ground reliably without delaying first token.
   if (!hasMaps && !hasPython && !isCreatorQuery && (enableSearch || hasUrls || isBookQuery || isGrowthQuery || wantsStockPhoto)) {
     const cleanQuery = buildCleanSearchQuery(request.prompt);
     const preGroundBlocks: string[] = [];
-    const mergeToolCitations = (cites?: Array<{ title: string; url: string }>) => {
+    const mergeToolCitations = (cites?: CitationItem[]) => {
       if (!cites) return;
       for (const cite of cites) {
         const cleanUrl = cite.url.trim().slice(0, 500);
-        if (!cleanUrl || seenUrls.has(cleanUrl)) continue;
+        if (!cleanUrl) continue;
+        if (seenUrls.has(cleanUrl)) {
+          const existing = allCitations.find((c) => c.url === cleanUrl);
+          if (existing) {
+            if (cite.snippet && (!existing.snippet || cite.snippet.length > existing.snippet.length)) {
+              existing.snippet = cite.snippet.slice(0, 320);
+            }
+            if (cite.imageUrl && !existing.imageUrl) {
+              existing.imageUrl = cite.imageUrl;
+            }
+            if (cite.source && !existing.source) {
+              existing.source = cite.source;
+            }
+          }
+          continue;
+        }
         seenUrls.add(cleanUrl);
         allCitations.push({
           title: cite.title.trim().slice(0, 200) || cleanUrl,
           url: cleanUrl,
+          ...(cite.snippet ? { snippet: cite.snippet.trim().slice(0, 320) } : {}),
+          ...(cite.source ? { source: cite.source.trim().slice(0, 80) } : {}),
+          ...(cite.imageUrl ? { imageUrl: cite.imageUrl.trim().slice(0, 500) } : {}),
         });
       }
     };
@@ -2592,11 +2639,26 @@ export async function runClavionStream(
               let addedCitation = false;
               for (const cite of outcome.citations) {
                 const cleanUrl = cite.url.trim().slice(0, 500);
-                if (!cleanUrl || seenUrls.has(cleanUrl)) continue;
+                if (!cleanUrl) continue;
+                if (seenUrls.has(cleanUrl)) {
+                  const existing = allCitations.find((c) => c.url === cleanUrl);
+                  if (existing && cite.snippet && !existing.snippet) {
+                    existing.snippet = cite.snippet.slice(0, 320);
+                    addedCitation = true;
+                  }
+                  if (existing && cite.imageUrl && !existing.imageUrl) {
+                    existing.imageUrl = cite.imageUrl.slice(0, 500);
+                    addedCitation = true;
+                  }
+                  continue;
+                }
                 seenUrls.add(cleanUrl);
                 allCitations.push({
                   title: cite.title.trim().slice(0, 200) || cleanUrl,
                   url: cleanUrl,
+                  ...(cite.snippet ? { snippet: cite.snippet.trim().slice(0, 320) } : {}),
+                  ...(cite.source ? { source: cite.source.trim().slice(0, 80) } : {}),
+                  ...(cite.imageUrl ? { imageUrl: cite.imageUrl.trim().slice(0, 500) } : {}),
                 });
                 addedCitation = true;
               }

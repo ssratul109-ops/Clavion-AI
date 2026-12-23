@@ -32,10 +32,12 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { Sidebar } from './components/Sidebar';
 import { ThreadSkeleton } from './components/SkeletonLoader';
+import { SourcesPanel } from './components/SourcesPanel';
 import type { LabTab } from './components/WorkbenchModal';
 import { useAuth } from './hooks/useAuth';
 import { authFetch } from './lib/adminApi';
 import { DEFAULT_GLOBAL_MODE_VISUAL_SYSTEM } from './lib/commandRegistry';
+import { enrichCitationsFromCache, rememberCitationMetadata } from './lib/citationCache';
 import type { ModeSyncPayload } from './lib/persistentMode';
 import {
   loadLocalMetaRules,
@@ -268,6 +270,8 @@ export default function App() {
   const [memoryModalOpen, setMemoryModalOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [liveStudioOpen, setLiveStudioOpen] = useState(false);
+  const [sourcesPanelOpen, setSourcesPanelOpen] = useState(false);
+  const [focusedSourcesMsgId, setFocusedSourcesMsgId] = useState<string | null>(null);
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
   const [workbenchInitialTab, setWorkbenchInitialTab] = useState<LabTab>('deep_research');
   const [projectModalOpen, setProjectModalOpen] = useState(false);
@@ -947,6 +951,32 @@ export default function App() {
     enrichMessageWithExtras,
   ]);
 
+  const activeSourcesContext = useMemo(() => {
+    const withSources = displayedMessages.filter(
+      (m) => m.role === 'assistant' && ((m.citations?.length ?? 0) > 0 || (m.places?.length ?? 0) > 0),
+    );
+    const chosen =
+      (focusedSourcesMsgId
+        ? withSources.find((m) => m.id === focusedSourcesMsgId)
+        : undefined) || withSources[withSources.length - 1];
+    if (!chosen) return null;
+    const chosenIdx = displayedMessages.findIndex((m) => m.id === chosen.id);
+    let userQuery: string | undefined;
+    for (let i = chosenIdx - 1; i >= 0; i -= 1) {
+      if (displayedMessages[i]?.role === 'user') {
+        userQuery = displayedMessages[i].content;
+        break;
+      }
+    }
+    return {
+      messageId: chosen.id,
+      citations: enrichCitationsFromCache(chosen.citations || []),
+      places: chosen.places || [],
+      queryLabel: userQuery,
+      isStreaming: streamingMessage?.id === chosen.id,
+    };
+  }, [displayedMessages, focusedSourcesMsgId, streamingMessage?.id]);
+
   useEffect(() => {
     if (pendingScrollMessageId) return;
     if (displayedMessages.length > 0 && !showScrollBottom) {
@@ -1005,6 +1035,8 @@ export default function App() {
     setLastRetryContext(null);
     setMemorySuggestion(null);
     setActiveArtifact(null);
+    setFocusedSourcesMsgId(null);
+    setSourcesPanelOpen(false);
     setActiveConversationId(null);
   };
 
@@ -1021,6 +1053,8 @@ export default function App() {
     setStreamError(null);
     setLastRetryContext(null);
     setMemorySuggestion(null);
+    setFocusedSourcesMsgId(null);
+    setSourcesPanelOpen(false);
     setActiveConversationId(null);
   };
 
@@ -1293,6 +1327,7 @@ export default function App() {
           }
         } else if (event.type === 'citations' && event.citations) {
           citations = event.citations;
+          rememberCitationMetadata(event.citations);
           scheduleStreamingFlush();
         } else if (event.type === 'places' && event.places) {
           places = event.places;
@@ -3470,6 +3505,11 @@ export default function App() {
                             : undefined
                         }
                         onOpenArtifact={(artifact) => setActiveArtifact(artifact)}
+                        onOpenSources={(messageId) => {
+                          setActiveArtifact(null);
+                          setFocusedSourcesMsgId(messageId);
+                          setSourcesPanelOpen(true);
+                        }}
                         followUps={
                           msg.role === 'assistant' && msgIndex === displayedMessages.length - 1
                             ? followUpsByMsgId[msg.id]
@@ -3734,6 +3774,18 @@ export default function App() {
               />
             )}
           </div>
+
+          {!activeArtifact && activeSourcesContext && (
+            <SourcesPanel
+              open={sourcesPanelOpen}
+              citations={activeSourcesContext.citations}
+              places={activeSourcesContext.places}
+              queryLabel={activeSourcesContext.queryLabel}
+              isStreaming={activeSourcesContext.isStreaming}
+              onExpand={() => setSourcesPanelOpen(true)}
+              onCollapse={() => setSourcesPanelOpen(false)}
+            />
+          )}
 
           {activeArtifact && (
             <Suspense fallback={null}>

@@ -1,6 +1,7 @@
 import { Globe, Image as ImageIcon, PenLine } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { ConversationRecord, IntelligenceMode, ToolPreset } from '../types/clavion';
+import { ClavionLogo } from './ClavionLogo';
 import type { LabTab } from './WorkbenchModal';
 
 export type ClavionPillarId = 'video' | 'youtube' | 'tts' | 'canvas';
@@ -38,8 +39,11 @@ export function EmptyState({
   return (
     <div className="min-h-full w-full flex flex-col items-center justify-center px-4 sm:px-6 pt-4 pb-10 sm:py-12">
       <div className="w-full max-w-[740px] mx-auto flex flex-col items-center">
+        <div className="mb-3.5 text-[var(--clavion-ink)] opacity-90">
+          <ClavionLogo size={34} />
+        </div>
         {contextNote && (
-          <p className="text-[12.5px] text-[var(--clavion-ink-subtle)] mb-2.5 text-center truncate max-w-full">
+          <p className="text-[12.5px] text-[var(--clavion-ink-subtle)] mb-2 text-center truncate max-w-full">
             {contextNote}
           </p>
         )}

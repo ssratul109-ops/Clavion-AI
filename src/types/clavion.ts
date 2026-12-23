@@ -31,6 +31,9 @@ export type MemoryCategory = 'preference' | 'fact' | 'project' | 'style';
 export interface CitationItem {
   title: string;
   url: string;
+  snippet?: string;
+  source?: string;
+  imageUrl?: string;
 }
 
 export interface PlaceCitationItem {
