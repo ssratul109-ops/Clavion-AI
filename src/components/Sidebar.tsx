@@ -1,8 +1,6 @@
 import {
   AtSign,
-  Atom,
   Brain,
-  Calculator,
   Check,
   ChevronRight,
   Compass,
@@ -214,42 +212,26 @@ export function Sidebar({
     onClick: () => void;
   }> = [
     {
+      label: 'Voice Mode',
+      icon: Radio,
+      onClick: () => {
+        onOpenLiveStudio();
+        closeAllOverlays();
+      },
+    },
+    {
+      label: 'Deep Research',
+      icon: Compass,
+      onClick: () => {
+        onOpenWorkbench('deep_research');
+        closeAllOverlays();
+      },
+    },
+    {
       label: 'Clavion Space',
       icon: Kanban,
       onClick: () => {
         onOpenWorkbench('clavion_space');
-        closeAllOverlays();
-      },
-    },
-    {
-      label: 'Action Runner',
-      icon: Shield,
-      onClick: () => {
-        onOpenWorkbench('action_runner');
-        closeAllOverlays();
-      },
-    },
-    {
-      label: 'Intelligent UI',
-      icon: Calculator,
-      onClick: () => {
-        onOpenWorkbench('intelligent_ui');
-        closeAllOverlays();
-      },
-    },
-    {
-      label: '3D Virtual Lab',
-      icon: Atom,
-      onClick: () => {
-        onOpenWorkbench('virtual_lab');
-        closeAllOverlays();
-      },
-    },
-    {
-      label: 'Creative Studio',
-      icon: Film,
-      onClick: () => {
-        onOpenWorkbench('creative_studio');
         closeAllOverlays();
       },
     },
@@ -286,26 +268,10 @@ export function Sidebar({
       },
     },
     {
-      label: 'Deep Research',
-      icon: Compass,
-      onClick: () => {
-        onOpenWorkbench('deep_research');
-        closeAllOverlays();
-      },
-    },
-    {
       label: 'Voice Studio',
       icon: Volume2,
       onClick: () => {
         onOpenWorkbench('tts');
-        closeAllOverlays();
-      },
-    },
-    {
-      label: 'Live Voice & Cam',
-      icon: Radio,
-      onClick: () => {
-        onOpenLiveStudio();
         closeAllOverlays();
       },
     },

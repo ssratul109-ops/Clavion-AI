@@ -192,8 +192,8 @@ function CodeBlock({
   };
 
   return (
-    <div className="my-5 rounded-xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface-elevated)] dark:bg-[var(--clavion-rail)] overflow-hidden shadow-[inset_0_1px_0_0_var(--clavion-specular),var(--clavion-shadow)]">
-      <div className="flex items-center justify-between gap-2 min-h-9 px-3 sm:px-3.5 py-1.5 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)] dark:bg-[var(--clavion-surface)]/65">
+    <div className="my-5 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] dark:bg-[var(--clavion-rail)] overflow-hidden">
+      <div className="flex items-center justify-between gap-2 min-h-9 px-3 sm:px-3.5 py-1.5 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)] dark:bg-[var(--clavion-surface)]/55">
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <span className="text-[12px] font-medium text-[var(--clavion-ink-muted)] truncate">
             {language || 'Code'}
@@ -349,8 +349,8 @@ function ExportableTable({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div className="group/tbl my-5 overflow-hidden rounded-xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface)] shadow-[inset_0_1px_0_0_var(--clavion-specular)]">
-      <div className="flex items-center justify-between gap-2 px-3.5 py-1.5 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)]/75">
+    <div className="group/tbl my-5 overflow-hidden rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)]">
+      <div className="flex items-center justify-between gap-2 px-3.5 py-1.5 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)]/65">
         <span className="text-[11px] font-medium text-[var(--clavion-ink-subtle)] tabular-nums">
           {rowCount > 0 ? `${rowCount} ${rowCount === 1 ? 'row' : 'rows'}` : 'Table'}
         </span>
@@ -435,7 +435,7 @@ function EditorialBlockquote({ children }: { children: ReactNode }) {
   }
 
   return (
-    <blockquote className="my-5 pl-4 pr-3 py-1.5 border-l-2 border-[var(--clavion-border-strong)] text-[15px] leading-[1.72] text-[var(--clavion-ink-muted)] italic">
+    <blockquote className="my-5 pl-4 pr-3 py-1 border-l border-[var(--clavion-border-strong)] text-[15px] leading-[1.72] text-[var(--clavion-ink-muted)] italic">
       {children}
     </blockquote>
   );
@@ -493,7 +493,7 @@ export function MarkdownRenderer({ content, onOpenArtifact, headingIdPrefix }: M
           h2: ({ children }) => (
             <h2
               id={getHeadingId(children)}
-              className="font-display text-[1.2rem] leading-[1.32] font-semibold tracking-[-0.02em] text-[var(--clavion-ink)] text-balance scroll-mt-20 mt-7 mb-2.5 pb-2 border-b border-[var(--clavion-border)]"
+              className="font-display text-[1.22rem] leading-[1.32] font-semibold tracking-[-0.02em] text-[var(--clavion-ink)] text-balance scroll-mt-20 mt-7 mb-2"
             >
               {children}
             </h2>

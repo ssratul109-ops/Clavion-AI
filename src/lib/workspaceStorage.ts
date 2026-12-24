@@ -100,8 +100,8 @@ export const THEME_MENU_OPTIONS: Array<{
   label: string;
   swatch: string;
 }> = [
-  { id: 'light', label: 'Clean Light', swatch: '#FFFFFF' },
-  { id: 'dark', label: 'Studio Dark', swatch: '#212121' },
+  { id: 'light', label: 'Studio Light', swatch: '#FFFFFF' },
+  { id: 'dark', label: 'Studio Dark', swatch: '#1B1C20' },
 ];
 
 export function readJsonStorage<T>(key: string, fallback: T): T {

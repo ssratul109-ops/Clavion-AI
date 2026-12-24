@@ -87,8 +87,8 @@ const THEME_MENU_OPTIONS: Array<{
   label: string;
   swatch: string;
 }> = [
-  { id: 'dark', label: 'Warm Dark', swatch: '#121214' },
-  { id: 'light', label: 'Warm Paper', swatch: '#FAF9F6' },
+  { id: 'dark', label: 'Studio Dark', swatch: '#1B1C20' },
+  { id: 'light', label: 'Studio Light', swatch: '#FFFFFF' },
 ];
 
 interface AdminDashboardProps {

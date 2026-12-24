@@ -32,7 +32,7 @@ import {
   X,
   ZoomIn,
 } from 'lucide-react';
-import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ArtifactItem,
   ChatMessageRecord,
@@ -134,12 +134,6 @@ const MODE_LABELS: Record<IntelligenceMode, string> = {
   expert: 'Expert',
   creative: 'Creative',
 };
-
-function handleSpotlightMove(e: MouseEvent<HTMLElement>) {
-  const rect = e.currentTarget.getBoundingClientRect();
-  e.currentTarget.style.setProperty('--mx', `${e.clientX - rect.left}px`);
-  e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`);
-}
 
 function formatCitationDomain(url: string, title: string): string {
   try {
@@ -584,7 +578,7 @@ function MessageItemComponent({
         )}
 
         {(chipAttachments.length > 0 || editing || message.content.trim().length > 0) && (
-          <div className="max-w-[90%] sm:max-w-[78%] rounded-[20px] border border-[var(--clavion-accent)]/12 bg-[var(--clavion-user-bubble)] px-4.5 py-2.5 text-[15px] leading-[1.58] text-[var(--clavion-user-bubble-ink)] shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+          <div className="max-w-[90%] sm:max-w-[78%] rounded-[22px] border border-[var(--clavion-border)] bg-[var(--clavion-user-bubble)] px-4.5 py-2.5 text-[15px] leading-[1.58] text-[var(--clavion-user-bubble-ink)]">
             {chipAttachments.length > 0 && (
               <div className="flex flex-wrap gap-2 mb-2">
                 {chipAttachments.map((att, idx) => {
@@ -1042,7 +1036,7 @@ function MessageItemComponent({
             {message.codeExecutions.map((exec, idx) => (
               <div
                 key={idx}
-                className="rounded-xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface-elevated)] dark:bg-[var(--clavion-rail)] overflow-hidden shadow-[inset_0_1px_0_0_var(--clavion-specular),var(--clavion-shadow)]"
+                className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] dark:bg-[var(--clavion-rail)] overflow-hidden"
               >
                 <div className="flex items-center justify-between h-9 px-3.5 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)] text-xs">
                   <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--clavion-ink-muted)]">
@@ -1082,7 +1076,7 @@ function MessageItemComponent({
         )}
 
         {activeTab === 'answer' && message.reasoningSummary && (
-          <div className="rounded-xl border border-[var(--clavion-border)] hover:border-[var(--clavion-border-strong)] bg-[var(--clavion-surface)] transition-colors shadow-[inset_0_1px_0_0_var(--clavion-specular)] overflow-hidden">
+          <div className="rounded-xl border border-[var(--clavion-border)] hover:border-[var(--clavion-border-strong)] bg-[var(--clavion-surface)] transition-colors overflow-hidden">
             <button
               type="button"
               onClick={() => setBriefOpen((prev) => !prev)}
@@ -1112,7 +1106,7 @@ function MessageItemComponent({
               const totalMs = effectiveDocOps.reduce((sum, op) => sum + (op.durationMs || 0), 0);
               const isExpanded = docsTraceOpen || Boolean(isStreaming && runningOp);
               return (
-                <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] overflow-hidden shadow-[inset_0_1px_0_0_var(--clavion-specular)]">
+                <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] overflow-hidden">
                   <button
                     type="button"
                     onClick={() => setDocsTraceOpen((prev) => !prev)}
@@ -1189,7 +1183,7 @@ function MessageItemComponent({
                     docOps: effectiveDocOps,
                   })
                 }
-                className="group/doc w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-accent)] hover:bg-[var(--clavion-surface-elevated)] shadow-[inset_0_1px_0_0_var(--clavion-specular)] transition-colors text-left cursor-pointer"
+                className="group/doc w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-border-strong)] hover:bg-[var(--clavion-surface-elevated)] transition-colors text-left cursor-pointer"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-9 h-9 rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-rail)] flex items-center justify-center shrink-0">
@@ -1274,7 +1268,7 @@ function MessageItemComponent({
               </Suspense>
               {isStreaming && !docArtifact && (
                 <span
-                  className="inline-block w-2 h-4 align-middle rounded-[2px] bg-[var(--clavion-accent)] animate-clavion-caret"
+                  className="inline-block w-2 h-4 align-middle rounded-[2px] bg-[var(--clavion-ink)]/75 animate-clavion-caret"
                   aria-label="Generating response"
                 />
               )}
@@ -1304,8 +1298,7 @@ function MessageItemComponent({
                   href={place.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  onMouseMove={handleSpotlightMove}
-                  className="clavion-spotlight-card group/card flex flex-col justify-between gap-1.5 px-3.5 py-2.5 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-border-strong)] hover:bg-[var(--clavion-surface-elevated)] shadow-[inset_0_1px_0_0_var(--clavion-specular)] transition-colors text-xs"
+                  className="group/card flex flex-col justify-between gap-1.5 px-3.5 py-2.5 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-border-strong)] hover:bg-[var(--clavion-surface-elevated)] transition-colors text-xs"
                 >
                   <div className="relative z-10 flex items-start justify-between gap-2">
                     <span className="font-medium text-[var(--clavion-ink)] truncate">
@@ -1354,7 +1347,7 @@ function MessageItemComponent({
         )}
 
         {auditResult && (
-          <div className="rounded-xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface)] overflow-hidden shadow-[inset_0_1px_0_0_var(--clavion-specular)] text-xs">
+          <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] overflow-hidden text-xs">
             <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)]">
               <span className="font-semibold text-[var(--clavion-ink)] flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
@@ -1692,7 +1685,7 @@ function MessageItemComponent({
         {!isStreaming && generatedAudio && (
           <div
             data-testid="message-audio-player"
-            className="rounded-xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface)] shadow-[inset_0_1px_0_0_var(--clavion-specular)] px-3.5 py-2.5 space-y-2"
+            className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3.5 py-2.5 space-y-2"
           >
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="font-medium text-[var(--clavion-ink)] flex items-center gap-1.5">
@@ -1763,21 +1756,20 @@ function MessageItemComponent({
         )}
 
         {!isStreaming && followUps && followUps.length > 0 && onSelectFollowUp && (
-          <div className="pt-2.5 space-y-2">
-            <div className="text-[12px] font-medium text-[var(--clavion-ink-subtle)]">
-              Keep going
+          <div className="pt-2 space-y-1">
+            <div className="text-[11.5px] font-medium text-[var(--clavion-ink-subtle)] pb-0.5">
+              Related
             </div>
-            <div className="divide-y divide-[var(--clavion-border)] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] overflow-hidden shadow-[inset_0_1px_0_0_var(--clavion-specular)]">
+            <div className="divide-y divide-[var(--clavion-border)]/70">
               {followUps.map((q, idx) => (
                 <button
                   key={idx}
                   type="button"
-                  onMouseMove={handleSpotlightMove}
                   onClick={() => onSelectFollowUp(q)}
-                  className="clavion-spotlight-card group/next w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 text-left text-[12.5px] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/70 transition-colors cursor-pointer"
+                  className="group/next w-full flex items-center justify-between gap-2.5 py-2 px-1 -mx-1 rounded-lg text-left text-[13px] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/45 transition-colors cursor-pointer"
                 >
-                  <span className="relative z-10 truncate">{q}</span>
-                  <ArrowRight className="relative z-10 w-3.5 h-3.5 shrink-0 text-[var(--clavion-ink-subtle)] group-hover/next:text-[var(--clavion-accent-ink)] group-hover/next:translate-x-0.5 transition-all duration-150" />
+                  <span className="truncate">{q}</span>
+                  <ArrowRight className="w-3.5 h-3.5 shrink-0 text-[var(--clavion-ink-subtle)] group-hover/next:text-[var(--clavion-ink)] group-hover/next:translate-x-0.5 transition-all duration-150" />
                 </button>
               ))}
             </div>

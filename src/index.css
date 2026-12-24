@@ -15,8 +15,8 @@
     --clavion-surface-subtle: #F2F2F4;
     --clavion-surface-hover: #ECECEF;
     --clavion-surface-elevated: #FFFFFF;
-    --clavion-user-bubble: #E8F1FD;
-    --clavion-user-bubble-ink: #111827;
+    --clavion-user-bubble: #F3F3F5;
+    --clavion-user-bubble-ink: #0D0D0D;
     --clavion-border: rgba(0, 0, 0, 0.085);
     --clavion-border-strong: rgba(0, 0, 0, 0.145);
     --clavion-specular: rgba(255, 255, 255, 0.96);
@@ -48,17 +48,17 @@
 
   html.dark {
     color-scheme: dark;
-    /* Studio Neutral Dark — Crisp Matte Slate */
-    --clavion-bg: #212121;
-    --clavion-rail: #171717;
-    --clavion-surface: #2B2B2E;
-    --clavion-surface-subtle: #2F2F33;
-    --clavion-surface-hover: #2E2E32;
-    --clavion-surface-elevated: #2B2B2F;
-    --clavion-user-bubble: #26344A;
-    --clavion-user-bubble-ink: #F4F4F5;
-    --clavion-border: rgba(255, 255, 255, 0.09);
-    --clavion-border-strong: rgba(255, 255, 255, 0.16);
+    /* Studio Neutral Dark — Velvet Charcoal Matte Slate */
+    --clavion-bg: #1B1C20;
+    --clavion-rail: #141518;
+    --clavion-surface: #24252A;
+    --clavion-surface-subtle: #2A2B31;
+    --clavion-surface-hover: #2C2D34;
+    --clavion-surface-elevated: #25262C;
+    --clavion-user-bubble: #2B2C32;
+    --clavion-user-bubble-ink: #F2F2F4;
+    --clavion-border: rgba(255, 255, 255, 0.085);
+    --clavion-border-strong: rgba(255, 255, 255, 0.155);
     --clavion-specular: rgba(255, 255, 255, 0.06);
     --clavion-ink: #ECECEC;
     --clavion-ink-muted: #B4B4BC;
@@ -177,6 +177,12 @@
   text-wrap: balance;
 }
 
+.clavion-editorial-greeting {
+  font-family: 'Playfair Display', Georgia, 'Times New Roman', serif;
+  font-weight: 500;
+  letter-spacing: -0.022em;
+}
+
 .dark .clavion-hero-title {
   color: var(--clavion-ink);
 }
@@ -278,13 +284,13 @@
 }
 
 .clavion-composer-shell:focus-within {
-  border-color: rgba(37, 99, 235, 0.38);
-  box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.1), 0 14px 34px -12px rgba(0, 0, 0, 0.11);
+  border-color: var(--clavion-border-strong);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.045), 0 14px 34px -12px rgba(0, 0, 0, 0.1);
 }
 
 .dark .clavion-composer-shell:focus-within {
-  border-color: rgba(59, 130, 246, 0.45);
-  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.15), 0 18px 44px -16px rgba(0, 0, 0, 0.65);
+  border-color: var(--clavion-border-strong);
+  box-shadow: 0 1px 0 0 var(--clavion-specular) inset, 0 18px 44px -16px rgba(0, 0, 0, 0.65);
 }
 
 /* Responsive home screen tuning: generous breathing room on desktop while keeping compact screens crisp */
@@ -713,6 +719,121 @@
 .dark .hljs-template-variable,
 .dark .hljs-attr {
   color: #93C5FD;
+}
+
+/* ChatGPT-inspired luminous Voice Mode orb */
+@keyframes clavion-orb-drift {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  50% {
+    transform: rotate(180deg) scale(1.04);
+  }
+  100% {
+    transform: rotate(360deg) scale(1);
+  }
+}
+
+@keyframes clavion-orb-cloud {
+  0%,
+  100% {
+    transform: translate3d(-4%, -3%, 0) scale(1.04);
+    opacity: 0.85;
+  }
+  33% {
+    transform: translate3d(5%, 2%, 0) scale(1.1);
+    opacity: 0.95;
+  }
+  66% {
+    transform: translate3d(-2%, 5%, 0) scale(1.02);
+    opacity: 0.8;
+  }
+}
+
+@keyframes clavion-orb-ring {
+  0% {
+    transform: scale(0.96);
+    opacity: 0.45;
+  }
+  70% {
+    transform: scale(1.18);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.18);
+    opacity: 0;
+  }
+}
+
+.clavion-voice-orb-shell {
+  position: relative;
+  border-radius: 9999px;
+  overflow: hidden;
+  transition: transform 140ms ease-out, box-shadow 260ms ease, filter 260ms ease;
+  will-change: transform;
+}
+
+.clavion-voice-orb-active {
+  background: radial-gradient(circle at 32% 28%, #f0f9ff 0%, #93c5fd 30%, #3b82f6 64%, #1e40af 100%);
+  box-shadow:
+    inset 0 -18px 34px rgba(15, 23, 42, 0.34),
+    inset 0 10px 24px rgba(255, 255, 255, 0.72),
+    0 18px 50px -12px rgba(59, 130, 246, 0.42);
+}
+
+.clavion-voice-orb-idle {
+  background: radial-gradient(circle at 34% 28%, #f4f4f5 0%, #d4d4d8 42%, #9ca3af 100%);
+  box-shadow:
+    inset 0 -16px 28px rgba(0, 0, 0, 0.16),
+    inset 0 10px 20px rgba(255, 255, 255, 0.7),
+    0 16px 40px -14px rgba(0, 0, 0, 0.22);
+}
+
+.dark .clavion-voice-orb-idle {
+  background: radial-gradient(circle at 34% 28%, #52525b 0%, #32343d 48%, #1e2028 100%);
+  box-shadow:
+    inset 0 -16px 28px rgba(0, 0, 0, 0.45),
+    inset 0 10px 22px rgba(255, 255, 255, 0.16),
+    0 20px 44px -14px rgba(0, 0, 0, 0.6);
+}
+
+.clavion-voice-orb-swirl {
+  position: absolute;
+  inset: -24%;
+  border-radius: 9999px;
+  background:
+    radial-gradient(circle at 30% 35%, rgba(255, 255, 255, 0.9) 0%, transparent 46%),
+    radial-gradient(circle at 72% 68%, rgba(186, 230, 253, 0.85) 0%, transparent 50%),
+    radial-gradient(circle at 65% 24%, rgba(96, 165, 250, 0.75) 0%, transparent 45%);
+  filter: blur(18px);
+  animation: clavion-orb-drift 11s linear infinite;
+}
+
+.clavion-voice-orb-cloud {
+  position: absolute;
+  inset: -16%;
+  border-radius: 9999px;
+  background:
+    radial-gradient(circle at 62% 38%, rgba(255, 255, 255, 0.88) 0%, transparent 42%),
+    radial-gradient(circle at 28% 72%, rgba(30, 64, 175, 0.48) 0%, transparent 54%);
+  filter: blur(20px);
+  animation: clavion-orb-cloud 6.5s ease-in-out infinite;
+}
+
+.clavion-voice-orb-speaking .clavion-voice-orb-swirl {
+  animation-duration: 5.5s;
+}
+
+.clavion-voice-orb-speaking .clavion-voice-orb-cloud {
+  animation-duration: 3.2s;
+}
+
+.clavion-voice-orb-thinking .clavion-voice-orb-swirl {
+  animation-duration: 3.8s;
+}
+
+.clavion-voice-orb-pulse-ring {
+  animation: clavion-orb-ring 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

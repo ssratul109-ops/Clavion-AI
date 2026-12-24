@@ -1,29 +1,26 @@
 import {
   ArrowUp,
   AudioLines,
-  BarChart3,
   Bookmark,
   Brain,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Cloud,
   Compass,
   Cpu,
   ExternalLink,
   Feather,
   FileText,
-  FlaskConical,
   Globe,
   Layers,
+  LayoutGrid,
   Loader2,
   MapPin,
   Mic,
   Paperclip,
   Plug,
   Plus,
-  Presentation,
   Radio,
   RotateCcw,
   Search,
@@ -36,7 +33,6 @@ import {
   Volume2,
   Wand2,
   X,
-  Youtube,
   ZoomIn,
 } from 'lucide-react';
 import {
@@ -105,7 +101,7 @@ const ENGINE_OPTIONS: EngineOption[] = [
   {
     id: 'auto',
     label: 'Clavion (Auto)',
-    shortLabel: 'Model',
+    shortLabel: 'Auto',
     badge: 'Best pick',
     hint: 'Picks the right model for each message automatically',
   },
@@ -745,6 +741,7 @@ export function Composer({
 
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [plusSection, setPlusSection] = useState<'main' | 'mode' | 'tools' | 'model' | 'plugins'>('main');
+  const [engineMenuOpen, setEngineMenuOpen] = useState(false);
   const [openPluginPopoverId, setOpenPluginPopoverId] = useState<string | null>(null);
   const [enabledPluginIds, setEnabledPluginIds] = useState<string[]>(() => loadEnabledPluginIds());
   const [pinnedPluginIds, setPinnedPluginIds] = useState<string[]>(() => loadComposerPluginIds());
@@ -754,6 +751,7 @@ export function Composer({
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 639px)').matches : false,
   );
   const plusMenuRef = useRef<HTMLDivElement | null>(null);
+  const engineMenuRef = useRef<HTMLDivElement | null>(null);
   const pluginBarRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -1117,7 +1115,7 @@ export function Composer({
   };
 
   useEffect(() => {
-    if (!plusMenuOpen && !openPluginPopoverId) {
+    if (!plusMenuOpen && !openPluginPopoverId && !engineMenuOpen) {
       return;
     }
     const onPointerDown = (e: MouseEvent) => {
@@ -1125,6 +1123,9 @@ export function Composer({
       if (plusMenuRef.current && !plusMenuRef.current.contains(target)) {
         setPlusMenuOpen(false);
         setPlusSection('main');
+      }
+      if (engineMenuRef.current && !engineMenuRef.current.contains(target)) {
+        setEngineMenuOpen(false);
       }
       if (pluginBarRef.current && !pluginBarRef.current.contains(target)) {
         setOpenPluginPopoverId(null);
@@ -1134,6 +1135,7 @@ export function Composer({
       if (e.key === 'Escape') {
         setPlusMenuOpen(false);
         setPlusSection('main');
+        setEngineMenuOpen(false);
         setOpenPluginPopoverId(null);
       }
     };
@@ -1143,7 +1145,7 @@ export function Composer({
       window.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [plusMenuOpen, openPluginPopoverId]);
+  }, [plusMenuOpen, openPluginPopoverId, engineMenuOpen]);
 
   const handleSelectTool = (next: ToolPreset) => {
     onToolPresetChange(next);
@@ -2048,12 +2050,13 @@ export function Composer({
                     if (!next) setPlusSection('main');
                     return next;
                   });
+                  setEngineMenuOpen(false);
                   setOpenPluginPopoverId(null);
                 }}
                 aria-haspopup="menu"
                 aria-expanded={plusMenuOpen}
                 aria-label="Add files, choose mode, tools, model, or plugins"
-                title="Add files, tools, model & plugins"
+                title="Add files, tools & mode"
                 className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
                   plusMenuOpen
                     ? 'bg-[var(--clavion-surface-hover)] text-[var(--clavion-ink)]'
@@ -2068,7 +2071,7 @@ export function Composer({
                   role="menu"
                   aria-label="Composer options"
                   style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
-                  className="absolute left-0 bottom-full mb-2.5 w-[284px] max-w-[calc(100vw-2rem)] rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] p-1.5 z-40"
+                  className="absolute left-0 bottom-full mb-2.5 w-[276px] max-w-[calc(100vw-2rem)] rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] p-1.5 z-40"
                 >
                   {plusSection === 'main' && (
                     <div className="space-y-0.5">
@@ -2126,7 +2129,7 @@ export function Composer({
                           <span className="font-medium truncate">Thinking mode</span>
                         </span>
                         <span className="flex items-center gap-1 text-[11.5px] text-[var(--clavion-ink-subtle)] shrink-0">
-                          <span className={mode !== 'auto' ? 'text-[var(--clavion-accent-ink)] font-medium' : ''}>
+                          <span className={mode !== 'auto' ? 'text-[var(--clavion-ink)] font-medium' : ''}>
                             {activeModeObj.label}
                           </span>
                           <ChevronRight className="w-3.5 h-3.5 opacity-70" />
@@ -2145,7 +2148,7 @@ export function Composer({
                           <span className="font-medium truncate">Web &amp; tools</span>
                         </span>
                         <span className="flex items-center gap-1 text-[11.5px] text-[var(--clavion-ink-subtle)] shrink-0">
-                          <span className={toolPreset !== 'auto' ? 'text-[var(--clavion-accent-ink)] font-medium' : ''}>
+                          <span className={toolPreset !== 'auto' ? 'text-[var(--clavion-ink)] font-medium' : ''}>
                             {toolPreset === 'auto' ? 'Auto' : activeToolObj.shortLabel}
                           </span>
                           <ChevronRight className="w-3.5 h-3.5 opacity-70" />
@@ -2165,7 +2168,7 @@ export function Composer({
                             <span className="font-medium truncate">AI model</span>
                           </span>
                           <span className="flex items-center gap-1 text-[11.5px] text-[var(--clavion-ink-subtle)] shrink-0">
-                            <span className={preferredModel !== 'auto' ? 'text-[var(--clavion-accent-ink)] font-medium' : ''}>
+                            <span className={preferredModel !== 'auto' ? 'text-[var(--clavion-ink)] font-medium' : ''}>
                               {preferredModel === 'auto' ? 'Auto' : activeEngineObj.shortLabel}
                             </span>
                             <ChevronRight className="w-3.5 h-3.5 opacity-70" />
@@ -2186,7 +2189,7 @@ export function Composer({
                         </span>
                         <span className="flex items-center gap-1 text-[11.5px] text-[var(--clavion-ink-subtle)] shrink-0">
                           {pinnedPlugins.length > 0 && (
-                            <span className="px-1.5 py-0.5 rounded-full bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)] text-[10.5px] font-semibold tabular-nums leading-none">
+                            <span className="px-1.5 py-0.5 rounded-full bg-[var(--clavion-surface-subtle)] text-[var(--clavion-ink)] text-[10.5px] font-semibold tabular-nums leading-none">
                               {pinnedPlugins.length}
                             </span>
                           )}
@@ -2202,110 +2205,20 @@ export function Composer({
                         onClick={() => {
                           setPlusMenuOpen(false);
                           setPlusSection('main');
-                          onOpenWorkbench('youtube');
+                          onOpenWorkbench('frontier');
                         }}
-                        className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-left text-[13px] text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
+                        className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
                       >
-                        <Youtube className="w-4 h-4 text-[var(--clavion-ink-muted)] shrink-0" />
-                        <span>YouTube Helper</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setPlusMenuOpen(false);
-                          setPlusSection('main');
-                          onOpenWorkbench('video_editor');
-                        }}
-                        className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-left text-[13px] text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
-                      >
-                        <Video className="w-4 h-4 text-[var(--clavion-ink-muted)] shrink-0" />
-                        <span>Video Editor</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setPlusMenuOpen(false);
-                          setPlusSection('main');
-                          onOpenWorkbench('tts');
-                        }}
-                        className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-left text-[13px] text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
-                      >
-                        <Volume2 className="w-4 h-4 text-[var(--clavion-ink-muted)] shrink-0" />
-                        <span>Voice Studio</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setPlusMenuOpen(false);
-                          setPlusSection('main');
-                          onOpenWorkbench('workspace');
-                        }}
-                        className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-left text-[13px] text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
-                      >
-                        <Cloud className="w-4 h-4 text-[var(--clavion-accent-ink)] shrink-0" />
-                        <span>Google Workspace</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setPlusMenuOpen(false);
-                          setPlusSection('main');
-                          onOpenWorkbench('custom_agents');
-                        }}
-                        className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-left text-[13px] text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
-                      >
-                        <Sparkles className="w-4 h-4 text-[var(--clavion-accent-ink)] shrink-0" />
-                        <span>Custom AI Agents</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setPlusMenuOpen(false);
-                          setPlusSection('main');
-                          onOpenWorkbench('slides');
-                        }}
-                        className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-left text-[13px] text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
-                      >
-                        <Presentation className="w-4 h-4 text-[var(--clavion-ink-muted)] shrink-0" />
-                        <span>Slide Deck Studio</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setPlusMenuOpen(false);
-                          setPlusSection('main');
-                          onOpenWorkbench('data_lab');
-                        }}
-                        className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-left text-[13px] text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
-                      >
-                        <BarChart3 className="w-4 h-4 text-[var(--clavion-ink-muted)] shrink-0" />
-                        <span>Data &amp; CSV Lab</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setPlusMenuOpen(false);
-                          setPlusSection('main');
-                          onOpenWorkbench('deep_research');
-                        }}
-                        className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-left text-[13px] text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
-                      >
-                        <FlaskConical className="w-4 h-4 text-[var(--clavion-ink-muted)] shrink-0" />
-                        <span>Deep Research Lab</span>
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <LayoutGrid className="w-4 h-4 text-[var(--clavion-ink-muted)] shrink-0" />
+                          <div className="min-w-0">
+                            <div className="text-[13px] font-medium leading-tight">Clavion Studio</div>
+                            <div className="text-[11px] text-[var(--clavion-ink-subtle)] truncate">
+                              Workspace, slides, research &amp; media
+                            </div>
+                          </div>
+                        </span>
+                        <ChevronRight className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] shrink-0" />
                       </button>
                     </div>
                   )}
@@ -2653,6 +2566,80 @@ export function Composer({
                 )}
               </div>
 
+              {/* Claude-style compact inline Model selector */}
+              {onPreferredModelChange && (
+                <div className="hidden sm:block relative shrink-0" ref={engineMenuRef}>
+                  <button
+                    type="button"
+                    data-testid="inline-engine-btn"
+                    onClick={() => {
+                      setEngineMenuOpen((prev) => !prev);
+                      setPlusMenuOpen(false);
+                      setPlusSection('main');
+                      setOpenPluginPopoverId(null);
+                    }}
+                    aria-haspopup="menu"
+                    aria-expanded={engineMenuOpen}
+                    aria-label="Choose AI model"
+                    title={`Model: ${activeEngineObj.label}`}
+                    className="inline-flex items-center gap-1 h-9 px-2.5 rounded-full text-[12.5px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <span>{activeEngineObj.shortLabel}</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 opacity-65 transition-transform duration-150 ${
+                        engineMenuOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {engineMenuOpen && (
+                    <div
+                      role="menu"
+                      aria-label="Select AI model"
+                      style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
+                      className="absolute right-0 bottom-full mb-2.5 w-[272px] max-w-[calc(100vw-2rem)] rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] p-1.5 z-50 space-y-0.5"
+                    >
+                      <div className="px-2.5 py-1 text-[11px] font-medium text-[var(--clavion-ink-subtle)]">
+                        Model
+                      </div>
+                      {ENGINE_OPTIONS.map((option) => {
+                        const active = preferredModel === option.id;
+                        return (
+                          <button
+                            key={option.id}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={active}
+                            onClick={() => {
+                              onPreferredModelChange(option.id);
+                              setEngineMenuOpen(false);
+                            }}
+                            className={`w-full flex items-start justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[var(--clavion-surface-hover)] text-[var(--clavion-ink)]'
+                                : 'text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[13px] font-medium leading-tight">{option.label}</span>
+                                <span className="text-[10.5px] text-[var(--clavion-ink-subtle)] leading-none">
+                                  {option.badge}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-[var(--clavion-ink-subtle)] leading-snug mt-0.5">
+                                {option.hint}
+                              </div>
+                            </div>
+                            {active && <Check className="w-4 h-4 mt-0.5 shrink-0 text-[var(--clavion-ink)]" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Voice dictation */}
               <button
                 type="button"
@@ -2676,12 +2663,12 @@ export function Composer({
                 )}
               </button>
 
-              {/* Royal Blue Action Circle: Stop / Send / Live Voice */}
+              {/* Monochrome ChatGPT-style Action Circle: Stop / Send / Voice Mode */}
               {isStreaming ? (
                 <button
                   type="button"
                   onClick={onStopStreaming}
-                  className="w-9 h-9 flex items-center justify-center rounded-full bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] active:scale-95 transition-all cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                  className="w-9 h-9 flex items-center justify-center rounded-full bg-[var(--clavion-ink)] hover:opacity-85 text-[var(--clavion-bg)] active:scale-95 transition-all cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
                   aria-label="Stop generating"
                   title="Stop generating"
                 >
@@ -2692,7 +2679,7 @@ export function Composer({
                   type="button"
                   onClick={handleSubmit}
                   disabled={transcribing}
-                  className="w-9 h-9 flex items-center justify-center rounded-full bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] disabled:opacity-50 active:scale-95 transition-all cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                  className="w-9 h-9 flex items-center justify-center rounded-full bg-[var(--clavion-ink)] hover:opacity-85 text-[var(--clavion-bg)] disabled:opacity-45 active:scale-95 transition-all cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
                   aria-label="Send message"
                 >
                   <ArrowUp className="w-[18px] h-[18px]" strokeWidth={2.2} />
@@ -2701,9 +2688,9 @@ export function Composer({
                 <button
                   type="button"
                   onClick={onOpenLiveStudio}
-                  className="w-9 h-9 flex items-center justify-center rounded-full bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] active:scale-95 transition-all cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
-                  aria-label="Open Clavion Live Voice Studio"
-                  title="Live Voice, Camera & Translation"
+                  className="w-9 h-9 flex items-center justify-center rounded-full bg-[var(--clavion-ink)] hover:opacity-85 text-[var(--clavion-bg)] active:scale-95 transition-all cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                  aria-label="Open Clavion Voice Mode"
+                  title="Voice Mode"
                 >
                   <AudioLines className="w-[18px] h-[18px]" strokeWidth={2} />
                 </button>
@@ -3050,94 +3037,31 @@ export function Composer({
                   </div>
                 </section>
 
-                {/* Studios & Workbench */}
+                {/* Clean Studio Access */}
                 <section className="space-y-2.5">
                   <div className="text-[11.5px] font-medium text-[var(--clavion-ink-subtle)] px-0.5">
-                    Studios
+                    Workspace
                   </div>
                   <div className="rounded-2xl border border-[var(--clavion-border)] divide-y divide-[var(--clavion-border)]/70 overflow-hidden">
-                    {[
-                      {
-                        tab: 'workspace' as LabTab,
-                        icon: Cloud,
-                        title: 'Google Workspace',
-                        hint: 'Drive, Gmail & Google Calendar',
-                      },
-                      {
-                        tab: 'custom_agents' as LabTab,
-                        icon: Sparkles,
-                        title: 'Custom AI Agents',
-                        hint: 'Specialist assistants & rules',
-                      },
-                      {
-                        tab: 'slides' as LabTab,
-                        icon: Presentation,
-                        title: 'Slide Deck Studio',
-                        hint: 'Interactive decks & PDF export',
-                      },
-                      {
-                        tab: 'data_lab' as LabTab,
-                        icon: BarChart3,
-                        title: 'Data & CSV Lab',
-                        hint: 'Charts, anomalies & AI insights',
-                      },
-                      {
-                        tab: 'youtube' as LabTab,
-                        icon: Youtube,
-                        title: 'YouTube Helper',
-                        hint: 'Ideas, scripts, titles & descriptions',
-                      },
-                      {
-                        tab: 'video_editor' as LabTab,
-                        icon: Video,
-                        title: 'Video Editor',
-                        hint: 'Clips, images, voiceover & cuts',
-                      },
-                      {
-                        tab: 'tts' as LabTab,
-                        icon: Volume2,
-                        title: 'Voice Studio',
-                        hint: 'Natural voices with MP3 export',
-                      },
-                      {
-                        tab: 'plugins' as LabTab,
-                        icon: Plug,
-                        title: 'Free Tools',
-                        hint: 'Docs, books & media helpers',
-                      },
-                      {
-                        tab: 'deep_research' as LabTab,
-                        icon: FlaskConical,
-                        title: 'Tools Lab',
-                        hint: 'Research, summaries & podcasts',
-                      },
-                    ].map((studio) => {
-                      const StudioIcon = studio.icon;
-                      return (
-                        <button
-                          key={studio.tab}
-                          type="button"
-                          onClick={() => {
-                            setMobileSheetOpen(false);
-                            onOpenWorkbench(studio.tab);
-                          }}
-                          className="w-full min-h-[54px] px-4 py-2.5 flex items-center justify-between gap-3 text-left text-[var(--clavion-ink)] active:bg-[var(--clavion-surface-subtle)] cursor-pointer"
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <StudioIcon className="w-[18px] h-[18px] text-[var(--clavion-accent-ink)] shrink-0" />
-                            <div className="min-w-0">
-                              <div className="text-[13px] font-medium leading-tight">
-                                {studio.title}
-                              </div>
-                              <div className="text-[11.5px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
-                                {studio.hint}
-                              </div>
-                            </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileSheetOpen(false);
+                        onOpenWorkbench('frontier');
+                      }}
+                      className="w-full min-h-[54px] px-4 py-2.5 flex items-center justify-between gap-3 text-left text-[var(--clavion-ink)] active:bg-[var(--clavion-surface-subtle)] cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <LayoutGrid className="w-[18px] h-[18px] text-[var(--clavion-ink-muted)] shrink-0" />
+                        <div className="min-w-0">
+                          <div className="text-[13px] font-medium leading-tight">Clavion Studio</div>
+                          <div className="text-[11.5px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
+                            Workspace, slides, data, research &amp; media
                           </div>
-                          <ChevronRight className="w-4 h-4 text-[var(--clavion-ink-subtle)] shrink-0" />
-                        </button>
-                      );
-                    })}
+                        </div>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-[var(--clavion-ink-subtle)] shrink-0" />
+                    </button>
                   </div>
                 </section>
               </div>

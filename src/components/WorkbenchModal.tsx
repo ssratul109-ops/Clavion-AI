@@ -127,8 +127,8 @@ const LAB_GROUPS: Array<{
   label: string;
   tabs: LabTab[];
 }> = [
-  { id: 'intelligence', label: 'Assistant & Research', tabs: ['clavion_space', 'action_runner', 'intelligent_ui', 'virtual_lab', 'workspace', 'custom_agents', 'autopilot', 'frontier', 'deep_research', 'agents', 'decision'] },
-  { id: 'creative', label: 'Video & Design', tabs: ['creative_studio', 'slides', 'data_lab', 'youtube', 'video_editor', 'visual_studio', 'vision_ui'] },
+  { id: 'intelligence', label: 'Assistant & Research', tabs: ['clavion_space', 'workspace', 'custom_agents', 'autopilot', 'frontier', 'deep_research', 'agents', 'decision'] },
+  { id: 'creative', label: 'Video & Design', tabs: ['slides', 'data_lab', 'youtube', 'video_editor', 'visual_studio', 'vision_ui'] },
   { id: 'voice', label: 'Voice & Audio', tabs: ['tts', 'podcast'] },
   { id: 'core', label: 'Tools & Helpers', tabs: ['plugins', 'apex_core', 'structured'] },
 ];
@@ -1232,10 +1232,6 @@ export function WorkbenchModal({
 
   const studioItems = [
     { id: 'clavion_space', label: 'Clavion Space', icon: <Kanban className="w-4 h-4 shrink-0" /> },
-    { id: 'action_runner', label: 'Action Runner', icon: <ShieldCheck className="w-4 h-4 shrink-0" /> },
-    { id: 'intelligent_ui', label: 'Intelligent UI', icon: <Calculator className="w-4 h-4 shrink-0" /> },
-    { id: 'virtual_lab', label: '3D Virtual Lab', icon: <Atom className="w-4 h-4 shrink-0" /> },
-    { id: 'creative_studio', label: 'Creative Studio', icon: <Film className="w-4 h-4 shrink-0" /> },
     { id: 'workspace', label: 'Google Workspace', icon: <Cloud className="w-4 h-4 shrink-0" /> },
     { id: 'custom_agents', label: 'Custom AI Agents', icon: <Sparkles className="w-4 h-4 shrink-0" /> },
     { id: 'slides', label: 'Slide Deck Studio', icon: <Presentation className="w-4 h-4 shrink-0" /> },
