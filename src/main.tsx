@@ -28,7 +28,7 @@ applyInitialThemeBeforeRender();
 function enforceFreshTabFavicon() {
   if (typeof document === 'undefined') return;
   try {
-    const version = '20261226';
+    const version = '20261227';
     const existing = document.querySelectorAll("link[rel*='icon']");
     existing.forEach((el) => el.parentNode?.removeChild(el));
 
