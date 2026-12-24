@@ -320,8 +320,14 @@ function getReadablePhraseColor(hex: string, fallbackAccent: string, isDark: boo
 }
 
 /* ============================================================================
-   Container-Scoped Canvas2D Ambient Particle + Interactive Explosion Engine
-   (Never clips behind the sidebar; responds instantaneously to sidebar resize)
+   Claude-Grade Surface-Aware Atmospheric Physics Engine
+   - Ultra-refined depth-layered micro-particles tailored to ALL 11 event types
+   - Live DOM top-edge accumulation (headings, cards, chips, composer box)
+   - Organic Gaussian height-map drifts: snow puffs, sakura/silk petals, autumn
+     leaves, glass rain droplets that drip, golden ember/starlight rims
+   - Interactive cursor wake + brush-to-scatter mounds + gentle click puff/burst
+   - Theme-aware high-craft legibility on BOTH Light and Dark modes
+   - Scoped cleanly inside the workspace (z-[14] above chat cards, below z-20 header)
    ============================================================================ */
 
 interface Particle {
@@ -338,6 +344,22 @@ interface Particle {
   depth: number;
   color: string;
   length: number;
+  isDrip?: boolean;
+  isGlint?: boolean;
+}
+
+interface SurfaceLedge {
+  key: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  radius: number;
+  binWidth: number;
+  bins: Float32Array;
+  maxBins: Float32Array;
+  colorHints: Uint8Array;
+  isHeading: boolean;
 }
 
 interface FireworkRocket {
@@ -349,7 +371,7 @@ interface FireworkRocket {
   trail: Array<{ x: number; y: number }>;
 }
 
-type BurstPieceKind = 'spark' | 'star' | 'crystal' | 'petal' | 'leaf' | 'confetti';
+type BurstPieceKind = 'dot' | 'spark' | 'star' | 'petal' | 'leaf' | 'droplet';
 
 interface BurstPiece {
   kind: BurstPieceKind;
@@ -366,10 +388,9 @@ interface BurstPiece {
   gravity: number;
   drag: number;
   twinkle: number;
-  trail: Array<{ x: number; y: number }>;
 }
 
-interface ShockwaveRing {
+interface RippleRing {
   x: number;
   y: number;
   r: number;
@@ -379,40 +400,131 @@ interface ShockwaveRing {
   lineWidth: number;
 }
 
-interface FlashGlow {
-  x: number;
-  y: number;
-  r: number;
-  alpha: number;
-  color: string;
-}
-
-function drawCrystalFlake(ctx: CanvasRenderingContext2D, r: number) {
-  ctx.beginPath();
-  for (let i = 0; i < 6; i++) {
-    const a = (Math.PI / 3) * i;
-    ctx.moveTo(0, 0);
-    ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-    const bx = Math.cos(a) * r * 0.6;
-    const by = Math.sin(a) * r * 0.6;
-    ctx.moveTo(bx, by);
-    ctx.lineTo(bx + Math.cos(a + 0.58) * r * 0.32, by + Math.sin(a + 0.58) * r * 0.32);
-    ctx.moveTo(bx, by);
-    ctx.lineTo(bx + Math.cos(a - 0.58) * r * 0.32, by + Math.sin(a - 0.58) * r * 0.32);
-  }
-  ctx.stroke();
-}
-
-function drawFourPointStar(ctx: CanvasRenderingContext2D, r: number) {
+function drawMicroStar(ctx: CanvasRenderingContext2D, r: number) {
   ctx.beginPath();
   for (let i = 0; i < 8; i++) {
-    const rad = i % 2 === 0 ? r : r * 0.32;
+    const rad = i % 2 === 0 ? r : r * 0.28;
     const a = (Math.PI / 4) * i;
     if (i === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
     else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
   }
   ctx.closePath();
   ctx.fill();
+}
+
+function pickPaletteColor(
+  effect: SeasonalEffectType,
+  isDark: boolean,
+  c1: string,
+  c2: string,
+  burstRgbs: string[],
+): string {
+  if (effect === 'snowfall') {
+    if (isDark) return Math.random() > 0.22 ? '255,255,255' : '226,232,240';
+    return Math.random() > 0.3 ? '148,163,184' : '100,116,139';
+  }
+  if (effect === 'rain') {
+    return isDark
+      ? Math.random() > 0.35
+        ? '186,230,253'
+        : '224,242,254'
+      : Math.random() > 0.35
+        ? '71,125,176'
+        : '100,145,190';
+  }
+  if (effect === 'blossoms') {
+    return Math.random() > 0.45
+      ? isDark
+        ? '251,207,232'
+        : '244,114,182'
+      : isDark
+        ? '249,168,212'
+        : '251,146,184';
+  }
+  if (effect === 'leaves') {
+    const autumn = isDark
+      ? ['251,146,60', '245,158,11', '234,88,12', '253,186,116']
+      : ['217,119,6', '194,65,12', '180,83,9', '234,88,12'];
+    return autumn[Math.floor(Math.random() * autumn.length)];
+  }
+  if (effect === 'lanterns' || effect === 'diyas') {
+    const warm = isDark
+      ? ['253,224,71', '251,191,36', '245,158,11', '254,243,199']
+      : ['217,119,6', '234,88,12', '245,158,11', '180,83,9'];
+    return warm[Math.floor(Math.random() * warm.length)];
+  }
+  if (effect === 'crescent_stars') {
+    return Math.random() > 0.38
+      ? isDark
+        ? '253,230,138'
+        : '180,130,36'
+      : isDark
+        ? '226,232,240'
+        : c1;
+  }
+  if (effect === 'petals') {
+    return Math.random() > 0.5 ? c1 : c2;
+  }
+  if (effect === 'fireflies') {
+    return Math.random() > 0.35
+      ? isDark
+        ? '254,240,138'
+        : '202,138,4'
+      : isDark
+        ? '190,242,100'
+        : '101,163,13';
+  }
+  return burstRgbs[Math.floor(Math.random() * burstRgbs.length)] || c1;
+}
+
+function getLedgeColor(
+  effect: SeasonalEffectType,
+  isDark: boolean,
+  c1: string,
+  c2: string,
+): { main: string; rim: string; shadow: string } {
+  if (effect === 'snowfall') {
+    return isDark
+      ? { main: '248,250,252', rim: '255,255,255', shadow: '148,163,184' }
+      : { main: '241,245,249', rim: '255,255,255', shadow: '148,163,184' };
+  }
+  if (effect === 'blossoms') {
+    return isDark
+      ? { main: '251,207,232', rim: '253,242,248', shadow: '244,114,182' }
+      : { main: '249,168,212', rim: '253,242,248', shadow: '219,39,119' };
+  }
+  if (effect === 'petals') {
+    return { main: c1, rim: isDark ? '255,255,255' : c2, shadow: c2 };
+  }
+  if (effect === 'leaves') {
+    return isDark
+      ? { main: '245,158,11', rim: '253,186,116', shadow: '194,65,12' }
+      : { main: '217,119,6', rim: '251,191,36', shadow: '154,52,18' };
+  }
+  if (effect === 'rain') {
+    return isDark
+      ? { main: '186,230,253', rim: '240,249,255', shadow: '56,189,248' }
+      : { main: '125,211,252', rim: '255,255,255', shadow: '2,132,199' };
+  }
+  if (effect === 'lanterns' || effect === 'diyas') {
+    return isDark
+      ? { main: '251,191,36', rim: '254,243,199', shadow: '217,119,6' }
+      : { main: '245,158,11', rim: '254,243,199', shadow: '180,83,9' };
+  }
+  if (effect === 'crescent_stars') {
+    return isDark
+      ? { main: '253,230,138', rim: '255,251,235', shadow: '217,119,6' }
+      : { main: '217,119,6', rim: '254,243,199', shadow: '146,64,14' };
+  }
+  if (effect === 'fireflies') {
+    return isDark
+      ? { main: '217,249,157', rim: '254,249,195', shadow: '132,204,22' }
+      : { main: '132,204,22', rim: '254,249,195', shadow: '77,124,15' };
+  }
+  // fireworks / sparkles
+  return isDark
+    ? { main: '241,245,249', rim: '254,240,138', shadow: c1 }
+    : { main: c1, rim: '255,255,255', shadow: c2 };
 }
 
 export function SeasonalCanvas({
@@ -442,10 +554,12 @@ export function SeasonalCanvas({
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     let width = Math.max(1, parent.clientWidth);
     let height = Math.max(1, parent.clientHeight);
+    let canvasRect = parent.getBoundingClientRect();
 
     const resize = () => {
       width = Math.max(1, parent.clientWidth);
       height = Math.max(1, parent.clientHeight);
+      canvasRect = parent.getBoundingClientRect();
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       canvas.style.width = `${width}px`;
@@ -454,302 +568,411 @@ export function SeasonalCanvas({
     };
     resize();
 
-    const ro = new ResizeObserver(resize);
+    const ro = new ResizeObserver(() => {
+      resize();
+      scanLedges();
+    });
     ro.observe(parent);
 
     const effect = event.effect;
     const c1 = hexToRgb(event.accent);
     const c2 = hexToRgb(event.accentSecondary);
     const burstRgbs = event.burstPalette.map(hexToRgb);
-
+    const ledgePalette = getLedgeColor(effect, isDark, c1, c2);
+    const isRising = effect === 'lanterns' || effect === 'diyas';
     const isCompact = width < 640;
+
+    // Tasteful, serene particle densities (matches Claude's calm atmospheric snowfall!)
     const count =
       effect === 'snowfall'
         ? isCompact
-          ? 48
-          : 92
+          ? 56
+          : 108
         : effect === 'rain'
           ? isCompact
-            ? 52
-            : 100
-          : effect === 'fireworks'
+            ? 68
+            : 128
+          : effect === 'sparkles' || effect === 'crescent_stars' || effect === 'fireworks'
             ? isCompact
-              ? 26
-              : 44
+              ? 48
+              : 88
             : effect === 'petals' || effect === 'blossoms' || effect === 'leaves'
               ? isCompact
-                ? 22
-                : 34
-              : effect === 'lanterns' || effect === 'diyas'
+                ? 28
+                : 50
+              : effect === 'fireflies'
                 ? isCompact
-                  ? 14
-                  : 24
+                  ? 26
+                  : 44
                 : isCompact
                   ? 22
-                  : 40;
+                  : 38;
 
     const particles: Particle[] = [];
     const rockets: FireworkRocket[] = [];
     const pieces: BurstPiece[] = [];
-    const rings: ShockwaveRing[] = [];
-    const flashes: FlashGlow[] = [];
+    const rings: RippleRing[] = [];
+    const ledges = new Map<string, SurfaceLedge>();
+    const elIds = new WeakMap<HTMLElement, number>();
+    let nextElId = 1;
+    const getElKey = (el: HTMLElement) => {
+      let id = elIds.get(el);
+      if (!id) {
+        id = nextElId++;
+        elIds.set(el, id);
+      }
+      return `el-${id}`;
+    };
+
+    // Pointer state for Claude-signature breeze wake & interactive snow/petal brushing
+    const pointer = {
+      x: -9999,
+      y: -9999,
+      vx: 0,
+      vy: 0,
+      active: false,
+      lastMoveTs: 0,
+    };
+
+    const maxDepthForLedge = (isHeading: boolean) => {
+      if (effect === 'snowfall') return isHeading ? 4.4 : 7.0;
+      if (effect === 'rain') return 3.6;
+      if (effect === 'blossoms' || effect === 'petals' || effect === 'leaves') {
+        return isHeading ? 4.2 : 6.4;
+      }
+      return isHeading ? 3.2 : 4.2;
+    };
+
+    const seedLedge = (ledge: SurfaceLedge) => {
+      // Gentle instant dusting so the effect looks alive within the very first frame!
+      const len = ledge.bins.length;
+      if (len < 3) return;
+      const clusterCount = effect === 'rain' ? Math.max(2, Math.floor(len / 8)) : Math.max(1, Math.floor(len / 9));
+      for (let c = 0; c < clusterCount; c++) {
+        const center = Math.floor(Math.random() * len);
+        const radius = effect === 'rain' ? 1.5 : 2 + Math.random() * (ledge.isHeading ? 3.5 : 5);
+        const peak =
+          effect === 'snowfall'
+            ? 2.2 + Math.random() * (ledge.isHeading ? 2.8 : 4.2)
+            : effect === 'rain'
+              ? 1.6 + Math.random() * 1.9
+              : 1.5 + Math.random() * 2.6;
+        for (let i = Math.max(0, Math.floor(center - radius)); i <= Math.min(len - 1, Math.ceil(center + radius)); i++) {
+          const dist = Math.abs(i - center) / radius;
+          const bump = Math.cos(dist * Math.PI * 0.5) * peak;
+          ledge.bins[i] = Math.min(ledge.maxBins[i], ledge.bins[i] + bump);
+          ledge.colorHints[i] = (c + i) % 3;
+        }
+      }
+    };
+
+    const scanLedges = () => {
+      canvasRect = parent.getBoundingClientRect();
+      const candidates = parent.querySelectorAll<HTMLElement>(
+        'h1, form, [data-seasonal-ledge], [data-testid="composer-form"]',
+      );
+
+      // Only accumulate on real physical card surfaces & composer — never across unboxed text links
+      const extraCandidates = parent.querySelectorAll<HTMLElement>(
+        '[data-testid="message-item"] > div',
+      );
+
+      const seenRects: Array<{ x: number; y: number; w: number; h: number }> = [];
+      const nextKeys = new Set<string>();
+
+      const consider = (el: HTMLElement, isHeading: boolean, priority: number) => {
+        if (nextKeys.size >= 14) return;
+        if (el.closest('header') || el.closest('[role="dialog"]') || el.closest('aside')) return;
+        const r = el.getBoundingClientRect();
+        if (r.width < (isHeading ? 100 : 72) || r.height < 24 || r.height > 260) return;
+        if (r.width > canvasRect.width - 12) return;
+        const lx = r.left - canvasRect.left;
+        const ly = r.top - canvasRect.top;
+        // Must sit visibly inside the canvas below header bar
+        if (ly < 54 || ly > height - 24 || lx + r.width < 8 || lx > width - 8) return;
+
+        // Avoid stacked/duplicate edges on the same horizontal line
+        for (const s of seenRects) {
+          const overlapX = Math.max(0, Math.min(lx + r.width, s.x + s.w) - Math.max(lx, s.x));
+          const sameY = Math.abs(ly - s.y) < 18;
+          if (sameY && overlapX > Math.min(r.width, s.w) * 0.45) return;
+        }
+        seenRects.push({ x: lx, y: ly, w: r.width, h: r.height });
+
+        // Stable per-element key so identical cards/chips each keep their own independent drift
+        const key = `${getElKey(el)}-${priority}`;
+        const binWidth = effect === 'rain' ? 9 : 7;
+        const pad = isHeading ? 4 : 10;
+        const usableW = Math.max(28, r.width - pad * 2);
+        const usableX = lx + pad;
+        const binCount = Math.max(5, Math.min(96, Math.round(usableW / binWidth)));
+        const actualBinW = usableW / binCount;
+        const maxH = maxDepthForLedge(isHeading);
+
+        const existing = ledges.get(key);
+        if (existing && existing.bins.length === binCount) {
+          existing.x = usableX;
+          existing.y = ly + (isHeading ? 3 : 0.5);
+          existing.w = usableW;
+          existing.h = r.height;
+          existing.binWidth = actualBinW;
+          nextKeys.add(key);
+          return;
+        }
+
+        const bins = new Float32Array(binCount);
+        const maxBins = new Float32Array(binCount);
+        const colorHints = new Uint8Array(binCount);
+        for (let i = 0; i < binCount; i++) {
+          // Soft taper toward rounded corners so drifts never hang awkwardly past corners!
+          const u = binCount > 1 ? i / (binCount - 1) : 0.5;
+          const edgeFade = Math.sin(Math.min(1, Math.min(u, 1 - u) * 5.2) * Math.PI * 0.5);
+          maxBins[i] = maxH * (0.4 + 0.6 * edgeFade);
+          colorHints[i] = Math.floor(Math.random() * 3);
+        }
+
+        const ledge: SurfaceLedge = {
+          key,
+          x: usableX,
+          y: ly + (isHeading ? 3 : 0.5),
+          w: usableW,
+          h: r.height,
+          radius: isHeading ? 2 : 12,
+          binWidth: actualBinW,
+          bins,
+          maxBins,
+          colorHints,
+          isHeading,
+        };
+        seedLedge(ledge);
+        ledges.set(key, ledge);
+        nextKeys.add(key);
+      };
+
+      candidates.forEach((el) => {
+        const tag = el.tagName.toLowerCase();
+        consider(el, tag === 'h1', tag === 'form' ? 1 : 0);
+      });
+      extraCandidates.forEach((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.width >= 140 && r.width <= 760 && r.height >= 44 && r.height <= 240) {
+          consider(el, false, 2);
+        }
+      });
+
+      for (const k of Array.from(ledges.keys())) {
+        if (!nextKeys.has(k)) ledges.delete(k);
+      }
+    };
+
+    scanLedges();
+    const scanTimer = window.setInterval(scanLedges, 750);
+    const onScroll = () => scanLedges();
+    parent.addEventListener('scroll', onScroll, { passive: true, capture: true });
 
     const spawnParticle = (randomY = true): Particle => {
-      const depth = Math.random();
-      const baseColor =
-        effect === 'snowfall'
-          ? isDark
-            ? Math.random() > 0.25
-              ? '255,255,255'
-              : '186,230,253'
-            : Math.random() > 0.35
-              ? '116,166,216'
-              : '56,128,198'
-          : effect === 'blossoms'
-            ? Math.random() > 0.35
-              ? '244,114,182'
-              : '251,207,232'
-            : effect === 'petals'
-              ? Math.random() > 0.5
-                ? c1
-                : c2
-              : effect === 'leaves'
-                ? Math.random() > 0.5
-                  ? '234,88,12'
-                  : '245,158,11'
-                : effect === 'lanterns' || effect === 'diyas'
-                  ? Math.random() > 0.35
-                    ? '245,158,11'
-                    : '239,68,68'
-                  : effect === 'crescent_stars'
-                    ? Math.random() > 0.4
-                      ? '245,158,11'
-                      : c2
-                    : burstRgbs[Math.floor(Math.random() * burstRgbs.length)];
-
+      const depth = Math.pow(Math.random(), 1.35); // More delicate distant specks, fewer foreground flakes (matches Claude!)
+      const isGlint =
+        (effect === 'sparkles' || effect === 'crescent_stars' || effect === 'fireworks') &&
+        depth > 0.78;
       return {
         x: Math.random() * width,
-        y: randomY
-          ? Math.random() * height
-          : effect === 'lanterns' || effect === 'diyas'
-            ? height + 30
-            : -25,
+        y: randomY ? Math.random() * height : isRising ? height + 18 : -16,
         r:
           effect === 'snowfall'
-            ? 1.1 + depth * 3.8
-            : effect === 'lanterns' || effect === 'diyas'
-              ? 4 + depth * 7
+            ? 0.68 + depth * 2.15
+            : effect === 'rain'
+              ? 0.7 + depth * 0.65
               : effect === 'petals' || effect === 'blossoms' || effect === 'leaves'
-                ? 4 + depth * 5
-                : effect === 'fireflies'
-                  ? 1.8 + depth * 2.6
-                  : 1 + depth * 2.2,
+                ? 2.2 + depth * 3.8
+                : effect === 'lanterns' || effect === 'diyas'
+                  ? 1.1 + depth * 3.2
+                  : effect === 'fireflies'
+                    ? 1.1 + depth * 2.2
+                    : 0.75 + depth * 1.95,
         vx:
           effect === 'rain'
-            ? -2.2 - depth * 1.4
+            ? -1.4 - depth * 1.2
             : effect === 'petals' || effect === 'blossoms' || effect === 'leaves'
-              ? 0.4 + Math.random() * 0.85
-              : (Math.random() - 0.5) * 0.42,
+              ? 0.28 + Math.random() * 0.65
+              : (Math.random() - 0.5) * 0.28,
         vy:
           effect === 'snowfall'
-            ? 0.42 + depth * 1.25
+            ? 0.34 + depth * 0.92
             : effect === 'rain'
-              ? 11 + depth * 9
-              : effect === 'lanterns' || effect === 'diyas'
-                ? -(0.35 + depth * 0.55)
+              ? 9.5 + depth * 8.5
+              : isRising
+                ? -(0.28 + depth * 0.56)
                 : effect === 'petals' || effect === 'blossoms' || effect === 'leaves'
-                  ? 0.65 + depth * 0.85
+                  ? 0.48 + depth * 0.74
                   : effect === 'fireflies'
-                    ? (Math.random() - 0.5) * 0.25
-                    : effect === 'fireworks'
-                      ? 0.25 + depth * 0.55
-                      : (Math.random() - 0.5) * 0.16,
+                    ? (Math.random() - 0.5) * 0.22
+                    : 0.26 + depth * 0.62,
         alpha:
           effect === 'snowfall'
             ? isDark
-              ? 0.34 + depth * 0.56
-              : 0.38 + depth * 0.42
+              ? 0.28 + depth * 0.62
+              : 0.3 + depth * 0.48
             : effect === 'rain'
               ? isDark
-                ? 0.18 + depth * 0.18
-                : 0.15 + depth * 0.16
-              : 0.32 + depth * 0.44,
+                ? 0.14 + depth * 0.22
+                : 0.13 + depth * 0.19
+              : isDark
+                ? 0.3 + depth * 0.58
+                : 0.32 + depth * 0.46,
         phase: Math.random() * Math.PI * 2,
-        speed: 0.008 + Math.random() * 0.022,
+        speed: 0.008 + Math.random() * 0.02,
         rot: Math.random() * Math.PI * 2,
-        vrot: (Math.random() - 0.5) * 0.032,
+        vrot: (Math.random() - 0.5) * 0.028,
         depth,
-        color: baseColor,
-        length: 12 + depth * 15,
+        color: pickPaletteColor(effect, isDark, c1, c2, burstRgbs),
+        length: 10 + depth * 13,
+        isGlint,
       };
     };
 
     for (let i = 0; i < count; i++) particles.push(spawnParticle(true));
 
-    const triggerExplosion = (x: number, y: number, style: SeasonalBurstStyle, intensity = 1) => {
-      const pick = () => burstRgbs[Math.floor(Math.random() * burstRgbs.length)];
+    const depositOnLedge = (ledge: SurfaceLedge, px: number, amount: number) => {
+      const idx = Math.floor((px - ledge.x) / ledge.binWidth);
+      if (idx < 0 || idx >= ledge.bins.length) return;
+      // Smooth Gaussian spread across adjacent bins so drifts stay silky & rounded!
+      const spread = effect === 'rain' ? 1 : 2;
+      for (let k = -spread; k <= spread; k++) {
+        const j = idx + k;
+        if (j < 0 || j >= ledge.bins.length) continue;
+        const w = Math.exp(-(k * k) / (spread === 1 ? 1.0 : 2.1));
+        ledge.bins[j] = Math.min(ledge.maxBins[j], ledge.bins[j] + amount * w);
+      }
+      if (Math.random() > 0.65) {
+        ledge.colorHints[idx] = Math.floor(Math.random() * 3);
+      }
+    };
 
-      flashes.push({
-        x,
-        y,
-        r: (style === 'firework_grand' ? 120 : 88) * intensity,
-        alpha: isDark ? 0.55 : 0.36,
-        color: style === 'frost_shatter' || style === 'rain_ripple' ? '125,211,252' : pick(),
-      });
-
-      if (style === 'rain_ripple') {
-        for (let r = 0; r < 3; r++) {
-          rings.push({
-            x,
-            y,
-            r: 8 + r * 14,
-            maxR: (95 + r * 42) * intensity,
-            alpha: 0.72 - r * 0.18,
-            color: r === 0 ? '2,132,199' : '56,189,248',
-            lineWidth: 2 - r * 0.4,
-          });
-        }
-      } else {
+    const spawnBurst = (
+      x: number,
+      y: number,
+      style: SeasonalBurstStyle,
+      intensity = 1,
+      fromBrush = false,
+    ) => {
+      const num = Math.round(
+        (fromBrush ? 5 : style === 'firework_grand' || style === 'crimson_emerald_salute' ? 54 : 34) *
+          intensity,
+      );
+      if (!fromBrush) {
         rings.push({
           x,
           y,
-          r: 10,
-          maxR: (style === 'firework_grand' ? 150 : 112) * intensity,
-          alpha: 0.78,
-          color: pick(),
-          lineWidth: 2.2,
+          r: 6,
+          maxR: (style === 'rain_ripple' ? 68 : 82) * intensity,
+          alpha: isDark ? 0.42 : 0.34,
+          color:
+            effect === 'snowfall'
+              ? isDark
+                ? '255,255,255'
+                : '148,163,184'
+              : pickPaletteColor(effect, isDark, c1, c2, burstRgbs),
+          lineWidth: 1.25,
         });
-        if (
-          style === 'firework_grand' ||
-          style === 'crimson_emerald_salute' ||
-          style === 'diya_supernova'
-        ) {
-          rings.push({
-            x,
-            y,
-            r: 6,
-            maxR: 96 * intensity,
-            alpha: 0.62,
-            color: '245,158,11',
-            lineWidth: 1.5,
-          });
-        }
       }
 
-      const mainCount = Math.round(
-        (style === 'firework_grand' || style === 'crimson_emerald_salute'
-          ? isCompact
-            ? 56
-            : 92
-          : style === 'diya_supernova' || style === 'holiday_ornament'
-            ? isCompact
-              ? 48
-              : 76
-            : isCompact
-              ? 36
-              : 62) * intensity,
-      );
-
-      for (let i = 0; i < mainCount; i++) {
-        const angle = (Math.PI * 2 * i) / mainCount + (Math.random() - 0.5) * 0.25;
-        const speedBase =
-          style === 'rain_ripple'
-            ? 1.8 + Math.random() * 4.2
-            : style === 'petal_bloom' || style === 'blossom_scatter' || style === 'leaf_swirl'
-              ? 1.6 + Math.random() * 5.2
-              : 2.2 + Math.random() * 6.4;
-        const speed = speedBase * (0.85 + (i % 3) * 0.18) * intensity;
-
-        let kind: BurstPieceKind = 'spark';
-        if (style === 'frost_shatter') {
-          kind = Math.random() > 0.45 ? 'crystal' : 'star';
-        } else if (style === 'petal_bloom' || style === 'blossom_scatter') {
-          kind = Math.random() > 0.3 ? 'petal' : 'star';
-        } else if (style === 'leaf_swirl') {
-          kind = Math.random() > 0.28 ? 'leaf' : 'spark';
-        } else if (style === 'holiday_ornament') {
-          kind = Math.random() > 0.62 ? 'crystal' : Math.random() > 0.45 ? 'star' : 'confetti';
-        } else if (style === 'crescent_starburst' || style === 'aurora_sparkle') {
-          kind = Math.random() > 0.42 ? 'star' : 'spark';
-        } else if (style === 'firework_grand' || style === 'crimson_emerald_salute') {
-          kind = Math.random() > 0.72 ? 'confetti' : Math.random() > 0.5 ? 'star' : 'spark';
+      for (let i = 0; i < num; i++) {
+        const angle = fromBrush
+          ? -Math.PI * 0.85 + Math.random() * Math.PI * 0.7
+          : (Math.PI * 2 * i) / num + (Math.random() - 0.5) * 0.38;
+        const speed = (fromBrush ? 0.9 + Math.random() * 2.4 : 1.2 + Math.random() * 4.4) * intensity;
+        let kind: BurstPieceKind = 'dot';
+        if (effect === 'blossoms' || effect === 'petals') kind = Math.random() > 0.28 ? 'petal' : 'dot';
+        else if (effect === 'leaves') kind = Math.random() > 0.25 ? 'leaf' : 'dot';
+        else if (effect === 'rain') kind = 'droplet';
+        else if (
+          effect === 'crescent_stars' ||
+          effect === 'sparkles' ||
+          effect === 'fireworks'
+        ) {
+          kind = Math.random() > 0.55 ? 'star' : 'spark';
         }
-
-        const rawColor = pick();
-        const color =
-          !isDark && rawColor === '255,255,255'
-            ? style === 'frost_shatter'
-              ? '2,132,199'
-              : '217,119,6'
-            : rawColor;
-
         pieces.push({
           kind,
           x,
           y,
-          vx: Math.cos(angle) * speed,
-          vy: Math.sin(angle) * speed - (style === 'lantern_ember' ? 1.6 : 0.4),
-          alpha: 1,
-          decay:
-            kind === 'petal' || kind === 'leaf' || kind === 'confetti'
-              ? 0.008 + Math.random() * 0.007
-              : 0.012 + Math.random() * 0.011,
+          vx: Math.cos(angle) * speed + (fromBrush ? pointer.vx * 0.14 : 0),
+          vy: Math.sin(angle) * speed - (fromBrush ? 0.55 : isRising ? 1.1 : 0.3),
+          alpha: fromBrush ? 0.86 : 0.96,
+          decay: fromBrush ? 0.014 + Math.random() * 0.014 : 0.011 + Math.random() * 0.012,
           r:
             kind === 'petal' || kind === 'leaf'
-              ? 5 + Math.random() * 5.5
-              : kind === 'crystal'
-                ? 4.5 + Math.random() * 5
-                : kind === 'confetti'
-                  ? 3.2 + Math.random() * 3.5
-                  : kind === 'star'
-                    ? 3.6 + Math.random() * 4.2
-                    : 1.8 + Math.random() * 2.2,
+              ? 3.2 + Math.random() * 3.8
+              : kind === 'star'
+                ? 2.2 + Math.random() * 2.8
+                : 1.0 + Math.random() * 2.1,
           rot: Math.random() * Math.PI * 2,
-          vrot: (Math.random() - 0.5) * 0.16,
-          color,
-          gravity:
-            kind === 'petal' || kind === 'leaf' || kind === 'confetti'
-              ? 0.055
-              : style === 'lantern_ember'
-                ? -0.025
-                : style === 'frost_shatter'
-                  ? 0.045
-                  : 0.085,
-          drag: kind === 'petal' || kind === 'leaf' ? 0.96 : 0.968,
+          vrot: (Math.random() - 0.5) * 0.12,
+          color: pickPaletteColor(effect, isDark, c1, c2, burstRgbs),
+          gravity: isRising && !fromBrush ? -0.022 : kind === 'petal' || kind === 'leaf' ? 0.042 : 0.068,
+          drag: 0.955,
           twinkle: Math.random() * Math.PI * 2,
-          trail: [],
         });
       }
+    };
 
-      if (
-        style === 'firework_grand' ||
-        style === 'crimson_emerald_salute' ||
-        style === 'diya_supernova'
-      ) {
-        const innerCount = isCompact ? 22 : 36;
-        const coreColor = burstRgbs[0] || '245,158,11';
-        for (let k = 0; k < innerCount; k++) {
-          const angle = (Math.PI * 2 * k) / innerCount;
-          const speed = (1.3 + Math.random() * 2.4) * intensity;
-          pieces.push({
-            kind: 'spark',
-            x,
-            y,
-            vx: Math.cos(angle) * speed,
-            vy: Math.sin(angle) * speed,
-            alpha: 1,
-            decay: 0.018 + Math.random() * 0.012,
-            r: 2.2,
-            rot: 0,
-            vrot: 0,
-            color: k % 2 === 0 ? (isDark ? '254,240,138' : '217,119,6') : coreColor,
-            gravity: 0.045,
-            drag: 0.955,
-            twinkle: Math.random() * Math.PI * 2,
-            trail: [],
-          });
-        }
+    const onPointerMove = (e: PointerEvent) => {
+      const nx = e.clientX - canvasRect.left;
+      const ny = e.clientY - canvasRect.top;
+      if (nx < 0 || ny < 0 || nx > width || ny > height) {
+        pointer.active = false;
+        return;
       }
+      pointer.vx = pointer.active ? Math.max(-28, Math.min(28, nx - pointer.x)) : 0;
+      pointer.vy = pointer.active ? Math.max(-28, Math.min(28, ny - pointer.y)) : 0;
+      pointer.x = nx;
+      pointer.y = ny;
+      pointer.active = true;
+      pointer.lastMoveTs = performance.now();
+
+      // Tactile Claude brush: sweeping the cursor across piled snow/petals/beads scatters them!
+      const speed = Math.hypot(pointer.vx, pointer.vy);
+      if (speed > 2.2) {
+        ledges.forEach((ledge) => {
+          if (ny < ledge.y - 22 || ny > ledge.y + 18) return;
+          if (nx < ledge.x - 16 || nx > ledge.x + ledge.w + 16) return;
+          const idx = Math.floor((nx - ledge.x) / ledge.binWidth);
+          let scattered = false;
+          for (let k = -2; k <= 2; k++) {
+            const j = idx + k;
+            if (j < 0 || j >= ledge.bins.length) continue;
+            if (ledge.bins[j] > 1.2) {
+              const take = Math.min(ledge.bins[j], 1.6);
+              ledge.bins[j] -= take;
+              scattered = true;
+            }
+          }
+          if (scattered && pieces.length < 220) {
+            spawnBurst(nx, ledge.y - 2, event.burstStyle, 0.72, true);
+          }
+        });
+      }
+    };
+
+    const onPointerLeave = () => {
+      pointer.active = false;
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[role="dialog"]') || target?.closest('header')) return;
+      const nx = e.clientX - canvasRect.left;
+      const ny = e.clientY - canvasRect.top;
+      if (nx < 0 || ny < 0 || nx > width || ny > height) return;
+
+      // Plant a soft puff on the nearest ledge top edge if clicking right on/near it, plus subtle burst!
+      ledges.forEach((ledge) => {
+        if (Math.abs(ny - ledge.y) < 34 && nx >= ledge.x && nx <= ledge.x + ledge.w) {
+          depositOnLedge(ledge, nx, effect === 'snowfall' ? 3.8 : 2.6);
+        }
+      });
+      spawnBurst(nx, ny, event.burstStyle, 0.65, false);
     };
 
     const onBurstEvent = (ev: Event) => {
@@ -765,28 +988,27 @@ export function SeasonalCanvas({
           ? detail.clientY - rect.top
           : height * (detail.ry ?? 0.34);
       const bStyle = detail.style || event.burstStyle;
-      triggerExplosion(x, y, bStyle, detail.intensity ?? 1);
+      spawnBurst(x, y, bStyle, detail.intensity ?? 1, false);
       playBurstSound(bStyle);
     };
+
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('pointerleave', onPointerLeave, { passive: true });
+    window.addEventListener('pointerdown', onPointerDown, { passive: true });
     window.addEventListener(BURST_EVENT_NAME, onBurstEvent);
 
-    let lastFireworkMs = 0;
+    let lastFireworkMs = performance.now();
     const launchRocket = () => {
-      const startX = width * (0.14 + Math.random() * 0.72);
+      const startX = width * (0.16 + Math.random() * 0.68);
       rockets.push({
         x: startX,
         y: height + 10,
-        vy: -(5.6 + Math.random() * 2.2),
-        targetY: height * (0.14 + Math.random() * 0.3),
-        color: burstRgbs[Math.floor(Math.random() * burstRgbs.length)],
+        vy: -(5.2 + Math.random() * 1.9),
+        targetY: height * (0.16 + Math.random() * 0.24),
+        color: burstRgbs[Math.floor(Math.random() * burstRgbs.length)] || c1,
         trail: [],
       });
     };
-
-    if (effect === 'fireworks') {
-      launchRocket();
-      lastFireworkMs = performance.now();
-    }
 
     let running = true;
     const onVisibility = () => {
@@ -794,216 +1016,432 @@ export function SeasonalCanvas({
     };
     document.addEventListener('visibilitychange', onVisibility);
 
+    // Draw organic accumulated ridge caps on every detected UI ledge
+    const drawLedgeAccumulation = (ledge: SurfaceLedge, time: number) => {
+      const len = ledge.bins.length;
+      if (len < 3) return;
+
+      if (effect === 'rain') {
+        // Shimmering translucent glass water droplets perched delicately on top edges!
+        for (let i = 0; i < len; i++) {
+          const h = ledge.bins[i];
+          if (h < 1.1) continue;
+          const bx = ledge.x + (i + 0.5) * ledge.binWidth;
+          const r = Math.min(3.1, 0.9 + h * 0.55);
+          ctx.save();
+          ctx.fillStyle = `rgba(${ledgePalette.main},${isDark ? 0.52 : 0.48})`;
+          ctx.beginPath();
+          ctx.ellipse(bx, ledge.y - r * 0.35, r * 1.12, r * 0.85, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = `rgba(${ledgePalette.rim},${isDark ? 0.78 : 0.88})`;
+          ctx.beginPath();
+          ctx.arc(bx - r * 0.28, ledge.y - r * 0.6, Math.max(0.45, r * 0.28), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          // Occasionally detach a realistic dripping water bead!
+          if (h > 3.6 && particles.length < count + 24 && Math.random() < 0.004) {
+            ledge.bins[i] *= 0.28;
+            particles.push({
+              x: bx,
+              y: ledge.y + 1,
+              r: 1.5,
+              vx: 0,
+              vy: 2.1,
+              alpha: isDark ? 0.62 : 0.54,
+              phase: 0,
+              speed: 0.02,
+              rot: 0,
+              vrot: 0,
+              depth: 0.9,
+              color: ledgePalette.main,
+              length: 7,
+              isDrip: true,
+            });
+          }
+        }
+        return;
+      }
+
+      if (effect === 'blossoms' || effect === 'petals' || effect === 'leaves') {
+        // Soft layered micro-petal / autumn-leaf clusters resting along UI edges
+        for (let i = 0; i < len; i++) {
+          const h = ledge.bins[i];
+          if (h < 1.0) continue;
+          const bx = ledge.x + (i + 0.5) * ledge.binWidth;
+          const rw = Math.min(6.4, 2.2 + h * 0.72);
+          const rh = Math.min(3.5, 1.3 + h * 0.38);
+          const col =
+            ledge.colorHints[i] === 0
+              ? ledgePalette.main
+              : ledge.colorHints[i] === 1
+                ? ledgePalette.rim
+                : ledgePalette.shadow;
+          const angle = Math.sin(i * 1.9 + ledge.w) * 0.35;
+          ctx.save();
+          ctx.translate(bx, ledge.y - rh * 0.38);
+          ctx.rotate(angle);
+          ctx.fillStyle = `rgba(${col},${isDark ? 0.8 : 0.72})`;
+          ctx.beginPath();
+          if (effect === 'leaves') {
+            ctx.moveTo(-rw, 0);
+            ctx.quadraticCurveTo(0, -rh * 1.55, rw, 0);
+            ctx.quadraticCurveTo(0, rh * 1.1, -rw, 0);
+          } else {
+            ctx.ellipse(0, 0, rw, rh, 0, 0, Math.PI * 2);
+          }
+          ctx.fill();
+          ctx.restore();
+        }
+        return;
+      }
+
+      if (effect === 'snowfall') {
+        // Signature Claude-style smooth matte powdery snow drift!
+        let hasSnow = false;
+        for (let i = 0; i < len; i++) {
+          if (ledge.bins[i] > 0.35) {
+            hasSnow = true;
+            break;
+          }
+        }
+        if (!hasSnow) return;
+
+        ctx.save();
+        ctx.beginPath();
+        const base = ledge.y + 0.5;
+        ctx.moveTo(ledge.x, base);
+        for (let i = 0; i < len; i++) {
+          const px = ledge.x + (i + 0.5) * ledge.binWidth;
+          const py = base - ledge.bins[i];
+          if (i === 0) {
+            ctx.lineTo(ledge.x, py + ledge.bins[0] * 0.55);
+            ctx.quadraticCurveTo(px - ledge.binWidth * 0.2, py, px, py);
+          } else {
+            const prevX = ledge.x + (i - 0.5) * ledge.binWidth;
+            const prevY = base - ledge.bins[i - 1];
+            const midX = (prevX + px) * 0.5;
+            const midY = (prevY + py) * 0.5;
+            ctx.quadraticCurveTo(prevX, prevY, midX, midY);
+          }
+        }
+        const lastX = ledge.x + (len - 0.5) * ledge.binWidth;
+        const lastY = base - ledge.bins[len - 1];
+        ctx.quadraticCurveTo(lastX, lastY, ledge.x + ledge.w, base);
+        ctx.closePath();
+
+        // Subtle powdery gradient (crisp white crown + soft cool underside)
+        const grad = ctx.createLinearGradient(0, base - 10, 0, base + 1);
+        if (isDark) {
+          grad.addColorStop(0, 'rgba(255,255,255,0.92)');
+          grad.addColorStop(0.65, 'rgba(241,245,249,0.82)');
+          grad.addColorStop(1, 'rgba(203,213,225,0.5)');
+        } else {
+          grad.addColorStop(0, 'rgba(255,255,255,0.96)');
+          grad.addColorStop(0.62, 'rgba(241,245,249,0.9)');
+          grad.addColorStop(1, 'rgba(148,163,184,0.42)');
+        }
+        ctx.fillStyle = grad;
+        ctx.fill();
+
+        // Delicate rim highlight so mounds look tangible on light themes too
+        ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.42)' : 'rgba(148,163,184,0.34)';
+        ctx.lineWidth = 0.7;
+        ctx.stroke();
+        ctx.restore();
+        return;
+      }
+
+      // Luminous festive frost / starlight / ember dust rim (Eid, Diwali, New Year, Lanterns, Fireflies, Sparkles)
+      let hasDust = false;
+      for (let i = 0; i < len; i++) {
+        if (ledge.bins[i] > 0.4) {
+          hasDust = true;
+          break;
+        }
+      }
+      if (!hasDust) return;
+
+      ctx.save();
+      ctx.beginPath();
+      const base = ledge.y + 0.4;
+      ctx.moveTo(ledge.x, base);
+      for (let i = 0; i < len; i++) {
+        const px = ledge.x + (i + 0.5) * ledge.binWidth;
+        const py = base - ledge.bins[i];
+        if (i === 0) ctx.lineTo(px, py);
+        else {
+          const prevX = ledge.x + (i - 0.5) * ledge.binWidth;
+          const prevY = base - ledge.bins[i - 1];
+          ctx.quadraticCurveTo(prevX, prevY, (prevX + px) * 0.5, (prevY + py) * 0.5);
+        }
+      }
+      ctx.lineTo(ledge.x + ledge.w, base);
+      ctx.closePath();
+
+      const glowGrad = ctx.createLinearGradient(0, base - 6, 0, base + 1);
+      glowGrad.addColorStop(0, `rgba(${ledgePalette.rim},${isDark ? 0.62 : 0.48})`);
+      glowGrad.addColorStop(0.55, `rgba(${ledgePalette.main},${isDark ? 0.42 : 0.34})`);
+      glowGrad.addColorStop(1, `rgba(${ledgePalette.shadow},0)`);
+      ctx.fillStyle = glowGrad;
+      ctx.fill();
+
+      // Delicate twinkling micro-beads perched along the rim
+      for (let i = 0; i < len; i += 2) {
+        const h = ledge.bins[i];
+        if (h < 1.2) continue;
+        const bx = ledge.x + (i + 0.5) * ledge.binWidth;
+        const shimmer = 0.42 + Math.abs(Math.sin(time * 2.1 + i * 0.7)) * 0.58;
+        ctx.fillStyle = `rgba(${ledgePalette.rim},${(isDark ? 0.78 : 0.64) * shimmer})`;
+        ctx.beginPath();
+        ctx.arc(bx, base - h * 0.78, Math.min(1.65, 0.75 + h * 0.14), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    };
+
     let time = 0;
     const frame = (ts: number) => {
       rafId = window.requestAnimationFrame(frame);
       if (!running) return;
       time += 0.016;
 
+      // Decay pointer velocity smoothly
+      pointer.vx *= 0.88;
+      pointer.vy *= 0.88;
+      if (pointer.active && ts - pointer.lastMoveTs > 1200) pointer.active = false;
+
       ctx.clearRect(0, 0, width, height);
 
+      // Subtle minimalist crescent watermark for crescent_stars events (Eid / Ramadan)
       if (effect === 'crescent_stars') {
-        const cx = width - (isCompact ? 56 : 108);
-        const cy = isCompact ? 96 : 122;
-        const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, isCompact ? 86 : 132);
-        grad.addColorStop(0, isDark ? `rgba(${c1},0.25)` : `rgba(${c1},0.18)`);
+        const cx = width - (isCompact ? 48 : 96);
+        const cy = isCompact ? 88 : 108;
+        const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, isCompact ? 68 : 104);
+        grad.addColorStop(0, isDark ? `rgba(${c1},0.16)` : `rgba(${c1},0.12)`);
         grad.addColorStop(1, `rgba(${c1},0)`);
         ctx.fillStyle = grad;
         ctx.beginPath();
-        ctx.arc(cx, cy, isCompact ? 86 : 132, 0, Math.PI * 2);
+        ctx.arc(cx, cy, isCompact ? 68 : 104, 0, Math.PI * 2);
         ctx.fill();
 
         ctx.save();
         ctx.translate(cx, cy);
         ctx.beginPath();
-        ctx.arc(0, 0, isCompact ? 20 : 26, 0, Math.PI * 2);
-        ctx.fillStyle = isDark ? `rgba(${c1},0.84)` : `rgba(${c1},0.65)`;
+        ctx.arc(0, 0, isCompact ? 15 : 20, 0, Math.PI * 2);
+        ctx.fillStyle = isDark ? `rgba(253,230,138,0.62)` : `rgba(${c1},0.48)`;
         ctx.fill();
         ctx.globalCompositeOperation = 'destination-out';
         ctx.beginPath();
-        ctx.arc(isCompact ? 8 : 10, isCompact ? -5 : -6, isCompact ? 17 : 22, 0, Math.PI * 2);
+        ctx.arc(isCompact ? 6 : 8, isCompact ? -4 : -5, isCompact ? 13 : 17, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }
 
-      for (let i = 0; i < particles.length; i++) {
+      // Update & draw ambient atmospheric particles
+      for (let i = particles.length - 1; i >= 0; i--) {
         const p = particles[i];
         p.phase += p.speed;
         p.rot += p.vrot;
 
-        if (effect === 'snowfall') {
-          p.x += p.vx + Math.sin(time * 1.15 + p.phase) * (0.28 + p.depth * 0.45);
+        // Soft cursor breeze wake (parts flakes gently around cursor just like real wind!)
+        if (pointer.active && !p.isDrip) {
+          const dx = p.x - pointer.x;
+          const dy = p.y - pointer.y;
+          const distSq = dx * dx + dy * dy;
+          const radius = 64;
+          if (distSq < radius * radius && distSq > 1) {
+            const dist = Math.sqrt(distSq);
+            const force = (1 - dist / radius) * 0.45 * (0.45 + p.depth * 0.55);
+            p.x += (dx / dist) * force + pointer.vx * 0.03 * (1 - dist / radius);
+            p.y += (dy / dist) * force * 0.5;
+          }
+        }
+
+        const prevY = p.y;
+
+        if (p.isDrip) {
+          p.vy += 0.24;
           p.y += p.vy;
           if (p.y > height + 16) {
+            particles.splice(i, 1);
+            continue;
+          }
+          ctx.fillStyle = `rgba(${p.color},${p.alpha})`;
+          ctx.beginPath();
+          ctx.ellipse(p.x, p.y, 1.15, 2.8, 0, 0, Math.PI * 2);
+          ctx.fill();
+          continue;
+        }
+
+        if (effect === 'rain') {
+          p.x += p.vx;
+          p.y += p.vy;
+        } else if (effect === 'snowfall') {
+          p.x += p.vx + Math.sin(time * 0.95 + p.phase) * (0.16 + p.depth * 0.34);
+          p.y += p.vy;
+        } else if (effect === 'petals' || effect === 'blossoms' || effect === 'leaves') {
+          p.x += p.vx + Math.sin(time * 1.25 + p.phase) * 0.46;
+          p.y += p.vy;
+        } else if (isRising) {
+          p.x += Math.sin(time * 0.85 + p.phase) * 0.32;
+          p.y += p.vy;
+        } else if (effect === 'fireflies') {
+          p.x += p.vx + Math.sin(time * 0.72 + p.phase) * 0.34;
+          p.y += p.vy + Math.cos(time * 0.64 + p.phase) * 0.26;
+        } else {
+          p.x += p.vx + Math.sin(time * 0.9 + p.phase) * 0.2;
+          p.y += p.vy;
+        }
+
+        // Physical collision / gentle landing onto UI ledge top edges!
+        let landed = false;
+        if (!isRising && effect !== 'fireflies' && p.y > 54) {
+          for (const ledge of ledges.values()) {
+            if (p.x >= ledge.x && p.x <= ledge.x + ledge.w) {
+              if (prevY <= ledge.y + 2 && p.y >= ledge.y - 1) {
+                const chance =
+                  effect === 'snowfall' ? 0.58 : effect === 'rain' ? 0.24 : 0.42;
+                if (Math.random() < chance) {
+                  depositOnLedge(
+                    ledge,
+                    p.x,
+                    effect === 'snowfall' ? 0.65 + p.depth * 0.55 : effect === 'rain' ? 0.55 : 0.75,
+                  );
+                  landed = true;
+                  break;
+                }
+              }
+            }
+          }
+        } else if (isRising && Math.random() < 0.004) {
+          // Rising embers gently warm ledge tops as they pass
+          for (const ledge of ledges.values()) {
+            if (p.x >= ledge.x && p.x <= ledge.x + ledge.w && Math.abs(p.y - ledge.y) < 8) {
+              depositOnLedge(ledge, p.x, 0.42);
+              break;
+            }
+          }
+        }
+
+        if (landed || p.y > height + 20 || p.y < -30 || p.x < -28 || p.x > width + 28) {
+          if (effect === 'fireflies') {
+            if (p.x < -12) p.x = width + 12;
+            if (p.x > width + 12) p.x = -12;
+            if (p.y < -12) p.y = height + 12;
+            if (p.y > height + 12) p.y = -12;
+          } else {
             particles[i] = spawnParticle(false);
             continue;
           }
-          if (p.x < -16) p.x = width + 16;
-          if (p.x > width + 16) p.x = -16;
+        }
 
-          ctx.save();
-          ctx.translate(p.x, p.y);
-          ctx.rotate(p.rot);
-          if (p.depth > 0.7 && p.r > 2.9) {
-            ctx.strokeStyle = `rgba(${p.color},${Math.min(1, p.alpha * 1.05)})`;
-            ctx.lineWidth = 1.08;
-            drawCrystalFlake(ctx, p.r * 1.65);
-          } else {
-            const g = ctx.createRadialGradient(0, 0, 0, 0, 0, p.r * 1.45);
+        // Draw crisp, calm, Claude-level micro-particles!
+        if (effect === 'snowfall') {
+          if (p.depth > 0.78) {
+            const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 1.45);
             g.addColorStop(0, `rgba(${p.color},${p.alpha})`);
-            g.addColorStop(0.55, `rgba(${p.color},${p.alpha * 0.55})`);
+            g.addColorStop(0.55, `rgba(${p.color},${p.alpha * 0.52})`);
             g.addColorStop(1, `rgba(${p.color},0)`);
             ctx.fillStyle = g;
             ctx.beginPath();
-            ctx.arc(0, 0, p.r * 1.45, 0, Math.PI * 2);
+            ctx.arc(p.x, p.y, p.r * 1.45, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.fillStyle = `rgba(${p.color},${p.alpha})`;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
             ctx.fill();
           }
-          ctx.restore();
         } else if (effect === 'rain') {
-          p.x += p.vx;
-          p.y += p.vy;
-          if (p.y > height + 20 || p.x < -20) {
-            particles[i] = spawnParticle(false);
-            continue;
-          }
-          ctx.strokeStyle = `rgba(${isDark ? '186,230,253' : '56,112,172'},${p.alpha})`;
-          ctx.lineWidth = 0.85 + p.depth * 0.5;
+          ctx.strokeStyle = `rgba(${p.color},${p.alpha})`;
+          ctx.lineWidth = 0.65 + p.depth * 0.5;
           ctx.beginPath();
           ctx.moveTo(p.x, p.y);
-          ctx.lineTo(p.x - p.vx * 1.5, p.y - p.length);
+          ctx.lineTo(p.x - p.vx * 1.45, p.y - p.length);
           ctx.stroke();
         } else if (effect === 'petals' || effect === 'blossoms' || effect === 'leaves') {
-          p.x += p.vx + Math.sin(time * 1.4 + p.phase) * 0.58;
-          p.y += p.vy;
-          if (p.y > height + 24 || p.x > width + 30) {
-            particles[i] = spawnParticle(false);
-            continue;
-          }
           ctx.save();
           ctx.translate(p.x, p.y);
           ctx.rotate(p.rot);
-          ctx.scale(1, 0.55 + Math.abs(Math.sin(p.phase)) * 0.45);
-          ctx.fillStyle = `rgba(${p.color},${p.alpha * (isDark ? 0.86 : 0.74)})`;
+          ctx.scale(1, 0.45 + Math.abs(Math.sin(p.phase)) * 0.55);
+          ctx.fillStyle = `rgba(${p.color},${p.alpha})`;
           ctx.beginPath();
           if (effect === 'leaves') {
-            ctx.moveTo(0, -p.r * 1.3);
-            ctx.quadraticCurveTo(p.r, -p.r * 0.2, 0, p.r * 1.3);
-            ctx.quadraticCurveTo(-p.r, -p.r * 0.2, 0, -p.r * 1.3);
+            ctx.moveTo(0, -p.r * 1.25);
+            ctx.quadraticCurveTo(p.r * 0.85, -p.r * 0.1, 0, p.r * 1.25);
+            ctx.quadraticCurveTo(-p.r * 0.85, -p.r * 0.1, 0, -p.r * 1.25);
           } else {
             ctx.ellipse(0, 0, p.r, p.r * 0.58, 0, 0, Math.PI * 2);
           }
           ctx.fill();
           ctx.restore();
-        } else if (effect === 'lanterns' || effect === 'diyas') {
-          p.x += Math.sin(time * 0.9 + p.phase) * 0.35;
-          p.y += p.vy;
-          if (p.y < -36) {
-            particles[i] = spawnParticle(false);
-            continue;
-          }
-          const pulse = 0.78 + Math.sin(time * 3.2 + p.phase) * 0.22;
-          const auraR = p.r * (effect === 'diyas' ? 3.2 : 3.6);
-          const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, auraR);
-          g.addColorStop(0, `rgba(255,247,205,${p.alpha * pulse})`);
-          g.addColorStop(0.35, `rgba(${p.color},${p.alpha * 0.55 * pulse})`);
+        } else if (isRising) {
+          const pulse = 0.72 + Math.sin(time * 2.8 + p.phase) * 0.28;
+          const haloR = p.r * 3.1;
+          const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, haloR);
+          g.addColorStop(0, `rgba(255,248,214,${p.alpha * pulse})`);
+          g.addColorStop(0.4, `rgba(${p.color},${p.alpha * 0.45 * pulse})`);
           g.addColorStop(1, `rgba(${p.color},0)`);
           ctx.fillStyle = g;
           ctx.beginPath();
-          ctx.arc(p.x, p.y, auraR, 0, Math.PI * 2);
+          ctx.arc(p.x, p.y, haloR, 0, Math.PI * 2);
           ctx.fill();
-
-          if (effect === 'lanterns') {
-            ctx.fillStyle = `rgba(${p.color},${p.alpha * 0.88})`;
-            ctx.beginPath();
-            ctx.roundRect(p.x - p.r * 0.55, p.y - p.r * 0.7, p.r * 1.1, p.r * 1.4, 3);
-            ctx.fill();
-          } else {
-            ctx.fillStyle = `rgba(255,251,235,${Math.min(1, p.alpha * 1.1 * pulse)})`;
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, Math.max(1.8, p.r * 0.32), 0, Math.PI * 2);
-            ctx.fill();
-          }
         } else {
-          if (effect === 'fireworks') {
-            p.x += Math.sin(time + p.phase) * 0.32;
-            p.y += p.vy;
-            if (p.y > height + 10) particles[i] = spawnParticle(false);
+          const twinkle = 0.4 + Math.abs(Math.sin(time * 1.85 + p.phase)) * 0.6;
+          if (p.isGlint) {
+            ctx.save();
+            ctx.translate(p.x, p.y);
+            ctx.fillStyle = `rgba(${p.color},${p.alpha * twinkle})`;
+            drawMicroStar(ctx, p.r * 1.55);
+            ctx.restore();
           } else {
-            p.x += p.vx + Math.sin(time * 0.7 + p.phase) * 0.25;
-            p.y += p.vy + Math.cos(time * 0.6 + p.phase) * 0.18;
-            if (p.x < -10) p.x = width + 10;
-            if (p.x > width + 10) p.x = -10;
-            if (p.y < -10) p.y = height + 10;
-            if (p.y > height + 10) p.y = -10;
+            const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 2.4);
+            g.addColorStop(0, `rgba(${p.color},${p.alpha * twinkle})`);
+            g.addColorStop(1, `rgba(${p.color},0)`);
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.r * 2.4, 0, Math.PI * 2);
+            ctx.fill();
           }
-
-          const twinkle = 0.35 + Math.abs(Math.sin(time * 1.9 + p.phase)) * 0.65;
-          const drawColor =
-            effect === 'fireworks'
-              ? isDark
-                ? '255,255,255'
-                : '116,166,216'
-              : p.color;
-          const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 2.8);
-          g.addColorStop(0, `rgba(${drawColor},${p.alpha * twinkle})`);
-          g.addColorStop(1, `rgba(${drawColor},0)`);
-          ctx.fillStyle = g;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, p.r * 2.8, 0, Math.PI * 2);
-          ctx.fill();
         }
       }
 
+      // Render calm, refined surface drifts on top of UI ledges
+      ledges.forEach((ledge) => drawLedgeAccumulation(ledge, time));
+
+      // Gentle occasional distant rockets for fireworks events
       if (effect === 'fireworks') {
-        if (ts - lastFireworkMs > (isCompact ? 2200 : 1650) + Math.random() * 1200) {
+        if (ts - lastFireworkMs > (isCompact ? 3400 : 2800) + Math.random() * 1400) {
           launchRocket();
           lastFireworkMs = ts;
         }
         for (let i = rockets.length - 1; i >= 0; i--) {
           const r = rockets[i];
           r.trail.push({ x: r.x, y: r.y });
-          if (r.trail.length > 9) r.trail.shift();
+          if (r.trail.length > 8) r.trail.shift();
           r.y += r.vy;
-          r.vy += 0.045;
-
-          ctx.strokeStyle = `rgba(${r.color},${isDark ? 0.62 : 0.48})`;
-          ctx.lineWidth = 1.8;
+          r.vy += 0.042;
+          ctx.strokeStyle = `rgba(${r.color},${isDark ? 0.36 : 0.28})`;
+          ctx.lineWidth = 1.25;
           ctx.beginPath();
           r.trail.forEach((pt, idx) => {
             if (idx === 0) ctx.moveTo(pt.x, pt.y);
             else ctx.lineTo(pt.x, pt.y);
           });
           ctx.stroke();
-
           if (r.y <= r.targetY || r.vy >= -0.6) {
-            triggerExplosion(r.x, r.y, event.burstStyle, 0.72);
+            spawnBurst(r.x, r.y, event.burstStyle, 0.72, false);
             rockets.splice(i, 1);
           }
         }
       }
 
-      for (let i = flashes.length - 1; i >= 0; i--) {
-        const f = flashes[i];
-        f.alpha -= 0.032;
-        f.r += 3.2;
-        if (f.alpha <= 0.01) {
-          flashes.splice(i, 1);
-          continue;
-        }
-        const fg = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r);
-        fg.addColorStop(0, `rgba(255,255,255,${f.alpha * 0.9})`);
-        fg.addColorStop(0.35, `rgba(${f.color},${f.alpha * 0.6})`);
-        fg.addColorStop(1, `rgba(${f.color},0)`);
-        ctx.fillStyle = fg;
-        ctx.beginPath();
-        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
+      // Update & draw subtle click/burst ripple rings
       for (let i = rings.length - 1; i >= 0; i--) {
         const rg = rings[i];
-        rg.r += (rg.maxR - rg.r) * 0.095 + 1.1;
-        rg.alpha -= 0.019;
+        rg.r += (rg.maxR - rg.r) * 0.08 + 0.9;
+        rg.alpha -= 0.018;
         if (rg.alpha <= 0.01 || rg.r >= rg.maxR) {
           rings.splice(i, 1);
           continue;
@@ -1015,74 +1453,48 @@ export function SeasonalCanvas({
         ctx.stroke();
       }
 
+      // Update & draw brushed/popped burst particles
       for (let i = pieces.length - 1; i >= 0; i--) {
         const b = pieces[i];
-        b.trail.push({ x: b.x, y: b.y });
-        if (b.trail.length > 7) b.trail.shift();
-
         b.vx *= b.drag;
         b.vy = b.vy * b.drag + b.gravity;
         b.x += b.vx;
         b.y += b.vy;
         b.rot += b.vrot;
-        b.twinkle += 0.28;
+        b.twinkle += 0.24;
         b.alpha -= b.decay;
-
         if (b.alpha <= 0.015) {
           pieces.splice(i, 1);
           continue;
         }
-
-        const flicker = 0.72 + Math.sin(b.twinkle) * 0.28;
-        const a = Math.min(1, b.alpha * flicker);
-
-        if (b.kind === 'spark' && b.trail.length > 1) {
-          ctx.strokeStyle = `rgba(${b.color},${a * 0.75})`;
-          ctx.lineWidth = Math.max(1, b.r * 0.9);
-          ctx.lineCap = 'round';
-          ctx.beginPath();
-          b.trail.forEach((pt, idx) => {
-            if (idx === 0) ctx.moveTo(pt.x, pt.y);
-            else ctx.lineTo(pt.x, pt.y);
-          });
-          ctx.stroke();
-        }
-
+        const a = Math.min(1, b.alpha * (0.76 + Math.sin(b.twinkle) * 0.24));
         ctx.save();
         ctx.translate(b.x, b.y);
         ctx.rotate(b.rot);
-
-        if (b.kind === 'crystal') {
-          ctx.strokeStyle = `rgba(${b.color},${a})`;
-          ctx.lineWidth = 1.25;
-          drawCrystalFlake(ctx, b.r * 1.4);
-        } else if (b.kind === 'star') {
+        if (b.kind === 'petal') {
           ctx.fillStyle = `rgba(${b.color},${a})`;
-          drawFourPointStar(ctx, b.r * 1.35);
-        } else if (b.kind === 'petal') {
-          ctx.fillStyle = `rgba(${b.color},${a})`;
-          ctx.scale(1, 0.5 + Math.abs(Math.sin(b.twinkle * 0.35)) * 0.5);
           ctx.beginPath();
-          ctx.ellipse(0, 0, b.r, b.r * 0.58, 0, 0, Math.PI * 2);
+          ctx.ellipse(0, 0, b.r, b.r * 0.56, 0, 0, Math.PI * 2);
           ctx.fill();
         } else if (b.kind === 'leaf') {
           ctx.fillStyle = `rgba(${b.color},${a})`;
           ctx.beginPath();
-          ctx.moveTo(0, -b.r * 1.25);
-          ctx.quadraticCurveTo(b.r, -b.r * 0.15, 0, b.r * 1.25);
-          ctx.quadraticCurveTo(-b.r, -b.r * 0.15, 0, -b.r * 1.25);
+          ctx.moveTo(0, -b.r * 1.2);
+          ctx.quadraticCurveTo(b.r * 0.85, 0, 0, b.r * 1.2);
+          ctx.quadraticCurveTo(-b.r * 0.85, 0, 0, -b.r * 1.2);
           ctx.fill();
-        } else if (b.kind === 'confetti') {
+        } else if (b.kind === 'star') {
           ctx.fillStyle = `rgba(${b.color},${a})`;
-          ctx.fillRect(-b.r, -b.r * 0.45, b.r * 2, b.r * 0.9);
-        } else {
-          const sg = ctx.createRadialGradient(0, 0, 0, 0, 0, b.r * 2.5);
-          sg.addColorStop(0, `rgba(255,255,255,${a})`);
-          sg.addColorStop(0.35, `rgba(${b.color},${a * 0.9})`);
-          sg.addColorStop(1, `rgba(${b.color},0)`);
-          ctx.fillStyle = sg;
+          drawMicroStar(ctx, b.r * 1.3);
+        } else if (b.kind === 'droplet') {
+          ctx.fillStyle = `rgba(${b.color},${a * 0.8})`;
           ctx.beginPath();
-          ctx.arc(0, 0, b.r * 2.5, 0, Math.PI * 2);
+          ctx.ellipse(0, 0, b.r * 0.65, b.r * 1.2, 0, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.fillStyle = `rgba(${b.color},${a})`;
+          ctx.beginPath();
+          ctx.arc(0, 0, b.r, 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.restore();
@@ -1093,7 +1505,12 @@ export function SeasonalCanvas({
 
     return () => {
       window.cancelAnimationFrame(rafId);
+      window.clearInterval(scanTimer);
       ro.disconnect();
+      parent.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerleave', onPointerLeave);
+      window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener(BURST_EVENT_NAME, onBurstEvent);
       document.removeEventListener('visibilitychange', onVisibility);
     };
@@ -1105,7 +1522,7 @@ export function SeasonalCanvas({
     <canvas
       ref={canvasRef}
       aria-hidden="true"
-      className="absolute inset-0 z-10 pointer-events-none select-none"
+      className="absolute inset-0 z-[14] pointer-events-none select-none"
     />
   );
 }
@@ -1121,27 +1538,27 @@ export function SeasonalCanvas({
 const LUXURY_FONT_STYLES = [
   {
     fontFamily: "'Great Vibes', cursive",
-    sizeClass: 'text-[26px] sm:text-[31px]',
+    sizeClass: 'text-[20px] sm:text-[24px]',
     weight: 400,
     tracking: 'tracking-wide',
   },
   {
     fontFamily: "'Cinzel', serif",
-    sizeClass: 'text-[12.5px] sm:text-[14.5px]',
-    weight: 600,
-    tracking: 'tracking-[0.2em] uppercase',
+    sizeClass: 'text-[11px] sm:text-[12px]',
+    weight: 500,
+    tracking: 'tracking-[0.22em] uppercase',
   },
   {
     fontFamily: "'Playfair Display', serif",
-    sizeClass: 'text-[17px] sm:text-[20px] italic',
-    weight: 600,
+    sizeClass: 'text-[14px] sm:text-[16px] italic',
+    weight: 500,
     tracking: 'tracking-tight',
   },
   {
     fontFamily: "'Space Grotesk', sans-serif",
-    sizeClass: 'text-[13px] sm:text-[15px]',
-    weight: 700,
-    tracking: 'tracking-[0.14em] uppercase',
+    sizeClass: 'text-[11px] sm:text-[12.5px]',
+    weight: 600,
+    tracking: 'tracking-[0.16em] uppercase',
   },
 ];
 
@@ -1186,28 +1603,21 @@ export function FallingEventPhrases({
     return () => ro.disconnect();
   }, [enabled, dimmed]);
 
-  // Balanced, strictly non-overlapping lane centers computed from ACTUAL container width
   const laneConfigs = useMemo(() => {
     const w = size.w;
-    if (w >= 1120) {
-      // Wide workspace: calm editorial framing strictly in left & right open sky + upper-left/right corners
-      // Wait: 2 clean outer sky lanes GUARANTEES 0 overlap with the centered hero/composer AND 0 clipping!
+    if (w >= 1260) {
       return [
-        { laneId: 0, centerPx: Math.round(w * 0.125), maxWidthPx: Math.max(150, Math.min(230, Math.round(w * 0.21))), startDelayMs: 0 },
-        { laneId: 1, centerPx: Math.round(w * 0.875), maxWidthPx: Math.max(150, Math.min(230, Math.round(w * 0.21))), startDelayMs: 3600 },
+        { laneId: 0, centerPx: Math.round(w * 0.085), maxWidthPx: Math.max(130, Math.min(185, Math.round(w * 0.14))), startDelayMs: 0 },
+        { laneId: 1, centerPx: Math.round(w * 0.915), maxWidthPx: Math.max(130, Math.min(185, Math.round(w * 0.14))), startDelayMs: 4200 },
       ];
     }
-    if (w >= 760) {
-      // Medium desktop / tablet landscape: 2 crisp wing lanes well inside edges
+    if (w >= 960) {
       return [
-        { laneId: 0, centerPx: Math.round(w * 0.15), maxWidthPx: Math.max(140, Math.min(200, Math.round(w * 0.24))), startDelayMs: 0 },
-        { laneId: 1, centerPx: Math.round(w * 0.85), maxWidthPx: Math.max(140, Math.min(200, Math.round(w * 0.24))), startDelayMs: 3800 },
+        { laneId: 0, centerPx: Math.round(w * 0.09), maxWidthPx: 145, startDelayMs: 0 },
+        { laneId: 1, centerPx: Math.round(w * 0.91), maxWidthPx: 145, startDelayMs: 4200 },
       ];
     }
-    // Compact / mobile: single serene centered top-to-bottom lane (or left-right alternating) — never clipped!
-    return [
-      { laneId: 0, centerPx: Math.round(w * 0.5), maxWidthPx: Math.max(180, Math.round(w - 48)), startDelayMs: 200 },
-    ];
+    return [];
   }, [size.w]);
 
   const [slots, setSlots] = useState<LaneSlot[]>([]);
@@ -1221,9 +1631,9 @@ export function FallingEventPhrases({
         fontIdx: (laneId + step) % LUXURY_FONT_STYLES.length,
         colorIdx: (laneId * 3 + step) % Math.max(1, event.burstPalette.length),
         generation: step,
-        durationSec: 15.5 + ((laneId * 2.3 + step * 1.9) % 4.5),
-        swayPx: (laneId % 2 === 0 ? 1 : -1) * (10 + ((step * 3) % 8)),
-        tiltDeg: (laneId % 2 === 0 ? -1 : 1) * (1.5 + (step % 3)),
+        durationSec: 18 + ((laneId * 2.1 + step * 1.7) % 5),
+        swayPx: (laneId % 2 === 0 ? 1 : -1) * (8 + ((step * 3) % 6)),
+        tiltDeg: (laneId % 2 === 0 ? -1 : 1) * (1 + (step % 2)),
         hidden: false,
       };
     },
@@ -1297,7 +1707,7 @@ export function FallingEventPhrases({
   return (
     <div
       ref={containerRef}
-      className="absolute inset-0 z-[15] pointer-events-none overflow-hidden select-none"
+      className="absolute inset-0 z-[8] pointer-events-none overflow-hidden select-none"
       aria-hidden="false"
     >
       <style>{`
@@ -1307,14 +1717,14 @@ export function FallingEventPhrases({
             opacity: 0;
           }
           10% {
-            opacity: var(--max-op, 0.92);
+            opacity: var(--max-op, 0.65);
           }
           50% {
-            transform: translate3d(calc(-50% + var(--sway, 12px)), calc(var(--travel, 700px) * 0.5), 0) rotate(calc(var(--tilt, 0deg) * -0.7));
-            opacity: var(--max-op, 0.92);
+            transform: translate3d(calc(-50% + var(--sway, 10px)), calc(var(--travel, 700px) * 0.5), 0) rotate(calc(var(--tilt, 0deg) * -0.6));
+            opacity: var(--max-op, 0.65);
           }
           86% {
-            opacity: var(--max-op, 0.92);
+            opacity: var(--max-op, 0.65);
           }
           100% {
             transform: translate3d(-50%, var(--travel, 700px), 0) rotate(var(--tilt, 0deg));
@@ -1367,14 +1777,14 @@ export function FallingEventPhrases({
               fontWeight: fontStyle.weight,
               color: textColor,
               textShadow: isDark
-                ? `0 0 20px ${textColor}70, 0 2px 10px rgba(0,0,0,0.42)`
-                : `0 2px 12px ${textColor}24, 0 1px 0 rgba(255,255,255,0.92)`,
+                ? '0 1px 6px rgba(0,0,0,0.28)'
+                : '0 1px 0 rgba(255,255,255,0.72)',
               ['--sway' as string]: `${slot.swayPx}px`,
               ['--tilt' as string]: `${slot.tiltDeg}deg`,
               ['--travel' as string]: `${travelPx}px`,
-              ['--max-op' as string]: isDark ? '0.94' : '0.9',
+              ['--max-op' as string]: isDark ? '0.44' : '0.38',
             }}
-            className={`clavion-elegant-phrase absolute pointer-events-auto cursor-pointer text-center leading-tight px-3 py-1.5 rounded-2xl transition-[filter,transform] duration-150 hover:brightness-110 active:scale-95 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${fontStyle.sizeClass} ${fontStyle.tracking}`}
+            className={`clavion-elegant-phrase absolute pointer-events-auto cursor-pointer text-center leading-tight px-2.5 py-1 rounded-2xl transition-[opacity,transform] duration-200 hover:opacity-95 active:scale-95 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${fontStyle.sizeClass} ${fontStyle.tracking}`}
           >
             {text}
           </button>

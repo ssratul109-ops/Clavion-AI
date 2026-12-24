@@ -48,10 +48,38 @@ import { enrichCitationsFromCache, getCitationHost } from '../lib/citationCache'
 import { extractLiveDocFromMessage, stripStreamingMarkers } from '../lib/liveDocUtils';
 import { formatNotebookMathMarkdown } from '../lib/mathNotebookFormatter';
 import { getAdaptiveCommandColor, hexToSoftTint, tokenizeMessageForHighlight } from '../lib/commandRegistry';
+import type { IntelligentUIKind } from './IntelligentUIWidget';
 
 const LazyMarkdownRenderer = lazy(() =>
   import('./MarkdownRenderer').then((mod) => ({ default: mod.MarkdownRenderer })),
 );
+const LazyIntelligentUIWidget = lazy(() =>
+  import('./IntelligentUIWidget').then((mod) => ({ default: mod.IntelligentUIWidget })),
+);
+
+function detectPromptWidget(prompt: string): IntelligentUIKind | null {
+  const q = prompt.toLowerCase();
+  if (!q.trim()) return null;
+  if (/(emi|loan calc|mortgage calc|calculator|scientific calc|unit convert)/.test(q)) {
+    return 'calculator';
+  }
+  if (/(live chart|interactive chart|build a dashboard|mrr chart|revenue dashboard|bar chart|line chart|pie chart)/.test(q)) {
+    return 'dashboard';
+  }
+  if (/(mini game|play a game|tic[- ]?tac[- ]?toe|play game)/.test(q)) {
+    return 'game';
+  }
+  if (/(pomodoro|focus timer|countdown timer|study timer|stopwatch)/.test(q)) {
+    return 'timer';
+  }
+  if (/(world map|flight distance|city distance|distance between|interactive map)/.test(q)) {
+    return 'map';
+  }
+  if (/(projectile|physics sim|trajectory|gravity sim|simulation)/.test(q)) {
+    return 'simulation';
+  }
+  return null;
+}
 
 const MODE_LABELS: Record<IntelligenceMode, string> = {
   auto: 'Auto',
@@ -1135,16 +1163,27 @@ function MessageItemComponent({
         )}
 
         {activeTab === 'answer' && effectiveProse ? (
-          <div className="space-y-1">
-            <Suspense fallback={markdownFallback}>
-              <LazyMarkdownRenderer content={effectiveProse} onOpenArtifact={onOpenArtifact} />
-            </Suspense>
-            {isStreaming && !docArtifact && (
-              <span
-                className="inline-block w-2 h-4 align-middle rounded-[2px] bg-[var(--clavion-accent)] animate-clavion-caret"
-                aria-label="Generating response"
-              />
-            )}
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <Suspense fallback={markdownFallback}>
+                <LazyMarkdownRenderer content={effectiveProse} onOpenArtifact={onOpenArtifact} />
+              </Suspense>
+              {isStreaming && !docArtifact && (
+                <span
+                  className="inline-block w-2 h-4 align-middle rounded-[2px] bg-[var(--clavion-accent)] animate-clavion-caret"
+                  aria-label="Generating response"
+                />
+              )}
+            </div>
+            {!isStreaming && comparePrompt && (() => {
+              const detectedKind = detectPromptWidget(comparePrompt);
+              if (!detectedKind) return null;
+              return (
+                <Suspense fallback={null}>
+                  <LazyIntelligentUIWidget initialKind={detectedKind} compact />
+                </Suspense>
+              );
+            })()}
           </div>
         ) : null}
 

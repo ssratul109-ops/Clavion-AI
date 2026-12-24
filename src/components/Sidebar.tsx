@@ -1,6 +1,8 @@
 import {
   AtSign,
+  Atom,
   Brain,
+  Calculator,
   Check,
   ChevronRight,
   Compass,
@@ -9,6 +11,7 @@ import {
   FlaskConical,
   FolderOpen,
   Images,
+  Kanban,
   LayoutGrid,
   Library,
   Loader2,
@@ -210,6 +213,46 @@ export function Sidebar({
     icon: typeof FlaskConical;
     onClick: () => void;
   }> = [
+    {
+      label: 'Clavion Space',
+      icon: Kanban,
+      onClick: () => {
+        onOpenWorkbench('clavion_space');
+        closeAllOverlays();
+      },
+    },
+    {
+      label: 'Action Runner',
+      icon: Shield,
+      onClick: () => {
+        onOpenWorkbench('action_runner');
+        closeAllOverlays();
+      },
+    },
+    {
+      label: 'Intelligent UI',
+      icon: Calculator,
+      onClick: () => {
+        onOpenWorkbench('intelligent_ui');
+        closeAllOverlays();
+      },
+    },
+    {
+      label: '3D Virtual Lab',
+      icon: Atom,
+      onClick: () => {
+        onOpenWorkbench('virtual_lab');
+        closeAllOverlays();
+      },
+    },
+    {
+      label: 'Creative Studio',
+      icon: Film,
+      onClick: () => {
+        onOpenWorkbench('creative_studio');
+        closeAllOverlays();
+      },
+    },
     {
       label: 'Multi-AI & Factory',
       icon: FlaskConical,

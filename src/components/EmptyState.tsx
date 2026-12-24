@@ -1,6 +1,13 @@
-import { Globe, Image as ImageIcon, PenLine } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Atom, Calculator, Globe, Image as ImageIcon, Kanban, LayoutDashboard, Radio } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { ConversationRecord, IntelligenceMode, ToolPreset } from '../types/clavion';
+import {
+  loadPersonalization,
+  PERSONA_PROFILES,
+  savePersonalization,
+  type PersonalizationState,
+} from '../lib/personalizationStore';
+import { AdaptiveDesktop } from './AdaptiveDesktop';
 import { ClavionLogo } from './ClavionLogo';
 import type { LabTab } from './WorkbenchModal';
 
@@ -18,6 +25,7 @@ interface EmptyStateProps {
   onFocusDraft?: (draft: string, mode?: IntelligenceMode, tool?: ToolPreset) => void;
   onSelectPillar?: (pillar: ClavionPillarId) => void;
   onOpenWorkbench?: (tab?: LabTab) => void;
+  onOpenLiveStudio?: () => void;
   onOpenCommandPalette?: () => void;
   onOpenPrompts?: () => void;
   composerSlot?: ReactNode;
@@ -26,10 +34,32 @@ interface EmptyStateProps {
 export function EmptyState({
   activeProjectName,
   isTemporaryChat = false,
+  recentConversations = [],
+  onSelectConversation,
+  onSelectStarter,
   onFocusDraft,
   onOpenWorkbench,
+  onOpenLiveStudio,
   composerSlot,
 }: EmptyStateProps) {
+  const [personalization, setPersonalization] = useState<PersonalizationState>(() =>
+    loadPersonalization(),
+  );
+
+  useEffect(() => {
+    const sync = () => setPersonalization(loadPersonalization());
+    window.addEventListener('clavion:personalization-updated', sync);
+    return () => window.removeEventListener('clavion:personalization-updated', sync);
+  }, []);
+
+  const updatePersonalization = (next: PersonalizationState) => {
+    setPersonalization(next);
+    savePersonalization(next);
+  };
+
+  const profile = PERSONA_PROFILES[personalization.persona];
+  const isAdaptive = personalization.layoutMode === 'adaptive' && !isTemporaryChat;
+
   const contextNote = isTemporaryChat
     ? 'Temporary Chat · Not saved to history or memory'
     : activeProjectName
@@ -37,57 +67,149 @@ export function EmptyState({
       : null;
 
   return (
-    <div className="min-h-full w-full flex flex-col items-center justify-center px-4 sm:px-6 pt-4 pb-10 sm:py-12">
-      <div className="w-full max-w-[740px] mx-auto flex flex-col items-center">
-        <div className="mb-3.5 text-[var(--clavion-ink)] opacity-90">
-          <ClavionLogo size={34} />
+    <div
+      className={`min-h-full w-full flex flex-col items-center ${
+        isAdaptive ? 'justify-start pt-10 sm:pt-14 pb-24' : 'justify-center py-12 sm:py-20'
+      } px-5 sm:px-8`}
+    >
+      <div
+        className={`w-full ${
+          isAdaptive ? 'max-w-[1040px]' : 'max-w-[740px]'
+        } mx-auto flex flex-col items-center`}
+      >
+        {/* Brand emblem + refined hero title */}
+        <div className="mb-5 text-[var(--clavion-ink)] opacity-90">
+          <ClavionLogo size={36} />
         </div>
+
         {contextNote && (
-          <p className="text-[12.5px] text-[var(--clavion-ink-subtle)] mb-2 text-center truncate max-w-full">
+          <p className="text-[12.5px] text-[var(--clavion-ink-subtle)] mb-2.5 text-center truncate max-w-full">
             {contextNote}
           </p>
         )}
 
-        <h1 className="clavion-hero-title font-sans text-[26px] sm:text-[30px] font-medium tracking-[-0.025em] leading-[1.2] text-center mb-6 sm:mb-7">
-          {isTemporaryChat ? 'Temporary Chat' : 'Where should we begin?'}
+        <h1 className="clavion-hero-title font-sans text-[28px] sm:text-[34px] font-medium tracking-[-0.03em] leading-[1.18] text-center mb-6 text-balance">
+          {isTemporaryChat ? 'Temporary Chat' : profile.greeting}
         </h1>
 
-        {composerSlot && <div className="w-full">{composerSlot}</div>}
-
-        {/* Unboxed minimal quick actions directly beneath pill composer */}
-        <nav
-          aria-label="Quick actions"
-          className="mt-6 w-full max-w-[680px] flex flex-col items-start gap-1.5 pl-1 sm:pl-3"
-        >
-          {onOpenWorkbench && (
+        {/* Clean segmented mode switcher */}
+        {!isTemporaryChat && (
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--clavion-surface-subtle)]/90 border border-[var(--clavion-border)]/70 mb-8">
             <button
               type="button"
-              onClick={() => onOpenWorkbench('visual_studio')}
-              className="group inline-flex items-center gap-3 px-2.5 py-2 rounded-xl text-[14px] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/65 transition-colors cursor-pointer"
+              onClick={() =>
+                updatePersonalization({ ...personalization, layoutMode: 'minimal' })
+              }
+              className={`px-3.5 py-1.5 rounded-lg text-[12.5px] font-medium transition-all duration-150 cursor-pointer whitespace-nowrap ${
+                !isAdaptive
+                  ? 'bg-[var(--clavion-surface)] text-[var(--clavion-ink)] shadow-xs'
+                  : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)]'
+              }`}
             >
-              <ImageIcon className="w-[17px] h-[17px] text-[var(--clavion-ink-subtle)] group-hover:text-[var(--clavion-ink)] transition-colors shrink-0" />
-              <span>Create an image or studio visual</span>
+              Minimal chat
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() =>
+                updatePersonalization({ ...personalization, layoutMode: 'adaptive' })
+              }
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-[12.5px] font-medium transition-all duration-150 cursor-pointer whitespace-nowrap ${
+                isAdaptive
+                  ? 'bg-[var(--clavion-surface)] text-[var(--clavion-ink)] shadow-xs'
+                  : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)]'
+              }`}
+            >
+              <LayoutDashboard className="w-3.5 h-3.5" />
+              <span>Adaptive Desktop</span>
+            </button>
+          </div>
+        )}
 
-          <button
-            type="button"
-            onClick={() => onFocusDraft?.('Help me write and refine: ', 'creative')}
-            className="group inline-flex items-center gap-3 px-2.5 py-2 rounded-xl text-[14px] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/65 transition-colors cursor-pointer"
-          >
-            <PenLine className="w-[17px] h-[17px] text-[var(--clavion-ink-subtle)] group-hover:text-[var(--clavion-ink)] transition-colors shrink-0" />
-            <span>Write or edit</span>
-          </button>
+        {composerSlot && (
+          <div className="w-full max-w-[740px]">{composerSlot}</div>
+        )}
 
-          <button
-            type="button"
-            onClick={() => onFocusDraft?.('', 'research', 'search')}
-            className="group inline-flex items-center gap-3 px-2.5 py-2 rounded-xl text-[14px] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/65 transition-colors cursor-pointer"
+        {isAdaptive ? (
+          <AdaptiveDesktop
+            personalization={personalization}
+            onUpdatePersonalization={updatePersonalization}
+            recentConversations={recentConversations}
+            onSelectConversation={(id) => onSelectConversation?.(id)}
+            onOpenWorkbench={(tab) => onOpenWorkbench?.(tab)}
+            onOpenLiveStudio={() => onOpenLiveStudio?.()}
+            onSelectStarter={onSelectStarter}
+          />
+        ) : (
+          /* Symmetric 3x2 / 2x3 unboxed quick actions with generous breathing room */
+          <nav
+            aria-label="Quick actions"
+            className="mt-10 w-full max-w-[700px] grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-x-5 gap-y-2.5"
           >
-            <Globe className="w-[17px] h-[17px] text-[var(--clavion-ink-subtle)] group-hover:text-[var(--clavion-ink)] transition-colors shrink-0" />
-            <span>Search the web</span>
-          </button>
-        </nav>
+            {onOpenWorkbench && (
+              <button
+                type="button"
+                onClick={() => onOpenWorkbench('intelligent_ui')}
+                className="group flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-[13.5px] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/65 transition-colors cursor-pointer text-left whitespace-nowrap"
+              >
+                <Calculator className="w-[15px] h-[15px] text-[var(--clavion-ink-subtle)] group-hover:text-[var(--clavion-ink)] transition-colors shrink-0" />
+                <span className="truncate">Intelligent UI</span>
+              </button>
+            )}
+
+            {onOpenWorkbench && (
+              <button
+                type="button"
+                onClick={() => onOpenWorkbench('clavion_space')}
+                className="group flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-[13.5px] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/65 transition-colors cursor-pointer text-left whitespace-nowrap"
+              >
+                <Kanban className="w-[15px] h-[15px] text-[var(--clavion-ink-subtle)] group-hover:text-[var(--clavion-ink)] transition-colors shrink-0" />
+                <span className="truncate">Clavion Space</span>
+              </button>
+            )}
+
+            {onOpenWorkbench && (
+              <button
+                type="button"
+                onClick={() => onOpenWorkbench('virtual_lab')}
+                className="group flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-[13.5px] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/65 transition-colors cursor-pointer text-left whitespace-nowrap"
+              >
+                <Atom className="w-[15px] h-[15px] text-[var(--clavion-ink-subtle)] group-hover:text-[var(--clavion-ink)] transition-colors shrink-0" />
+                <span className="truncate">3D Virtual Lab</span>
+              </button>
+            )}
+
+            {onOpenWorkbench && (
+              <button
+                type="button"
+                onClick={() => onOpenWorkbench('creative_studio')}
+                className="group flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-[13.5px] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/65 transition-colors cursor-pointer text-left whitespace-nowrap"
+              >
+                <ImageIcon className="w-[15px] h-[15px] text-[var(--clavion-ink-subtle)] group-hover:text-[var(--clavion-ink)] transition-colors shrink-0" />
+                <span className="truncate">Creative Studio</span>
+              </button>
+            )}
+
+            {onOpenLiveStudio && (
+              <button
+                type="button"
+                onClick={onOpenLiveStudio}
+                className="group flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-[13.5px] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/65 transition-colors cursor-pointer text-left whitespace-nowrap"
+              >
+                <Radio className="w-[15px] h-[15px] text-[var(--clavion-ink-subtle)] group-hover:text-[var(--clavion-ink)] transition-colors shrink-0" />
+                <span className="truncate">Voice & Video</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onFocusDraft?.('', 'research', 'search')}
+              className="group flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-[13.5px] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/65 transition-colors cursor-pointer text-left whitespace-nowrap"
+            >
+              <Globe className="w-[15px] h-[15px] text-[var(--clavion-ink-subtle)] group-hover:text-[var(--clavion-ink)] transition-colors shrink-0" />
+              <span className="truncate">Search the web</span>
+            </button>
+          </nav>
+        )}
       </div>
     </div>
   );

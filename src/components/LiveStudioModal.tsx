@@ -1,5 +1,7 @@
 import {
   AudioWaveform,
+  Camera,
+  Hand,
   Languages,
   Mic,
   MicOff,
@@ -11,6 +13,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { VoiceCatalogItem } from '../types/clavion';
 import { fetchVoiceCatalogCached } from '../lib/voiceCatalog';
+import { AnimatedPersonality } from './AnimatedPersonality';
 
 type StudioTab = 'voice' | 'translate' | 'transcribe';
 type LiveThinking = 'minimal' | 'low' | 'medium' | 'high';
@@ -116,6 +119,8 @@ export function LiveStudioModal({
   const [interimText, setInterimText] = useState('');
   const [finalDictation, setFinalDictation] = useState('');
   const [liveNoteText, setLiveNoteText] = useState('');
+  const [liveAmp, setLiveAmp] = useState(0);
+  const [aiSpeaking, setAiSpeaking] = useState(false);
   const transcriptsRef = useRef<TranscriptEntry[]>([]);
   const finalDictationRef = useRef('');
   const hasSavedCurrentRef = useRef(false);
@@ -307,8 +312,23 @@ export function LiveStudioModal({
     source.start(startAt);
     nextStartTimeRef.current = startAt + buffer.duration;
     activeSourcesRef.current.add(source);
+    setAiSpeaking(true);
+    // Estimate speaking energy from PCM chunk for crisp AnimatedPersonality lip-sync
+    let sumSq = 0;
+    const stride = Math.max(1, Math.floor(float32.length / 64));
+    let samplesCount = 0;
+    for (let i = 0; i < float32.length; i += stride) {
+      sumSq += float32[i] * float32[i];
+      samplesCount++;
+    }
+    const rms = samplesCount ? Math.sqrt(sumSq / samplesCount) : 0;
+    setLiveAmp(Math.min(1, rms * 3.8));
     source.onended = () => {
       activeSourcesRef.current.delete(source);
+      if (activeSourcesRef.current.size === 0) {
+        setAiSpeaking(false);
+        setLiveAmp(0);
+      }
     };
   };
 
@@ -468,7 +488,15 @@ export function LiveStudioModal({
           if (!connectedRef.current || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
             return;
           }
-          const pcmBase64 = float32ToPcm16Base64(e.inputBuffer.getChannelData(0));
+          const samples = e.inputBuffer.getChannelData(0);
+          // Compute subtle mic level when AI is idle so the companion visibly hears you
+          if (activeSourcesRef.current.size === 0) {
+            let sq = 0;
+            for (let i = 0; i < samples.length; i += 16) sq += samples[i] * samples[i];
+            const micRms = Math.sqrt(sq / Math.max(1, samples.length / 16));
+            setLiveAmp(Math.min(1, micRms * 4.2));
+          }
+          const pcmBase64 = float32ToPcm16Base64(samples);
           wsRef.current.send(JSON.stringify({ audio: pcmBase64 }));
         };
 
@@ -545,6 +573,40 @@ export function LiveStudioModal({
     wsRef.current.send(JSON.stringify({ text: clean }));
     appendTranscript('you', clean);
     setLiveNoteText('');
+  };
+
+  const interruptAiNow = () => {
+    clearAudioQueue();
+    setAiSpeaking(false);
+    setLiveAmp(0);
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ text: 'Hold on, let me jump in with a quick follow-up.' }));
+      appendTranscript('system', 'Interrupted speech — listening for your turn.');
+    }
+  };
+
+  const analyzeSnapshotNow = () => {
+    const vid = videoElRef.current;
+    const ws = wsRef.current;
+    if (!vid || vid.readyState < 2 || !ws || ws.readyState !== WebSocket.OPEN) {
+      setError('Start the live session with Camera or Screen Share active first.');
+      return;
+    }
+    const c = document.createElement('canvas');
+    c.width = visionMode === 'screen' ? 960 : 640;
+    c.height = visionMode === 'screen' ? 540 : 480;
+    const g = c.getContext('2d');
+    if (!g) return;
+    g.drawImage(vid, 0, 0, c.width, c.height);
+    const b64 = c.toDataURL('image/jpeg', 0.82).split(',')[1];
+    if (!b64) return;
+    ws.send(JSON.stringify({ video: b64 }));
+    ws.send(
+      JSON.stringify({
+        text: 'Look closely at what I am showing right now and give clear, actionable advice.',
+      }),
+    );
+    appendTranscript('you', '[Shared live snapshot for analysis]');
   };
 
   if (!open) return null;
@@ -725,15 +787,57 @@ export function LiveStudioModal({
             </div>
           )}
 
-          {cameraEnabled && tab === 'voice' && (
-            <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] overflow-hidden max-w-xs mx-auto">
-              <video
-                ref={videoElRef}
-                autoPlay
-                muted
-                playsInline
-                className="w-full aspect-video object-cover"
-              />
+          {tab === 'voice' && (
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-5 py-2">
+              <div className="flex flex-col items-center gap-2">
+                <AnimatedPersonality
+                  size={108}
+                  amplitude={liveAmp}
+                  mood={
+                    interactionBusy
+                      ? 'thinking'
+                      : aiSpeaking
+                        ? 'speaking'
+                        : connected
+                          ? 'listening'
+                          : connecting
+                            ? 'curious'
+                            : 'idle'
+                  }
+                  showLabel
+                />
+                {connected && (
+                  <div className="w-24 h-1 rounded-full bg-[var(--clavion-surface-subtle)] overflow-hidden" aria-hidden="true">
+                    <div
+                      className="h-full bg-[var(--clavion-accent)] transition-all duration-100"
+                      style={{ width: `${Math.max(4, Math.round(liveAmp * 100))}%` }}
+                    />
+                  </div>
+                )}
+              </div>
+              {cameraEnabled && (
+                <div className="w-full max-w-xs space-y-2">
+                  <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] overflow-hidden">
+                    <video
+                      ref={videoElRef}
+                      autoPlay
+                      muted
+                      playsInline
+                      className="w-full aspect-video object-cover"
+                    />
+                  </div>
+                  {connected && (
+                    <button
+                      type="button"
+                      onClick={analyzeSnapshotNow}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-xs font-medium text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] cursor-pointer"
+                    >
+                      <Camera className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)]" />
+                      <span>Analyze this moment</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -910,6 +1014,16 @@ export function LiveStudioModal({
           </div>
 
           <div className="flex items-center gap-2">
+            {connected && aiSpeaking && (
+              <button
+                type="button"
+                onClick={interruptAiNow}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface)] text-xs font-medium text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] cursor-pointer"
+              >
+                <Hand className="w-3.5 h-3.5" />
+                <span>Interrupt</span>
+              </button>
+            )}
             {connected || connecting ? (
               <button
                 type="button"

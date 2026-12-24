@@ -1,7 +1,9 @@
 import {
+  Atom,
   BarChart3,
   Bot,
   Brain,
+  Calculator,
   Check,
   Cloud,
   Compass,
@@ -13,6 +15,7 @@ import {
   FlaskConical,
   Headphones,
   Image as ImageIcon,
+  Kanban,
   Layers,
   Loader2,
   Maximize2,
@@ -24,6 +27,7 @@ import {
   Presentation,
   Scale,
   Search,
+  ShieldCheck,
   Sparkles,
   Table2,
   Volume2,
@@ -75,8 +79,28 @@ const SlideDeckStudioPanel = lazy(() =>
 const DataLabPanel = lazy(() =>
   import('./DataLabPanel').then((m) => ({ default: m.DataLabPanel })),
 );
+const IntelligentUIWidget = lazy(() =>
+  import('./IntelligentUIWidget').then((m) => ({ default: m.IntelligentUIWidget })),
+);
+const VirtualLabPanel = lazy(() =>
+  import('./VirtualLabPanel').then((m) => ({ default: m.VirtualLabPanel })),
+);
+const ClavionSpacePanel = lazy(() =>
+  import('./ClavionSpacePanel').then((m) => ({ default: m.ClavionSpacePanel })),
+);
+const CreativeStudioHub = lazy(() =>
+  import('./CreativeStudioHub').then((m) => ({ default: m.CreativeStudioHub })),
+);
+const ActionRunnerPanel = lazy(() =>
+  import('./ActionRunnerPanel').then((m) => ({ default: m.ActionRunnerPanel })),
+);
 
 export type LabTab =
+  | 'action_runner'
+  | 'intelligent_ui'
+  | 'virtual_lab'
+  | 'clavion_space'
+  | 'creative_studio'
   | 'workspace'
   | 'custom_agents'
   | 'slides'
@@ -103,13 +127,33 @@ const LAB_GROUPS: Array<{
   label: string;
   tabs: LabTab[];
 }> = [
-  { id: 'intelligence', label: 'Assistant & Research', tabs: ['workspace', 'custom_agents', 'autopilot', 'frontier', 'deep_research', 'agents', 'decision'] },
-  { id: 'creative', label: 'Video & Design', tabs: ['slides', 'data_lab', 'youtube', 'video_editor', 'visual_studio', 'vision_ui'] },
+  { id: 'intelligence', label: 'Assistant & Research', tabs: ['clavion_space', 'action_runner', 'intelligent_ui', 'virtual_lab', 'workspace', 'custom_agents', 'autopilot', 'frontier', 'deep_research', 'agents', 'decision'] },
+  { id: 'creative', label: 'Video & Design', tabs: ['creative_studio', 'slides', 'data_lab', 'youtube', 'video_editor', 'visual_studio', 'vision_ui'] },
   { id: 'voice', label: 'Voice & Audio', tabs: ['tts', 'podcast'] },
   { id: 'core', label: 'Tools & Helpers', tabs: ['plugins', 'apex_core', 'structured'] },
 ];
 
 const STUDIO_TAB_META: Record<LabTab, { label: string; subtitle: string }> = {
+  action_runner: {
+    label: 'Action Runner',
+    subtitle: 'Plan multi-step workspace actions and approve every step before Clavion executes it.',
+  },
+  intelligent_ui: {
+    label: 'Intelligent UI',
+    subtitle: 'Launch working Calculators, EMI planners, live Chart.js dashboards, mini games, and focus timers right inside Clavion.',
+  },
+  virtual_lab: {
+    label: '3D Virtual Lab',
+    subtitle: 'Explore interactive Three.js 3D models of the Solar System, Bohr Atom, Wave Interference, and DNA Helix.',
+  },
+  clavion_space: {
+    label: 'Clavion Space',
+    subtitle: 'Collaborative workspace for co-editing documents, presentations, interactive pages, Kanban tasks, and team notes.',
+  },
+  creative_studio: {
+    label: 'Creative Studio',
+    subtitle: 'Unified hub for Image, Video, Animation Lab, Voice Studio, Podcast, and Audio Step Sequencer workflows.',
+  },
   workspace: {
     label: 'Google Workspace',
     subtitle: 'Search your real Google Drive, read Gmail & save draft replies, and view or create Calendar events with confirmation.',
@@ -1187,6 +1231,11 @@ export function WorkbenchModal({
   };
 
   const studioItems = [
+    { id: 'clavion_space', label: 'Clavion Space', icon: <Kanban className="w-4 h-4 shrink-0" /> },
+    { id: 'action_runner', label: 'Action Runner', icon: <ShieldCheck className="w-4 h-4 shrink-0" /> },
+    { id: 'intelligent_ui', label: 'Intelligent UI', icon: <Calculator className="w-4 h-4 shrink-0" /> },
+    { id: 'virtual_lab', label: '3D Virtual Lab', icon: <Atom className="w-4 h-4 shrink-0" /> },
+    { id: 'creative_studio', label: 'Creative Studio', icon: <Film className="w-4 h-4 shrink-0" /> },
     { id: 'workspace', label: 'Google Workspace', icon: <Cloud className="w-4 h-4 shrink-0" /> },
     { id: 'custom_agents', label: 'Custom AI Agents', icon: <Sparkles className="w-4 h-4 shrink-0" /> },
     { id: 'slides', label: 'Slide Deck Studio', icon: <Presentation className="w-4 h-4 shrink-0" /> },
@@ -1369,7 +1418,7 @@ export function WorkbenchModal({
               </p>
             </div>
 
-            <div className={`${tab === 'plugins' ? 'max-w-[1380px]' : tab === 'workspace' || tab === 'slides' || tab === 'data_lab' || tab === 'custom_agents' ? 'max-w-5xl' : 'max-w-4xl'} mx-auto px-5 sm:px-8 lg:px-10 py-6 pb-14 space-y-6`}>
+            <div className={`${tab === 'plugins' ? 'max-w-[1380px]' : tab === 'workspace' || tab === 'slides' || tab === 'data_lab' || tab === 'custom_agents' || tab === 'clavion_space' || tab === 'virtual_lab' || tab === 'creative_studio' ? 'max-w-5xl' : 'max-w-4xl'} mx-auto px-5 sm:px-8 lg:px-10 py-6 pb-14 space-y-6`}>
               {error && (
                 <div className="rounded-xl border border-[var(--clavion-error-border)] bg-[var(--clavion-error-bg)] px-4 py-3 text-xs text-[var(--clavion-error-ink)]">
                   {error}
@@ -1384,6 +1433,59 @@ export function WorkbenchModal({
               </div>
             }
           >
+          {tab === 'action_runner' && (
+            <ActionRunnerPanel
+              onJumpToTab={(target) => setTab(target)}
+              onSendToChat={(prompt) => {
+                onClose();
+                if (onSendPromptToChat) {
+                  onSendPromptToChat(prompt);
+                } else {
+                  window.setTimeout(() => {
+                    window.dispatchEvent(new CustomEvent('clavion:draft-prompt', { detail: { text: prompt } }));
+                  }, 40);
+                }
+              }}
+            />
+          )}
+
+          {tab === 'intelligent_ui' && (
+            <IntelligentUIWidget />
+          )}
+
+          {tab === 'virtual_lab' && (
+            <VirtualLabPanel
+              onAskClavion={(prompt) => {
+                onClose();
+                if (onSendPromptToChat) {
+                  onSendPromptToChat(prompt);
+                } else {
+                  window.setTimeout(() => {
+                    window.dispatchEvent(new CustomEvent('clavion:draft-prompt', { detail: { text: prompt } }));
+                  }, 40);
+                }
+              }}
+            />
+          )}
+
+          {tab === 'clavion_space' && (
+            <ClavionSpacePanel
+              onOpenSlidesStudio={() => setTab('slides')}
+              onAskClavion={(prompt) => {
+                onClose();
+                if (onDraftPromptToChat) {
+                  onDraftPromptToChat(prompt);
+                } else if (onSendPromptToChat) {
+                  onSendPromptToChat(prompt);
+                }
+              }}
+            />
+          )}
+
+          {tab === 'creative_studio' && (
+            <CreativeStudioHub onJumpToTab={(target) => setTab(target)} />
+          )}
+
           {tab === 'workspace' && (
             <GoogleWorkspacePanel
               onReconnect={onReconnectWorkspace || (async () => null)}

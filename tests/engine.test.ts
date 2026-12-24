@@ -133,10 +133,12 @@ describe('Clavion AI Intelligence Engine Helpers', () => {
     assert.deepEqual(citations[0], {
       title: 'Firebase Rules',
       url: 'https://firebase.google.com/docs/rules',
+      source: 'firebase.google.com',
     });
     assert.deepEqual(citations[1], {
       title: 'ai.google.dev',
       url: 'https://ai.google.dev/gemini-api/docs',
+      source: 'ai.google.dev',
     });
   });
 

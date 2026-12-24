@@ -51,6 +51,7 @@ import {
   type CustomAgent,
 } from './lib/agentStore';
 import { getActivePluginDirectives, pinPluginToComposer } from './lib/pluginStore';
+import { buildPersonalizationSummary, loadPersonalization } from './lib/personalizationStore';
 import { supernaturalAudio } from './lib/supernaturalAudio';
 import { TurnJumpRail } from './components/TurnJumpRail';
 import {
@@ -1650,11 +1651,14 @@ export default function App() {
             recentThreads,
             customInstructions: (() => {
               const agent = getActiveCustomAgent();
-              if (!agent) return customInstructions;
-              const header = `[Active Specialist Agent: ${agent.name}${agent.role ? ` — ${agent.role}` : ''}]\n${agent.instructions}`;
-              return customInstructions?.trim()
-                ? `${header}\n\n[User Custom Instructions]\n${customInstructions.trim()}`
-                : header;
+              const adaptive = buildPersonalizationSummary(loadPersonalization());
+              const parts: string[] = [];
+              if (agent) {
+                parts.push(`[Active Specialist Agent: ${agent.name}${agent.role ? ` — ${agent.role}` : ''}]\n${agent.instructions}`);
+              }
+              if (adaptive) parts.push(`[Adaptive Experience]\n${adaptive}`);
+              if (customInstructions?.trim()) parts.push(`[User Custom Instructions]\n${customInstructions.trim()}`);
+              return parts.join('\n\n');
             })(),
             memoryEnabled: useSavedMemory,
             youtubeChannelContext: activeYoutubeChannelContext,
@@ -3431,6 +3435,7 @@ export default function App() {
                     setWorkbenchInitialTab(tab || 'deep_research');
                     setWorkbenchOpen(true);
                   }}
+                  onOpenLiveStudio={() => setLiveStudioOpen(true)}
                   onOpenCommandPalette={() => setCommandPaletteOpen(true)}
                   onOpenPrompts={() => setPromptLibraryOpen(true)}
                   composerSlot={
