@@ -1,6 +1,17 @@
 import hljs from 'highlight.js/lib/common';
-import { Check, ChevronDown, ChevronUp, Copy, Download, PanelRightOpen, WrapText } from 'lucide-react';
-import { Fragment, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Download,
+  Info,
+  Lightbulb,
+  PanelRightOpen,
+  WrapText,
+} from 'lucide-react';
+import { Fragment, isValidElement, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { ArtifactItem, ArtifactKind } from '../types/clavion';
@@ -10,6 +21,18 @@ import { formatNotebookMathMarkdown } from '../lib/mathNotebookFormatter';
 interface MarkdownRendererProps {
   content: string;
   onOpenArtifact?: (artifact: ArtifactItem) => void;
+  headingIdPrefix?: string;
+}
+
+function slugifyHeading(text: string): string {
+  return (
+    text
+      .toLowerCase()
+      .replace(/[`*_~[\]()]/g, '')
+      .trim()
+      .replace(/[^\p{L}\p{N}]+/gu, '-')
+      .replace(/^-+|-+$/g, '') || 'section'
+  );
 }
 
 function decodeHtmlEntities(text: string): string {
@@ -169,8 +192,8 @@ function CodeBlock({
   };
 
   return (
-    <div className="my-4 rounded-xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface-elevated)] dark:bg-[#0B0C0F] overflow-hidden shadow-[inset_0_1px_0_0_var(--clavion-specular),var(--clavion-shadow)]">
-      <div className="flex items-center justify-between gap-2 min-h-9 px-2.5 sm:px-3.5 py-1 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)]">
+    <div className="my-5 rounded-xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface-elevated)] dark:bg-[var(--clavion-rail)] overflow-hidden shadow-[inset_0_1px_0_0_var(--clavion-specular),var(--clavion-shadow)]">
+      <div className="flex items-center justify-between gap-2 min-h-9 px-3 sm:px-3.5 py-1.5 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)] dark:bg-[var(--clavion-surface)]/65">
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <span className="text-[12px] font-medium text-[var(--clavion-ink-muted)] truncate">
             {language || 'Code'}
@@ -291,6 +314,12 @@ function CodeBlock({
 function ExportableTable({ children }: { children: ReactNode }) {
   const tableRef = useRef<HTMLTableElement | null>(null);
   const [downloaded, setDownloaded] = useState(false);
+  const [rowCount, setRowCount] = useState(0);
+
+  useEffect(() => {
+    const tbody = tableRef.current?.querySelector('tbody');
+    setRowCount(tbody ? tbody.querySelectorAll('tr').length : 0);
+  }, [children]);
 
   const handleExportCsv = () => {
     const table = tableRef.current;
@@ -320,8 +349,11 @@ function ExportableTable({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div className="group/tbl my-4 overflow-hidden rounded-xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface)] shadow-[inset_0_1px_0_0_var(--clavion-specular)]">
-      <div className="flex items-center justify-end px-3 py-1.5 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)]/65">
+    <div className="group/tbl my-5 overflow-hidden rounded-xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface)] shadow-[inset_0_1px_0_0_var(--clavion-specular)]">
+      <div className="flex items-center justify-between gap-2 px-3.5 py-1.5 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)]/75">
+        <span className="text-[11px] font-medium text-[var(--clavion-ink-subtle)] tabular-nums">
+          {rowCount > 0 ? `${rowCount} ${rowCount === 1 ? 'row' : 'rows'}` : 'Table'}
+        </span>
         <button
           type="button"
           onClick={handleExportCsv}
@@ -344,12 +376,68 @@ function ExportableTable({ children }: { children: ReactNode }) {
       <div className="overflow-x-auto">
         <table
           ref={tableRef}
-          className="w-full text-left text-[13.5px] border-collapse [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-[var(--clavion-surface-hover)]/60"
+          className="w-full text-left text-[13.5px] border-collapse [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-[var(--clavion-surface-hover)]/55"
         >
           {children}
         </table>
       </div>
     </div>
+  );
+}
+
+type CalloutKind = 'tip' | 'warn' | 'info' | 'quote';
+
+function extractPlainText(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(extractPlainText).join('');
+  if (isValidElement<{ children?: ReactNode }>(node)) {
+    return extractPlainText(node.props.children);
+  }
+  return '';
+}
+
+function detectCalloutKind(children: ReactNode): CalloutKind {
+  const sample = extractPlainText(children).trim().slice(0, 48).toLowerCase();
+  if (/^(watch out|warning|caution|risk|avoid|danger)[:\-—]/.test(sample)) return 'warn';
+  if (/^(pro tip|tip|shortcut|best practice|recommendation)[:\-—]/.test(sample)) return 'tip';
+  if (/^(key takeaway|bottom line|tl;dr|summary|note|important|verdict)[:\-—]/.test(sample)) return 'info';
+  return 'quote';
+}
+
+function EditorialBlockquote({ children }: { children: ReactNode }) {
+  const kind = useMemo(() => detectCalloutKind(children), [children]);
+
+  if (kind === 'warn') {
+    return (
+      <blockquote className="my-5 flex items-start gap-2.5 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] dark:bg-amber-500/[0.08] px-4 py-3 text-[14.5px] leading-[1.68] text-[var(--clavion-ink)]">
+        <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-1" />
+        <div className="min-w-0 flex-1 space-y-2">{children}</div>
+      </blockquote>
+    );
+  }
+
+  if (kind === 'tip') {
+    return (
+      <blockquote className="my-5 flex items-start gap-2.5 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] dark:bg-emerald-500/[0.08] px-4 py-3 text-[14.5px] leading-[1.68] text-[var(--clavion-ink)]">
+        <Lightbulb className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-1" />
+        <div className="min-w-0 flex-1 space-y-2">{children}</div>
+      </blockquote>
+    );
+  }
+
+  if (kind === 'info') {
+    return (
+      <blockquote className="my-5 flex items-start gap-2.5 rounded-xl border border-[var(--clavion-accent)]/25 bg-[var(--clavion-accent-soft)]/55 px-4 py-3 text-[14.5px] leading-[1.68] text-[var(--clavion-ink)]">
+        <Info className="w-4 h-4 text-[var(--clavion-accent-ink)] shrink-0 mt-1" />
+        <div className="min-w-0 flex-1 space-y-2">{children}</div>
+      </blockquote>
+    );
+  }
+
+  return (
+    <blockquote className="my-5 pl-4 pr-3 py-1.5 border-l-2 border-[var(--clavion-border-strong)] text-[15px] leading-[1.72] text-[var(--clavion-ink-muted)] italic">
+      {children}
+    </blockquote>
   );
 }
 
@@ -376,49 +464,65 @@ function isSafeImageSrc(src?: string): boolean {
   }
 }
 
-export function MarkdownRenderer({ content, onOpenArtifact }: MarkdownRendererProps) {
+export function MarkdownRenderer({ content, onOpenArtifact, headingIdPrefix }: MarkdownRendererProps) {
   const displayContent = useMemo(
     () => formatNotebookMathMarkdown(content, { hardBreaks: true }),
     [content],
   );
+  const headingSeen = new Map<string, number>();
+  const getHeadingId = (children: ReactNode): string | undefined => {
+    if (!headingIdPrefix) return undefined;
+    const base = slugifyHeading(extractPlainText(children));
+    const count = (headingSeen.get(base) || 0) + 1;
+    headingSeen.set(base, count);
+    return `${headingIdPrefix}-${count === 1 ? base : `${base}-${count}`}`;
+  };
   return (
-    <div className="text-[15.5px] leading-[1.74] text-[var(--clavion-ink)] dark:tracking-[0.008em] space-y-4 break-words">
+    <div className="text-[15.5px] leading-[1.78] text-[var(--clavion-ink)]/92 dark:text-[var(--clavion-ink)] dark:tracking-[0.006em] space-y-4 break-words">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
           h1: ({ children }) => (
-            <h1 className="font-display text-2xl font-semibold tracking-[-0.025em] text-[var(--clavion-ink)] mt-7 mb-2.5">
+            <h1
+              id={getHeadingId(children)}
+              className="font-display text-[1.5rem] leading-[1.25] font-semibold tracking-[-0.025em] text-[var(--clavion-ink)] text-balance scroll-mt-20 mt-7 mb-2.5"
+            >
               {children}
             </h1>
           ),
           h2: ({ children }) => (
-            <h2 className="font-display text-xl font-semibold tracking-[-0.02em] text-[var(--clavion-ink)] mt-6 mb-2.5 pb-2 border-b border-[var(--clavion-border)]">
+            <h2
+              id={getHeadingId(children)}
+              className="font-display text-[1.2rem] leading-[1.32] font-semibold tracking-[-0.02em] text-[var(--clavion-ink)] text-balance scroll-mt-20 mt-7 mb-2.5 pb-2 border-b border-[var(--clavion-border)]"
+            >
               {children}
             </h2>
           ),
           h3: ({ children }) => (
-            <h3 className="font-display text-[16px] font-semibold tracking-[-0.015em] text-[var(--clavion-ink)] mt-5 mb-1.5">
+            <h3
+              id={getHeadingId(children)}
+              className="font-display text-[1.02rem] leading-[1.4] font-semibold tracking-[-0.015em] text-[var(--clavion-ink)] scroll-mt-20 mt-5 mb-1.5"
+            >
               {children}
             </h3>
           ),
-          p: ({ children }) => <p className="leading-[1.74]">{children}</p>,
+          p: ({ children }) => <p className="leading-[1.78]">{children}</p>,
+          strong: ({ children }) => (
+            <strong className="font-semibold text-[var(--clavion-ink)]">{children}</strong>
+          ),
           ul: ({ children }) => (
-            <ul className="list-disc pl-5 space-y-1.5 marker:text-[var(--clavion-ink-subtle)]">
+            <ul className="list-disc pl-5 space-y-2 marker:text-[var(--clavion-ink-subtle)]">
               {children}
             </ul>
           ),
           ol: ({ children }) => (
-            <ol className="list-decimal pl-5 space-y-1.5 marker:text-[var(--clavion-ink-subtle)] tabular-nums">
+            <ol className="list-decimal pl-5 space-y-2 marker:text-[var(--clavion-ink-subtle)] marker:font-medium tabular-nums">
               {children}
             </ol>
           ),
-          li: ({ children }) => <li className="leading-[1.68]">{children}</li>,
-          blockquote: ({ children }) => (
-            <blockquote className="my-4 pl-4 pr-3 py-2 border-l border-[var(--clavion-accent)]/70 bg-[var(--clavion-surface-subtle)]/45 rounded-r-lg text-[var(--clavion-ink-muted)]">
-              {children}
-            </blockquote>
-          ),
-          hr: () => <hr className="my-6 border-[var(--clavion-border)]" />,
+          li: ({ children }) => <li className="leading-[1.72] pl-0.5">{children}</li>,
+          blockquote: ({ children }) => <EditorialBlockquote>{children}</EditorialBlockquote>,
+          hr: () => <hr className="my-7 border-[var(--clavion-border)]" />,
           a: ({ href, children }) =>
             isSafeHref(href) ? (
               <a
@@ -473,12 +577,12 @@ export function MarkdownRenderer({ content, onOpenArtifact }: MarkdownRendererPr
             </thead>
           ),
           th: ({ children }) => (
-            <th className="px-4 py-2.5 text-[12.5px] font-semibold text-[var(--clavion-ink)] whitespace-nowrap">
+            <th className="px-4 py-3 text-[12px] font-semibold text-[var(--clavion-ink)] whitespace-nowrap">
               {children}
             </th>
           ),
           td: ({ children }) => (
-            <td className="px-4 py-2.5 border-t border-[var(--clavion-border)] text-[var(--clavion-ink-muted)] tabular-nums">
+            <td className="px-4 py-3 border-t border-[var(--clavion-border)] text-[var(--clavion-ink-muted)] tabular-nums align-top leading-relaxed">
               {children}
             </td>
           ),
@@ -497,7 +601,7 @@ export function MarkdownRenderer({ content, onOpenArtifact }: MarkdownRendererPr
               );
             }
             return (
-              <code className="px-1.5 py-[1px] rounded-[5px] bg-[var(--clavion-surface-subtle)] border border-[var(--clavion-border-strong)]/65 text-[12.5px] font-mono-code text-[var(--clavion-ink)]">
+              <code className="px-1.5 py-[1.5px] rounded-[5px] bg-[var(--clavion-surface-subtle)] border border-[var(--clavion-border)] text-[12.5px] font-mono-code text-[var(--clavion-ink)]">
                 {children}
               </code>
             );

@@ -1279,7 +1279,7 @@ export function WorkbenchModal({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Calm Studio Header */}
-        <header className="flex items-center justify-between gap-4 px-5 sm:px-7 h-14 border-b border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] shrink-0">
+        <header className="flex items-center justify-between gap-4 px-5 sm:px-7 h-14 border-b border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)]/95 backdrop-blur-sm shrink-0">
           <div className="flex items-center gap-2.5 min-w-0 text-[13.5px]">
             <h2
               id="workbench-title"
@@ -1319,7 +1319,7 @@ export function WorkbenchModal({
         </header>
 
         {/* Compact Horizontal Studio Navigation for Mobile & Tablet */}
-        <div className="lg:hidden px-4 py-2 border-b border-[var(--clavion-border)] bg-[var(--clavion-bg)] shrink-0">
+        <div className="lg:hidden px-4 py-2 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)] shrink-0">
           <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
             {studioItems.map((item) => {
               const active = tab === item.id;
@@ -1333,8 +1333,8 @@ export function WorkbenchModal({
                   }}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     active
-                      ? 'bg-[var(--clavion-surface-hover)] text-[var(--clavion-ink)] font-semibold'
-                      : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/60'
+                      ? 'bg-[var(--clavion-surface-elevated)] text-[var(--clavion-ink)] font-semibold border border-[var(--clavion-border)] shadow-xs'
+                      : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/60 border border-transparent'
                   }`}
                 >
                   <span>{item.label}</span>
@@ -1348,18 +1348,28 @@ export function WorkbenchModal({
         <div className="flex flex-1 min-h-0 overflow-hidden">
           <aside
             aria-label="Studio tools navigation"
-            className="hidden lg:flex w-56 shrink-0 flex-col border-r border-[var(--clavion-border)] bg-[var(--clavion-bg)] overflow-y-auto px-3 py-4 space-y-5"
+            className="hidden lg:flex w-56 shrink-0 flex-col border-r border-[var(--clavion-border)] bg-[var(--clavion-rail)] overflow-y-auto px-3 py-4 space-y-5"
           >
-            <div className="relative px-1">
-              <Search className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <div className="relative px-0.5">
+              <Search className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={railFilter}
                 onChange={(e) => setRailFilter(e.target.value)}
                 placeholder="Find a tool…"
                 aria-label="Filter studio tools"
-                className="w-full h-8 pl-8 pr-2.5 rounded-lg bg-[var(--clavion-surface-subtle)]/75 text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:bg-[var(--clavion-surface)]"
+                className="w-full h-8 pl-8 pr-7 rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-xs text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none focus:border-[var(--clavion-accent)]/60 focus:ring-2 focus:ring-[var(--clavion-accent)]/12 transition-colors"
               />
+              {railFilter && (
+                <button
+                  type="button"
+                  onClick={() => setRailFilter('')}
+                  aria-label="Clear tool filter"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
             </div>
 
             {LAB_GROUPS.map((grp) => {

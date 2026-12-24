@@ -3057,7 +3057,13 @@ export default function App() {
         />
 
         {/* Uncluttered studio workspace header */}
-        <header className="relative z-20 h-[52px] shrink-0 flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-5">
+        <header
+          className={`relative z-20 h-[52px] shrink-0 flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-5 transition-colors duration-200 ${
+            displayedMessages.length > 0
+              ? 'bg-[var(--clavion-bg)]/85 backdrop-blur-md border-b border-[var(--clavion-border)]/70'
+              : ''
+          }`}
+        >
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             {!sidebarOpen && (
               <button
@@ -3199,7 +3205,7 @@ export default function App() {
                 title="Change workspace theme & soundscape"
               >
                 <span
-                  className="w-3 h-3 sm:w-2.5 sm:h-2.5 rounded-full border border-[var(--clavion-border-strong)] shrink-0"
+                  className="w-3 h-3 sm:w-2.5 sm:h-2.5 rounded-full border border-[var(--clavion-border-strong)] ring-1 ring-black/10 dark:ring-white/15 shrink-0"
                   style={{
                     backgroundColor:
                       THEME_MENU_OPTIONS.find((o) => o.id === themePref)?.swatch || '#FAF9F6',
@@ -3470,7 +3476,7 @@ export default function App() {
                   }
                 />
               ) : (
-                <div className="max-w-[740px] mx-auto px-4 sm:px-6 pt-3 pb-10 space-y-6 sm:space-y-8">
+                <div className="max-w-[760px] mx-auto px-4 sm:px-6 pt-6 pb-12 space-y-8 sm:space-y-10">
                   {displayedMessages.map((msg, msgIndex) => {
                     let comparePrompt: string | undefined;
                     let compareHistory: Array<{ role: 'user' | 'assistant'; content: string }> | undefined;

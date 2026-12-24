@@ -57,6 +57,52 @@ const LazyIntelligentUIWidget = lazy(() =>
   import('./IntelligentUIWidget').then((mod) => ({ default: mod.IntelligentUIWidget })),
 );
 
+interface OutlineHeading {
+  id: string;
+  label: string;
+}
+
+function slugifyHeading(text: string): string {
+  return (
+    text
+      .toLowerCase()
+      .replace(/[`*_~[\]()]/g, '')
+      .trim()
+      .replace(/[^\p{L}\p{N}]+/gu, '-')
+      .replace(/^-+|-+$/g, '') || 'section'
+  );
+}
+
+function extractAnswerOutline(markdown: string, prefix: string): OutlineHeading[] {
+  const headings: OutlineHeading[] = [];
+  const seen = new Map<string, number>();
+  let inFence = false;
+  for (const rawLine of markdown.split('\n')) {
+    const line = rawLine.trim();
+    if (/^(`{3,}|~{3,})/.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    const match = /^(#{1,3})\s+(.+?)\s*#*$/.exec(line);
+    if (!match) continue;
+    const level = match[1].length;
+    const rawLabel = match[2]
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/[`*_~]/g, '')
+      .trim();
+    if (!rawLabel) continue;
+    const base = slugifyHeading(rawLabel);
+    const count = (seen.get(base) || 0) + 1;
+    seen.set(base, count);
+    const id = `${prefix}-${count === 1 ? base : `${base}-${count}`}`;
+    if (level === 2) {
+      headings.push({ id, label: rawLabel });
+    }
+  }
+  return headings;
+}
+
 function detectPromptWidget(prompt: string): IntelligentUIKind | null {
   const q = prompt.toLowerCase();
   if (!q.trim()) return null;
@@ -192,6 +238,7 @@ function MessageItemComponent({
   const [copied, setCopied] = useState(false);
   const [briefOpen, setBriefOpen] = useState(false);
   const [stepsOpen, setStepsOpen] = useState(false);
+  const [outlineOpen, setOutlineOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'answer' | 'links' | 'images'>('answer');
   const [docsTraceOpen, setDocsTraceOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
@@ -537,7 +584,7 @@ function MessageItemComponent({
         )}
 
         {(chipAttachments.length > 0 || editing || message.content.trim().length > 0) && (
-          <div className="max-w-[90%] sm:max-w-[78%] rounded-[20px] bg-[var(--clavion-user-bubble)] px-4.5 py-2.5 text-[15px] leading-[1.55] text-[var(--clavion-user-bubble-ink)]">
+          <div className="max-w-[90%] sm:max-w-[78%] rounded-[20px] border border-[var(--clavion-accent)]/12 bg-[var(--clavion-user-bubble)] px-4.5 py-2.5 text-[15px] leading-[1.58] text-[var(--clavion-user-bubble-ink)] shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
             {chipAttachments.length > 0 && (
               <div className="flex flex-wrap gap-2 mb-2">
                 {chipAttachments.map((att, idx) => {
@@ -727,8 +774,16 @@ function MessageItemComponent({
     message.docOps && message.docOps.length > 0 ? message.docOps : parsedLiveDoc.docOps;
   const effectiveProse = parsedLiveDoc.proseContent;
 
+  const answerOutline = useMemo(
+    () =>
+      !isStreaming && message.role === 'assistant' && effectiveProse.length >= 240
+        ? extractAnswerOutline(effectiveProse, message.id)
+        : [],
+    [isStreaming, message.role, effectiveProse, message.id],
+  );
+
   const markdownFallback = (
-    <div className="text-[15.5px] leading-[1.74] text-[var(--clavion-ink)] whitespace-pre-wrap break-words">
+    <div className="text-[15.5px] leading-[1.78] text-[var(--clavion-ink)]/92 dark:text-[var(--clavion-ink)] whitespace-pre-wrap break-words">
       {effectiveProse}
     </div>
   );
@@ -780,7 +835,7 @@ function MessageItemComponent({
 
   return (
     <article id={`turn-${message.id}`} className="group w-full min-w-0 scroll-mt-6">
-      <div className="w-full min-w-0 space-y-3.5">
+      <div className="w-full min-w-0 space-y-4">
 
         {!isStreaming &&
           (webCitations.length > 0 || (message.places?.length ?? 0) > 0 || responseImages.length > 0) && (
@@ -987,7 +1042,7 @@ function MessageItemComponent({
             {message.codeExecutions.map((exec, idx) => (
               <div
                 key={idx}
-                className="rounded-xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface-elevated)] dark:bg-[#0B0C0F] overflow-hidden shadow-[inset_0_1px_0_0_var(--clavion-specular),var(--clavion-shadow)]"
+                className="rounded-xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface-elevated)] dark:bg-[var(--clavion-rail)] overflow-hidden shadow-[inset_0_1px_0_0_var(--clavion-specular),var(--clavion-shadow)]"
               >
                 <div className="flex items-center justify-between h-9 px-3.5 border-b border-[var(--clavion-border)] bg-[var(--clavion-rail)] text-xs">
                   <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--clavion-ink-muted)]">
@@ -1070,7 +1125,7 @@ function MessageItemComponent({
                         <FileText className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
                       )}
                       <span>Clavion Docs</span>
-                      <span className="text-[var(--clavion-ink-subtle)] font-normal truncate">
+                      <span className="text-[var(--clavion-ink-subtle)] font-normal truncate tabular-nums">
                         {runningOp && isStreaming
                           ? `· ${runningOp.label}`
                           : totalMs >= 1000
@@ -1164,9 +1219,58 @@ function MessageItemComponent({
 
         {activeTab === 'answer' && effectiveProse ? (
           <div className="space-y-3">
+            {answerOutline.length >= 3 && (
+              <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setOutlineOpen((prev) => !prev)}
+                  aria-expanded={outlineOpen}
+                  className="w-full flex items-center justify-between gap-3 px-3.5 py-2 text-left text-[12px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/55 transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <span>Contents</span>
+                    <span className="text-[var(--clavion-ink-subtle)] font-normal tabular-nums">
+                      · {answerOutline.length} sections
+                    </span>
+                  </span>
+                  {outlineOpen ? (
+                    <ChevronDown className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] shrink-0" />
+                  ) : (
+                    <ChevronRight className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] shrink-0" />
+                  )}
+                </button>
+                {outlineOpen && (
+                  <nav
+                    aria-label="Answer sections"
+                    className="px-2 py-1.5 border-t border-[var(--clavion-border)] bg-[var(--clavion-rail)]/55 grid grid-cols-1 sm:grid-cols-2 gap-0.5"
+                  >
+                    {answerOutline.map((heading, idx) => (
+                      <button
+                        key={heading.id}
+                        type="button"
+                        onClick={() => {
+                          const target = document.getElementById(heading.id);
+                          target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }}
+                        className="flex items-center gap-2 px-2 py-1.5 rounded-lg text-left text-[12.5px] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer min-w-0"
+                      >
+                        <span className="text-[11px] font-mono-code tabular-nums text-[var(--clavion-ink-subtle)] shrink-0">
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <span className="truncate">{heading.label}</span>
+                      </button>
+                    ))}
+                  </nav>
+                )}
+              </div>
+            )}
             <div className="space-y-1">
               <Suspense fallback={markdownFallback}>
-                <LazyMarkdownRenderer content={effectiveProse} onOpenArtifact={onOpenArtifact} />
+                <LazyMarkdownRenderer
+                  content={effectiveProse}
+                  onOpenArtifact={onOpenArtifact}
+                  headingIdPrefix={answerOutline.length >= 3 ? message.id : undefined}
+                />
               </Suspense>
               {isStreaming && !docArtifact && (
                 <span

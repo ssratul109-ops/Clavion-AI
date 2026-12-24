@@ -146,7 +146,7 @@ export function SettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs"
       style={{ backgroundColor: 'var(--clavion-overlay)' }}
       role="dialog"
       aria-modal="true"
@@ -348,7 +348,7 @@ export function SettingsModal({
           )}
         </div>
 
-        <div className="px-6 py-4 border-t border-[var(--clavion-border)] flex items-center justify-end gap-2">
+        <div className="px-6 py-4 border-t border-[var(--clavion-border)] bg-[var(--clavion-rail)]/60 flex items-center justify-end gap-2">
           <button
             type="button"
             onClick={onClose}

@@ -917,7 +917,7 @@ export function Sidebar({
         </div>
 
         {/* Clean minimal account footer matching studio layout */}
-        <div className="px-3 py-2.5 border-t border-[var(--clavion-border)]/70 shrink-0 space-y-2">
+        <div className="px-3 py-2.5 border-t border-[var(--clavion-border)] shrink-0 space-y-1.5">
           {isSuperAdmin && onOpenAdmin && (
             <button
               type="button"
@@ -925,7 +925,7 @@ export function Sidebar({
                 onOpenAdmin();
                 closeAllOverlays();
               }}
-              className="w-full flex items-center gap-2.5 px-2.5 min-h-[32px] rounded-lg text-[12.5px] font-medium text-[var(--clavion-accent-ink)] hover:bg-[var(--clavion-accent-soft)]/70 transition-colors cursor-pointer text-left"
+              className="w-full flex items-center gap-2.5 px-2.5 min-h-[34px] rounded-lg text-[12.5px] font-medium text-[var(--clavion-accent-ink)] hover:bg-[var(--clavion-accent-soft)]/70 transition-colors cursor-pointer text-left"
             >
               <Shield className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">Admin Console</span>
@@ -941,7 +941,7 @@ export function Sidebar({
                     onOpenSettings();
                     closeAllOverlays();
                   }}
-                  className="flex items-center gap-2.5 min-w-0 flex-1 text-left rounded-lg py-1 px-1 hover:bg-[var(--clavion-surface-hover)]/65 transition-colors cursor-pointer"
+                  className="flex items-center gap-2.5 min-w-0 flex-1 text-left rounded-lg py-1.5 px-1.5 hover:bg-[var(--clavion-surface-hover)]/75 transition-colors cursor-pointer"
                   title="Workspace settings"
                 >
                   {user.photoURL ? (
@@ -949,10 +949,10 @@ export function Sidebar({
                       src={user.photoURL}
                       alt={user.displayName || 'User avatar'}
                       referrerPolicy="no-referrer"
-                      className="w-8 h-8 rounded-full object-cover shrink-0"
+                      className="w-8 h-8 rounded-full object-cover ring-1 ring-[var(--clavion-border-strong)] shrink-0"
                     />
                   ) : (
-                    <div className="w-8 h-8 rounded-full bg-[var(--clavion-surface-hover)] text-[var(--clavion-ink)] flex items-center justify-center text-xs font-semibold shrink-0">
+                    <div className="w-8 h-8 rounded-full bg-[var(--clavion-surface-hover)] text-[var(--clavion-ink)] ring-1 ring-[var(--clavion-border)] flex items-center justify-center text-xs font-semibold shrink-0">
                       {userInitial}
                     </div>
                   )}

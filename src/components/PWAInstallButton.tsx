@@ -483,7 +483,7 @@ function GuideModal({
 
   const modalContent = (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 backdrop-blur-xs"
       style={{ backgroundColor: 'var(--clavion-overlay)' }}
       role="dialog"
       aria-modal="true"

@@ -1,5 +1,5 @@
 import { Check, ChevronRight } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 interface ActivityTimelineProps {
   stages: string[];
@@ -40,19 +40,35 @@ function formatCalmStageLabel(rawStage: string, hasStreamingText: boolean): stri
 }
 
 /**
- * Unboxed, whisper-quiet Claude-style thinking indicator.
- * Renders as a single calm shimmering line with optional subtle step disclosure.
+ * Unboxed, whisper-quiet thinking indicator.
+ * Renders as a single calm shimmering line with subtle elapsed time and step disclosure.
  */
 export function ActivityTimeline({
   stages,
   activeStage,
   hasStreamingText,
+  startedAtMs,
 }: ActivityTimelineProps) {
   const [expanded, setExpanded] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    if (!startedAtMs || hasStreamingText) {
+      setElapsedSec(0);
+      return;
+    }
+    const update = () => {
+      setElapsedSec(Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000)));
+    };
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [startedAtMs, hasStreamingText]);
 
   const displayStages = stages.length > 0 ? stages : activeStage ? [activeStage] : [];
   const label = formatCalmStageLabel(activeStage || displayStages[displayStages.length - 1] || '', hasStreamingText);
   const canExpand = displayStages.length > 1;
+  const elapsedLabel = !hasStreamingText && elapsedSec >= 2 ? `${elapsedSec}s` : null;
 
   return (
     <div className="py-0.5 select-none" aria-live="polite">
@@ -65,6 +81,11 @@ export function ActivityTimeline({
         >
           <SupernaturalThinkingSigil size={14} />
           <span className="clavion-thinking-text">{label}</span>
+          {elapsedLabel && (
+            <span className="text-[12px] font-normal text-[var(--clavion-ink-subtle)] tabular-nums">
+              {elapsedLabel}
+            </span>
+          )}
           <ChevronRight
             className={`w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] opacity-60 group-hover/think:opacity-100 transition-transform duration-150 ${
               expanded ? 'rotate-90' : ''
@@ -76,6 +97,11 @@ export function ActivityTimeline({
         <div className="inline-flex items-center gap-2 py-0.5 text-[13.5px] font-medium leading-snug">
           <SupernaturalThinkingSigil size={14} />
           <span className="clavion-thinking-text">{label}</span>
+          {elapsedLabel && (
+            <span className="text-[12px] font-normal text-[var(--clavion-ink-subtle)] tabular-nums">
+              {elapsedLabel}
+            </span>
+          )}
         </div>
       )}
 
