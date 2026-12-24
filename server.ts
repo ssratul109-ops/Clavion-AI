@@ -103,28 +103,42 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
           name: 'New Chat',
           short_name: 'New Chat',
           url: '/',
-          icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+          icons: [{ src: '/pwa-192x192.png?v=20261226', sizes: '192x192', type: 'image/png' }],
         },
         {
           name: 'Web Research',
           short_name: 'Research',
           url: '/?mode=research',
-          icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+          icons: [{ src: '/pwa-192x192.png?v=20261226', sizes: '192x192', type: 'image/png' }],
         },
         {
           name: 'Live Voice Studio',
           short_name: 'Live Studio',
           url: '/?studio=1',
-          icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+          icons: [{ src: '/pwa-192x192.png?v=20261226', sizes: '192x192', type: 'image/png' }],
         },
       ],
       icons: [
-        { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
-        { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
-        { src: '/pwa-maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        { src: '/pwa-192x192.png?v=20261226', sizes: '192x192', type: 'image/png', purpose: 'any' },
+        { src: '/pwa-512x512.png?v=20261226', sizes: '512x512', type: 'image/png', purpose: 'any' },
+        { src: '/pwa-maskable-512x512.png?v=20261226', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
       ],
     });
   };
+
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const base = path.basename(req.path);
+    if (
+      /^(favicon\.(ico|svg)|favicon-\d+x\d+\.png|icon\.svg|apple-touch-icon\.png|pwa-(192x192|512x512|maskable-512x512)\.png)$/i.test(
+        base,
+      )
+    ) {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    }
+    next();
+  });
 
   app.get('/manifest.json', sendWebManifest);
   app.get('/manifest.webmanifest', sendWebManifest);
@@ -207,10 +221,16 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
       express.static(distDir, {
         setHeaders: (res, filePath) => {
           const base = path.basename(filePath);
+          const isBrandIcon =
+            /^(favicon\.(ico|svg)|favicon-\d+x\d+\.png|icon\.svg|apple-touch-icon\.png|pwa-(192x192|512x512|maskable-512x512)\.png)$/i.test(
+              base,
+            );
           if (filePath.endsWith('.webmanifest')) {
             res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-          } else if (base === 'index.html' || base === 'sw.js' || base === 'registerSW.js') {
+            res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
+          } else if (base === 'index.html' || base === 'sw.js' || base === 'registerSW.js' || isBrandIcon) {
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
             res.setHeader('Pragma', 'no-cache');
             res.setHeader('Expires', '0');
@@ -218,7 +238,7 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
             // Hashed bundle chunks and stylesheets: immutable 1 year cache
             res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
           } else {
-            // Icons, images, and public assets: cached with revalidation
+            // Other public assets: cached with revalidation
             res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
           }
         },

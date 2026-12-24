@@ -25,6 +25,34 @@ function applyInitialThemeBeforeRender() {
 
 applyInitialThemeBeforeRender();
 
+function enforceFreshTabFavicon() {
+  if (typeof document === 'undefined') return;
+  try {
+    const version = '20261226';
+    const existing = document.querySelectorAll("link[rel*='icon']");
+    existing.forEach((el) => el.parentNode?.removeChild(el));
+
+    const links: Array<Record<string, string>> = [
+      { rel: 'icon', type: 'image/svg+xml', href: `/favicon.svg?v=${version}` },
+      { rel: 'icon', type: 'image/png', sizes: '32x32', href: `/favicon-32x32.png?v=${version}` },
+      { rel: 'icon', type: 'image/png', sizes: '16x16', href: `/favicon-16x16.png?v=${version}` },
+      { rel: 'apple-touch-icon', sizes: '180x180', href: `/apple-touch-icon.png?v=${version}` },
+      { rel: 'shortcut icon', href: `/favicon.ico?v=${version}` },
+    ];
+    for (const attrs of links) {
+      const link = document.createElement('link');
+      for (const [k, v] of Object.entries(attrs)) {
+        link.setAttribute(k, v);
+      }
+      document.head.appendChild(link);
+    }
+  } catch {
+    // Ignore in non-DOM contexts
+  }
+}
+
+enforceFreshTabFavicon();
+
 if (import.meta.env.PROD && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
   const hadController = Boolean(navigator.serviceWorker.controller);
   let refreshingForUpdate = false;
