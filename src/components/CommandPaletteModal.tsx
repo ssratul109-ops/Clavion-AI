@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ALL_CLAVION_PLUGINS } from '../data/freePlugins';
+import { MASTER_SKILL_STATS, searchMasterSkills } from '../../shared/masterSkills';
 import { loadCustomAgents, type CustomAgent } from '../lib/agentStore';
 import { pinPluginToComposer } from '../lib/pluginStore';
 import type {
@@ -38,11 +39,12 @@ import type {
 import { PluginBrandLogo } from './PluginBrandLogo';
 import type { LabTab } from './WorkbenchModal';
 
-type PaletteCategory = 'all' | 'chats' | 'agents' | 'plugins' | 'studios' | 'actions';
+type PaletteCategory = 'all' | 'chats' | 'skills' | 'agents' | 'plugins' | 'studios' | 'actions';
 
 const PALETTE_CATEGORIES: Array<{ id: PaletteCategory; label: string }> = [
   { id: 'all', label: 'All' },
   { id: 'chats', label: 'Chats' },
+  { id: 'skills', label: 'Skills (500)' },
   { id: 'agents', label: 'Agents' },
   { id: 'plugins', label: 'Plugins' },
   { id: 'studios', label: 'Studios' },
@@ -290,10 +292,13 @@ export function CommandPaletteModal({
         id: 'studio_plugins',
         section: 'Studios & Tools',
         category: 'studios',
-        label: 'Connectors & Plugins',
-        hint: 'Browse available app integrations and built-in tools',
-        icon: <Plug className="w-4 h-4 text-[var(--clavion-accent-ink)]" />,
-        onExecute: () => onOpenWorkbench('plugins'),
+        label: `Master Skills (${MASTER_SKILL_STATS.totalSkills}) & Plugins`,
+        hint: `Browse ${MASTER_SKILL_STATS.totalSkills} master skills across ${MASTER_SKILL_STATS.totalDomains} domains and connectors`,
+        icon: <Plug className="w-4 h-4 text-[var(--clavion-ink-muted)]" />,
+        onExecute: () => {
+          onOpenWorkbench('plugins');
+          window.setTimeout(() => window.dispatchEvent(new Event('clavion:open-skills-tab')), 40);
+        },
       },
       {
         id: 'studio_video',
@@ -518,12 +523,36 @@ export function CommandPaletteModal({
     return results;
   }, [query, messagesByConv, conversations, onSelectMessageMatch, onSelectConversation]);
 
+  const skillMatches = useMemo<CommandActionItem[]>(() => {
+    const q = query.trim();
+    if (category !== 'skills' && q.length < 2) return [];
+    const results = searchMasterSkills(q).slice(0, category === 'skills' ? 24 : 8);
+    return results.map((skill) => ({
+      id: `skill_${skill.id}`,
+      section: `Master Skills (#${skill.index})`,
+      category: 'skills',
+      label: skill.name,
+      hint: `${skill.domainTitle} · ${skill.summary}`,
+      icon: <Sparkles className="w-4 h-4 text-[var(--clavion-ink-muted)]" />,
+      onExecute: () => {
+        window.dispatchEvent(
+          new CustomEvent('clavion:draft-prompt', {
+            detail: { text: skill.promptTemplate },
+          }),
+        );
+      },
+    }));
+  }, [query, category]);
+
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
     const scoped =
       category === 'all' ? allItems : allItems.filter((item) => item.category === category);
 
     if (!q) {
+      if (category === 'skills') {
+        return skillMatches;
+      }
       if (category === 'plugins') {
         return scoped.slice(0, 28);
       }
@@ -539,6 +568,10 @@ export function CommandPaletteModal({
       );
     }
 
+    if (category === 'skills') {
+      return skillMatches;
+    }
+
     const baseMatches = scoped
       .filter(
         (item) =>
@@ -546,13 +579,16 @@ export function CommandPaletteModal({
           (item.hint && item.hint.toLowerCase().includes(q)) ||
           item.section.toLowerCase().includes(q),
       )
-      .slice(0, 40);
+      .slice(0, 32);
 
-    if (category === 'all' || category === 'chats') {
+    if (category === 'all') {
+      return [...messageMatches, ...skillMatches, ...baseMatches];
+    }
+    if (category === 'chats') {
       return [...messageMatches, ...baseMatches];
     }
     return baseMatches;
-  }, [allItems, messageMatches, query, category]);
+  }, [allItems, messageMatches, skillMatches, query, category]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -616,7 +652,7 @@ export function CommandPaletteModal({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search chats, agents, 161 plugins, studios, or actions…"
+            placeholder="Search chats, 500 master skills, agents, plugins, or actions…"
             aria-label="Command palette search"
             className="flex-1 bg-transparent text-sm text-[var(--clavion-ink)] placeholder:text-[var(--clavion-ink-subtle)] focus:outline-none"
           />

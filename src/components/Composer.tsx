@@ -88,6 +88,8 @@ import {
 } from '../lib/agentStore';
 import { PluginBrandLogo } from './PluginBrandLogo';
 import type { LabTab } from './WorkbenchModal';
+import type { SeasonalEvent } from '../data/seasonalEvents';
+import { ActionButtonSeasonalCharm, ComposerSeasonalDecor } from './SeasonalCompanion';
 
 interface EngineOption {
   id: ClavionEngineId;
@@ -316,9 +318,16 @@ const BUILTIN_TOOL_SHORTCUTS: SlashCommandOption[] = [
     category: 'tool',
   },
   {
+    cmd: '/skills',
+    label: '500 Master Skills',
+    hint: 'Browse and draft from 500 specialist skills across 20 domains',
+    template: '__OPEN_SKILLS__',
+    category: 'tool',
+  },
+  {
     cmd: '/plugins',
-    label: 'Free Tools',
-    hint: 'Turn on built-in helpers for video, books, code, 3D, voice, maps & files',
+    label: 'Skills & Plugins',
+    hint: 'Browse 500 master skills and built-in tools for video, books, code, 3D & files',
     template: '__OPEN_PLUGINS__',
     category: 'tool',
   },
@@ -633,6 +642,8 @@ interface ComposerProps {
   onStopStreaming: () => void;
   onSend: (prompt: string, attachments: AttachmentPayload[]) => void;
   centeredHome?: boolean;
+  seasonalEvent?: SeasonalEvent;
+  seasonalEnabled?: boolean;
 }
 
 async function readFileAsAttachment(file: File): Promise<AttachmentPayload> {
@@ -732,6 +743,8 @@ export function Composer({
   onStopStreaming,
   onSend,
   centeredHome = false,
+  seasonalEvent,
+  seasonalEnabled = false,
 }: ComposerProps) {
   const [text, setText] = useState('');
   const [attachments, setAttachments] = useState<AttachmentPayload[]>([]);
@@ -931,6 +944,14 @@ export function Composer({
       setSlashDismissed(false);
       setSlashIndex(0);
       onOpenWorkbench('youtube');
+      return;
+    }
+    if (item.template === '__OPEN_SKILLS__') {
+      setText('');
+      setSlashDismissed(false);
+      setSlashIndex(0);
+      onOpenWorkbench('plugins');
+      window.setTimeout(() => window.dispatchEvent(new Event('clavion:open-skills-tab')), 40);
       return;
     }
     if (item.template === '__OPEN_PLUGINS__') {
@@ -1485,11 +1506,11 @@ export function Composer({
 
   return (
     <div
-      className={
+      className={`${
         centeredHome
           ? 'relative z-10 w-full bg-transparent'
           : 'relative z-10 shrink-0 px-3 sm:px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-5 pt-1.5 sm:pt-2 bg-transparent'
-      }
+      } ${seasonalEnabled && seasonalEvent ? 'pt-7 sm:pt-8' : ''}`}
     >
       <div className={centeredHome ? 'w-full max-w-[740px] mx-auto space-y-2' : 'max-w-[740px] mx-auto space-y-1.5'}>
         <input
@@ -1502,6 +1523,7 @@ export function Composer({
         />
 
         <div
+          data-testid="composer-form"
           onDragEnter={(e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -1523,6 +1545,13 @@ export function Composer({
           onPaste={handlePaste}
           className="clavion-composer-shell"
         >
+          {seasonalEnabled && seasonalEvent && (
+            <ComposerSeasonalDecor
+              event={seasonalEvent}
+              enabled={seasonalEnabled}
+              isDark={isDark}
+            />
+          )}
           {dragging && (
             <div className="absolute inset-0 z-10 rounded-[28px] flex items-center justify-center gap-2 bg-[var(--clavion-surface-elevated)]/95 text-sm font-medium text-[var(--clavion-accent-ink)] pointer-events-none border border-dashed border-[var(--clavion-accent)]">
               <Upload className="w-4 h-4" />
@@ -2663,38 +2692,47 @@ export function Composer({
                 )}
               </button>
 
-              {/* Monochrome ChatGPT-style Action Circle: Stop / Send / Voice Mode */}
-              {isStreaming ? (
-                <button
-                  type="button"
-                  onClick={onStopStreaming}
-                  className="w-9 h-9 flex items-center justify-center rounded-full bg-[var(--clavion-ink)] hover:opacity-85 text-[var(--clavion-bg)] active:scale-95 transition-all cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
-                  aria-label="Stop generating"
-                  title="Stop generating"
-                >
-                  <Square className="w-3.5 h-3.5 fill-current" />
-                </button>
-              ) : text.trim() || attachments.length > 0 ? (
-                <button
-                  type="button"
-                  onClick={handleSubmit}
-                  disabled={transcribing}
-                  className="w-9 h-9 flex items-center justify-center rounded-full bg-[var(--clavion-ink)] hover:opacity-85 text-[var(--clavion-bg)] disabled:opacity-45 active:scale-95 transition-all cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
-                  aria-label="Send message"
-                >
-                  <ArrowUp className="w-[18px] h-[18px]" strokeWidth={2.2} />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={onOpenLiveStudio}
-                  className="w-9 h-9 flex items-center justify-center rounded-full bg-[var(--clavion-ink)] hover:opacity-85 text-[var(--clavion-bg)] active:scale-95 transition-all cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
-                  aria-label="Open Clavion Voice Mode"
-                  title="Voice Mode"
-                >
-                  <AudioLines className="w-[18px] h-[18px]" strokeWidth={2} />
-                </button>
-              )}
+              {/* Monochrome ChatGPT-style Action Circle with seasonal corner charm */}
+              <div className="relative group/action-btn shrink-0">
+                {seasonalEnabled && seasonalEvent && (
+                  <ActionButtonSeasonalCharm
+                    charm={seasonalEvent.buttonCharm}
+                    accent={seasonalEvent.accent}
+                    accentSecondary={seasonalEvent.accentSecondary}
+                  />
+                )}
+                {isStreaming ? (
+                  <button
+                    type="button"
+                    onClick={onStopStreaming}
+                    className="w-9 h-9 flex items-center justify-center rounded-full bg-[var(--clavion-ink)] hover:opacity-85 text-[var(--clavion-bg)] active:scale-95 transition-all cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                    aria-label="Stop generating"
+                    title="Stop generating"
+                  >
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                  </button>
+                ) : text.trim() || attachments.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={handleSubmit}
+                    disabled={transcribing}
+                    className="w-9 h-9 flex items-center justify-center rounded-full bg-[var(--clavion-ink)] hover:opacity-85 text-[var(--clavion-bg)] disabled:opacity-45 active:scale-95 transition-all cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                    aria-label="Send message"
+                  >
+                    <ArrowUp className="w-[18px] h-[18px]" strokeWidth={2.2} />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onOpenLiveStudio}
+                    className="w-9 h-9 flex items-center justify-center rounded-full bg-[var(--clavion-ink)] hover:opacity-85 text-[var(--clavion-bg)] active:scale-95 transition-all cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                    aria-label="Open Clavion Voice Mode"
+                    title="Voice Mode"
+                  >
+                    <AudioLines className="w-[18px] h-[18px]" strokeWidth={2} />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

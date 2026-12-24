@@ -689,7 +689,7 @@ export function Sidebar({
               className="w-full flex items-center gap-3 px-3 min-h-[38px] rounded-lg text-[14px] font-normal text-[var(--clavion-ink)]/85 hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/70 transition-colors cursor-pointer text-left whitespace-nowrap"
             >
               <AtSign className="w-[17px] h-[17px] text-[var(--clavion-ink-muted)] shrink-0 stroke-[1.75]" />
-              <span className="truncate">Plugins</span>
+              <span className="truncate">Skills &amp; Plugins</span>
             </button>
 
             <div ref={moreRef} className="relative">

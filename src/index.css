@@ -836,6 +836,68 @@
   animation: clavion-orb-ring 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
+/* Seasonal peeking companion & charm micro-animations (GPU-compositor friendly) */
+@keyframes clavion-pet-breathe {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, -2.5px, 0) rotate(-1deg);
+  }
+}
+
+@keyframes clavion-pet-blink {
+  0%,
+  91%,
+  100% {
+    transform: scaleY(1);
+  }
+  95% {
+    transform: scaleY(0.08);
+  }
+}
+
+@keyframes clavion-pet-sway {
+  0%,
+  100% {
+    transform: rotate(-2deg);
+  }
+  50% {
+    transform: rotate(2.5deg);
+  }
+}
+
+@keyframes clavion-charm-bob {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, -1.5px, 0) rotate(4deg);
+  }
+}
+
+.clavion-pet-breathe {
+  animation: clavion-pet-breathe 3.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.clavion-pet-eyes {
+  animation: clavion-pet-blink 4.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.clavion-pet-sway {
+  animation: clavion-pet-sway 3.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.clavion-charm-bob {
+  animation: clavion-charm-bob 4.2s ease-in-out infinite;
+  will-change: transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

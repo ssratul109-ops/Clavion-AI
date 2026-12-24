@@ -65,6 +65,10 @@ import {
   isAutonomousIntellectPrompt,
 } from './autonomousIntellect.ts';
 import {
+  buildMasterSkillsSystemAddendum,
+  isMasterSkillsInquiry,
+} from '../../shared/masterSkills.ts';
+import {
   ROLE_DEFINITIONS,
   buildActiveRoleInstruction,
   resolveActiveRole,
@@ -945,6 +949,17 @@ export function buildSystemInstruction(params: {
 
   if (params.isEthicalHackingQuery) {
     sections.push(ETHICAL_HACKING_INSTRUCTION);
+  }
+
+  if (params.promptText && params.promptText.trim().length > 1) {
+    const skillsInquiry = isMasterSkillsInquiry(params.promptText);
+    const masterSkillsAddendum = buildMasterSkillsSystemAddendum(params.promptText, {
+      includeOverview: skillsInquiry || isOmniCapabilityInquiry(params.promptText),
+      limit: 5,
+    });
+    if (masterSkillsAddendum) {
+      sections.push(masterSkillsAddendum);
+    }
   }
 
   if (params.includeBrief) {

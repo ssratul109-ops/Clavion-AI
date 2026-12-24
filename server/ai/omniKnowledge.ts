@@ -134,9 +134,12 @@ export function isOmniCapabilityInquiry(prompt: string): boolean {
     /\b(sob\s*(input|kore\s*daw|sikhe\s*fel|koro))\b/i,
     /\b(what\s*(can\s*you\s*do|are\s*your\s*capabilities|are\s*your\s*skills))\b/i,
     /\b(all\s*(your\s*)?(capabilities|skills|powers|features|knowledge))\b/i,
+    /\b500\b.{0,20}\b(skills|master)\b/i,
+    /\b(master\s*skills|sob\s*skill|500\s*ta\s*skill)\b/i,
     /\b(omni|full\s*spectrum|everything\s*you\s*(can\s*do|know))\b/i,
     // Bengali terms
     /(তুমি\s*যা\s*যা\s*পারো|যা\s*পারো\s*সব|সব\s*ইনপুট|তোমার\s*সব\s*(ক্ষমতা|দক্ষতা|জ্ঞান)|কী\s*কী\s*করতে\s*পারো)/,
+    /(৫০০.{0,10}(স্কিল|দক্ষতা)|মাস্টার\s*স্কিল|সব\s*স্কিল)/,
     /(সব\s*কিছু\s*ইনপুট|সব\s*ইনপুট\s*করে\s*দাও)/,
   ];
 

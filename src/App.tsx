@@ -12,8 +12,6 @@ import {
   SquarePen,
   Trash2,
   Upload,
-  Volume2,
-  VolumeX,
   X,
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -22,9 +20,7 @@ import { Composer } from './components/Composer';
 import { EmptyState, type ClavionPillarId } from './components/EmptyState';
 import { HauntedWorldBackdrop } from './components/HauntedWorldBackdrop';
 import {
-  FallingEventPhrases,
   SeasonalCanvas,
-  SeasonalCornerControl,
   useSeasonalController,
 } from './components/SeasonalOverlay';
 import { MessageItem } from './components/MessageItem';
@@ -52,7 +48,11 @@ import {
 } from './lib/agentStore';
 import { getActivePluginDirectives, pinPluginToComposer } from './lib/pluginStore';
 import { buildPersonalizationSummary, loadPersonalization } from './lib/personalizationStore';
-import { supernaturalAudio } from './lib/supernaturalAudio';
+import {
+  HeaderNotificationBell,
+  ScreenNotificationStack,
+} from './components/NotificationCenterUI';
+import { emitAppNotification } from './lib/notificationCenter';
 import { TurnJumpRail } from './components/TurnJumpRail';
 import {
   ACTIVE_PROJECT_STORAGE_KEY,
@@ -284,21 +284,9 @@ export default function App() {
   const [followUpsByMsgId, setFollowUpsByMsgId] = useState<Record<string, string[]>>({});
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [titleMenuOpen, setTitleMenuOpen] = useState(false);
-  const [ambientAudioEnabled, setAmbientAudioEnabled] = useState(false);
   const themeMenuRef = useRef<HTMLDivElement | null>(null);
   const titleMenuRef = useRef<HTMLDivElement | null>(null);
   const seasonal = useSeasonalController();
-
-  useEffect(() => {
-    return () => {
-      supernaturalAudio.destroy();
-    };
-  }, []);
-
-  const handleToggleAmbientAudio = async () => {
-    const next = await supernaturalAudio.toggle();
-    setAmbientAudioEnabled(next);
-  };
 
   // Projects, Workspaces & Temporary Chat state
   const [projects, setProjects] = useState<ProjectWorkspace[]>(() =>
@@ -843,14 +831,13 @@ export default function App() {
           setLocalConversations((prev) => [convRec, ...prev]);
           setLocalMessagesByConv((prev) => ({ ...prev, [digestConvId]: [userRec, aiRec] }));
         }
-        showToast(`Scheduled digest ready: ${task.title}`);
-        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-          try {
-            new Notification('Clavion Scheduled Digest', { body: task.title });
-          } catch {
-            // Ignore notification errors
-          }
-        }
+        emitAppNotification({
+          title: 'Scheduled Digest Ready',
+          body: task.title,
+          category: 'digest',
+          conversationId: digestConvId,
+          alwaysShowBrowser: true,
+        });
       } finally {
         runningScheduleIdsRef.current.delete(task.id);
       }
@@ -1795,6 +1782,18 @@ export default function App() {
 
         await persistCompletedTurn(params, finalAssistantRecord, generatedTitle);
 
+        const cleanNotifBody = (
+          liveDocArtifactRef.current?.title ||
+          accumulatedText.replace(/[#*_`>\[\]]+/g, '').trim()
+        ).slice(0, 115);
+        emitAppNotification({
+          title: generatedTitle || 'Reply ready',
+          body: cleanNotifBody || 'Your response is complete.',
+          category: 'reply',
+          conversationId: params.isTemporary ? undefined : params.convId,
+          alwaysShowBrowser: true,
+        });
+
         if (params.existingAssistantId) {
           setAnswerVersionsByMsgId((prev) => {
             const existing = prev[assistantId] || [];
@@ -2734,6 +2733,8 @@ export default function App() {
     customInstructions: string;
     memoryEnabled: boolean;
     voiceName: string;
+    seasonalEnabled: boolean;
+    seasonalThemeId: string | null;
   }) => {
     try {
       window.localStorage.setItem(HAUNTED_DEFAULT_MIGRATED_KEY, '1');
@@ -2746,6 +2747,7 @@ export default function App() {
     setCustomInstructions(settings.customInstructions);
     setMemoryEnabled(settings.memoryEnabled);
     setVoiceName(settings.voiceName);
+    seasonal.applySettings(settings.seasonalEnabled, settings.seasonalThemeId);
     if (user) {
       await saveProfile({
         theme: settings.theme,
@@ -2754,6 +2756,14 @@ export default function App() {
         memoryEnabled: settings.memoryEnabled,
       });
     }
+    emitAppNotification({
+      title: 'Workspace Preferences Updated',
+      body: settings.seasonalEnabled
+        ? 'Theme, seasonal companion, and silent alert preferences saved.'
+        : 'Theme and silent alert preferences saved.',
+      category: settings.seasonalEnabled ? 'seasonal' : 'workspace',
+      alwaysShowBrowser: false,
+    });
   };
 
   const activeMemoryCount = memories.filter((m) => m.active).length;
@@ -2994,6 +3004,16 @@ export default function App() {
 
   return (
     <div className="h-dvh w-full flex overflow-hidden bg-[var(--clavion-bg)] text-[var(--clavion-ink)] clavion-safe-shell">
+      <ScreenNotificationStack
+        onSelectConversation={(convId) => {
+          setIsTemporaryChat(false);
+          setTempMessages([]);
+          setActiveConversationId(convId);
+          setStreamError(null);
+          setLastRetryContext(null);
+          setMemorySuggestion(null);
+        }}
+      />
       <Sidebar
         open={sidebarOpen}
         width={sidebarWidth}
@@ -3046,13 +3066,6 @@ export default function App() {
         <SeasonalCanvas
           event={seasonal.activeEvent}
           enabled={!seasonal.disabled}
-          isDark={themePref === 'dark'}
-        />
-        <FallingEventPhrases
-          event={seasonal.activeEvent}
-          phrases={seasonal.fallingPhrases}
-          enabled={!seasonal.disabled}
-          dimmed={displayedMessages.length > 0}
           isDark={themePref === 'dark'}
         />
 
@@ -3192,6 +3205,18 @@ export default function App() {
               <Search className="w-4 h-4 shrink-0" />
             </button>
 
+            <HeaderNotificationBell
+              onSelectConversation={(convId) => {
+                setIsTemporaryChat(false);
+                setTempMessages([]);
+                setActiveConversationId(convId);
+                setStreamError(null);
+                setLastRetryContext(null);
+                setMemorySuggestion(null);
+              }}
+              onOpenSettings={() => setSettingsModalOpen(true)}
+            />
+
             <PWAInstallButton variant="header" />
 
             <div className="relative" ref={themeMenuRef}>
@@ -3202,7 +3227,7 @@ export default function App() {
                 aria-label="Select color theme"
                 aria-haspopup="menu"
                 aria-expanded={themeMenuOpen}
-                title="Change workspace theme & soundscape"
+                title="Change workspace theme"
               >
                 <span
                   className="w-3 h-3 sm:w-2.5 sm:h-2.5 rounded-full border border-[var(--clavion-border-strong)] ring-1 ring-black/10 dark:ring-white/15 shrink-0"
@@ -3253,33 +3278,6 @@ export default function App() {
                       </button>
                     );
                   })}
-
-                  <div className="my-1 border-t border-[var(--clavion-border)]" />
-
-                  <button
-                    type="button"
-                    data-testid="ambient-audio-toggle"
-                    onClick={() => void handleToggleAmbientAudio()}
-                    aria-pressed={ambientAudioEnabled}
-                    aria-label={ambientAudioEnabled ? 'Mute atmospheric ambient sound' : 'Enable atmospheric ambient sound'}
-                    className={`w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                      ambientAudioEnabled
-                        ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
-                        : 'text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)]'
-                    }`}
-                  >
-                    <span className="inline-flex items-center gap-2 min-w-0">
-                      {ambientAudioEnabled ? (
-                        <Volume2 className="w-3.5 h-3.5 shrink-0" />
-                      ) : (
-                        <VolumeX className="w-3.5 h-3.5 text-[var(--clavion-ink-muted)] shrink-0" />
-                      )}
-                      <span className="truncate">Soundscape</span>
-                    </span>
-                    <span className="text-[10.5px] font-mono-code opacity-80 shrink-0">
-                      {ambientAudioEnabled ? 'On' : 'Off'}
-                    </span>
-                  </button>
                 </div>
               )}
             </div>
@@ -3308,23 +3306,6 @@ export default function App() {
               </button>
             )}
 
-            <SeasonalCornerControl
-              activeEvent={seasonal.activeEvent}
-              autoEvent={seasonal.autoEvent}
-              title={seasonal.title}
-              disabled={seasonal.disabled}
-              isPreviewing={seasonal.isPreviewing}
-              calendarOpen={seasonal.calendarOpen}
-              onToggleCalendar={() => seasonal.setCalendarOpen((prev) => !prev)}
-              onCloseCalendar={() => seasonal.setCalendarOpen(false)}
-              onDisable={seasonal.disableEffects}
-              onEnable={seasonal.enableEffects}
-              onSelectPreview={seasonal.selectPreviewEvent}
-              onSendWishInChat={(wishPrompt) => {
-                void handleSend(wishPrompt, [], mode);
-              }}
-              onToast={showToast}
-            />
           </div>
         </header>
 
@@ -3471,6 +3452,8 @@ export default function App() {
                       onStopStreaming={() => {
                         abortControllerRef.current?.abort();
                       }}
+                      seasonalEvent={seasonal.activeEvent}
+                      seasonalEnabled={!seasonal.disabled}
                       onSend={(prompt, attachments) => void handleSend(prompt, attachments)}
                     />
                   }
@@ -3781,6 +3764,8 @@ export default function App() {
                 onStopStreaming={() => {
                   abortControllerRef.current?.abort();
                 }}
+                seasonalEvent={seasonal.activeEvent}
+                seasonalEnabled={!seasonal.disabled}
                 onSend={(prompt, attachments) => void handleSend(prompt, attachments)}
               />
             )}
@@ -3842,6 +3827,9 @@ export default function App() {
             customInstructions={customInstructions}
             memoryEnabled={memoryEnabled}
             voiceName={voiceName}
+            seasonalEnabled={!seasonal.disabled}
+            seasonalThemeId={seasonal.selectedThemeId}
+            autoSeasonalEvent={seasonal.autoEvent}
             onSave={handleSaveSettings}
           />
         </Suspense>

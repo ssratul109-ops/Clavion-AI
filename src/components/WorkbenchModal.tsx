@@ -215,8 +215,8 @@ const STUDIO_TAB_META: Record<LabTab, { label: string; subtitle: string }> = {
     subtitle: 'Turn any article or set of notes into a natural two-person chat.',
   },
   plugins: {
-    label: 'Free Tools',
-    subtitle: 'Switch built-in helpers for search, writing, media, and documents.',
+    label: 'Skills & Plugins',
+    subtitle: '500 built-in master skills across 20 domains, plus app connectors.',
   },
   apex_core: {
     label: 'Advanced Lab',

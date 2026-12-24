@@ -26,27 +26,38 @@ import {
   type SeasonalEvent,
 } from '../data/seasonalEvents';
 
-const SEASONAL_PREFS_KEY = 'clavion_seasonal_prefs_v1';
+export const SEASONAL_PREFS_KEY = 'clavion_seasonal_prefs_v1';
+export const SEASONAL_PREFS_UPDATED_EVENT = 'clavion:seasonal-prefs-updated';
 
-interface SeasonalPrefs {
-  disabled: boolean;
+export interface SeasonalPrefs {
+  enabled: boolean;
+  selectedThemeId: string | null;
 }
 
-function loadSeasonalPrefs(): SeasonalPrefs {
-  if (typeof window === 'undefined') return { disabled: false };
+export function loadSeasonalPrefs(): SeasonalPrefs {
+  if (typeof window === 'undefined') return { enabled: true, selectedThemeId: null };
   try {
     const raw = window.localStorage.getItem(SEASONAL_PREFS_KEY);
-    if (!raw) return { disabled: false };
-    const parsed = JSON.parse(raw) as Partial<SeasonalPrefs>;
-    return { disabled: parsed.disabled === true };
+    if (!raw) return { enabled: true, selectedThemeId: null };
+    const parsed = JSON.parse(raw) as Partial<SeasonalPrefs> & { disabled?: boolean };
+    const enabled =
+      typeof parsed.enabled === 'boolean' ? parsed.enabled : parsed.disabled !== true;
+    const selectedThemeId =
+      typeof parsed.selectedThemeId === 'string' && parsed.selectedThemeId.trim()
+        ? parsed.selectedThemeId
+        : null;
+    return { enabled, selectedThemeId };
   } catch {
-    return { disabled: false };
+    return { enabled: true, selectedThemeId: null };
   }
 }
 
-function saveSeasonalPrefs(prefs: SeasonalPrefs) {
+export function saveSeasonalPrefs(prefs: SeasonalPrefs) {
   try {
     window.localStorage.setItem(SEASONAL_PREFS_KEY, JSON.stringify(prefs));
+    window.dispatchEvent(
+      new CustomEvent<SeasonalPrefs>(SEASONAL_PREFS_UPDATED_EVENT, { detail: prefs }),
+    );
   } catch {
     // Ignore storage quota / privacy mode errors
   }
@@ -55,30 +66,44 @@ function saveSeasonalPrefs(prefs: SeasonalPrefs) {
 export function useSeasonalController() {
   const [now, setNow] = useState<Date>(() => new Date());
   const [prefs, setPrefs] = useState<SeasonalPrefs>(() => loadSeasonalPrefs());
-  const [previewEventId, setPreviewEventId] = useState<string | null>(null);
   const [calendarOpen, setCalendarOpen] = useState(false);
 
-  // Auto-update at midnight / month rollover every 60s and when tab regains focus
+  // Auto-update at midnight / month rollover every 60s and sync Settings changes live
   useEffect(() => {
     const tick = () => setNow(new Date());
     const id = window.setInterval(tick, 60_000);
     const onVisible = () => {
       if (document.visibilityState === 'visible') tick();
     };
+    const onPrefsUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<SeasonalPrefs>).detail;
+      if (detail) {
+        setPrefs(detail);
+      } else {
+        setPrefs(loadSeasonalPrefs());
+      }
+    };
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === SEASONAL_PREFS_KEY) setPrefs(loadSeasonalPrefs());
+    };
     document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener(SEASONAL_PREFS_UPDATED_EVENT, onPrefsUpdated);
+    window.addEventListener('storage', onStorage);
     return () => {
       window.clearInterval(id);
       document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener(SEASONAL_PREFS_UPDATED_EVENT, onPrefsUpdated);
+      window.removeEventListener('storage', onStorage);
     };
   }, []);
 
   const autoEvent = useMemo(() => resolveActiveSeasonalEvent(now), [now]);
   const activeEvent = useMemo(() => {
-    if (previewEventId) {
-      return SEASONAL_EVENTS.find((ev) => ev.id === previewEventId) || autoEvent;
+    if (prefs.selectedThemeId) {
+      return SEASONAL_EVENTS.find((ev) => ev.id === prefs.selectedThemeId) || autoEvent;
     }
     return autoEvent;
-  }, [previewEventId, autoEvent]);
+  }, [prefs.selectedThemeId, autoEvent]);
 
   const title = useMemo(() => formatSeasonalTitle(activeEvent, now), [activeEvent, now]);
   const fallingPhrases = useMemo(
@@ -88,26 +113,34 @@ export function useSeasonalController() {
 
   const disableEffects = useCallback(() => {
     setCalendarOpen(false);
-    setPreviewEventId(null);
-    const next: SeasonalPrefs = { disabled: true };
-    setPrefs(next);
-    saveSeasonalPrefs(next);
-  }, []);
-
-  const enableEffects = useCallback(() => {
-    const next: SeasonalPrefs = { disabled: false };
-    setPrefs(next);
-    saveSeasonalPrefs(next);
-  }, []);
-
-  const selectPreviewEvent = useCallback((eventId: string | null) => {
-    setPreviewEventId(eventId);
     setPrefs((prev) => {
-      if (!prev.disabled) return prev;
-      const next: SeasonalPrefs = { disabled: false };
+      const next: SeasonalPrefs = { ...prev, enabled: false };
       saveSeasonalPrefs(next);
       return next;
     });
+  }, []);
+
+  const enableEffects = useCallback(() => {
+    setPrefs((prev) => {
+      const next: SeasonalPrefs = { ...prev, enabled: true };
+      saveSeasonalPrefs(next);
+      return next;
+    });
+  }, []);
+
+  const selectPreviewEvent = useCallback((eventId: string | null) => {
+    const next: SeasonalPrefs = {
+      enabled: true,
+      selectedThemeId: eventId,
+    };
+    setPrefs(next);
+    saveSeasonalPrefs(next);
+  }, []);
+
+  const applySettings = useCallback((enabled: boolean, selectedThemeId: string | null) => {
+    const next: SeasonalPrefs = { enabled, selectedThemeId };
+    setPrefs(next);
+    saveSeasonalPrefs(next);
   }, []);
 
   return {
@@ -116,13 +149,16 @@ export function useSeasonalController() {
     activeEvent,
     title,
     fallingPhrases,
-    disabled: prefs.disabled,
-    isPreviewing: Boolean(previewEventId),
+    enabled: prefs.enabled,
+    disabled: !prefs.enabled,
+    selectedThemeId: prefs.selectedThemeId,
+    isPreviewing: Boolean(prefs.selectedThemeId),
     calendarOpen,
     setCalendarOpen,
     disableEffects,
     enableEffects,
     selectPreviewEvent,
+    applySettings,
   };
 }
 
@@ -157,106 +193,7 @@ function EffectIcon({
   }
 }
 
-/* ============================================================================
-   Subtle Click Burst Sound Synthesizer (Zero external files, gentle volume)
-   ============================================================================ */
-
-let sharedAudioCtx: AudioContext | null = null;
-
-function playBurstSound(style: SeasonalBurstStyle) {
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    if (!sharedAudioCtx) sharedAudioCtx = new AudioCtx();
-    const ctx = sharedAudioCtx;
-    if (ctx.state === 'suspended') {
-      void ctx.resume();
-    }
-    const now = ctx.currentTime;
-
-    if (
-      style === 'frost_shatter' ||
-      style === 'aurora_sparkle' ||
-      style === 'crescent_starburst'
-    ) {
-      const freqs = style === 'frost_shatter' ? [1318, 1760, 2349] : [880, 1174, 1567];
-      freqs.forEach((f, idx) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(f, now + idx * 0.02);
-        osc.frequency.exponentialRampToValueAtTime(f * 1.12, now + 0.34 + idx * 0.03);
-        gain.gain.setValueAtTime(0.001, now + idx * 0.02);
-        gain.gain.linearRampToValueAtTime(0.048, now + idx * 0.02 + 0.015);
-        gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.4 + idx * 0.04);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now + idx * 0.02);
-        osc.stop(now + 0.48 + idx * 0.04);
-      });
-      return;
-    }
-
-    if (style === 'rain_ripple') {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(520, now);
-      osc.frequency.exponentialRampToValueAtTime(1040, now + 0.14);
-      gain.gain.setValueAtTime(0.055, now);
-      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.24);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.26);
-      return;
-    }
-
-    // Crisp filtered firework pop + warm subtle sub thump
-    const bufferSize = Math.floor(ctx.sampleRate * 0.36);
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      const env = Math.pow(1 - i / bufferSize, 2.35);
-      data[i] = (Math.random() * 2 - 1) * env;
-    }
-    const noise = ctx.createBufferSource();
-    noise.buffer = buffer;
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(
-      style === 'firework_grand' || style === 'crimson_emerald_salute' ? 680 : 1200,
-      now,
-    );
-    filter.Q.setValueAtTime(0.85, now);
-
-    const nGain = ctx.createGain();
-    nGain.gain.setValueAtTime(0.11, now);
-    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
-
-    noise.connect(filter);
-    filter.connect(nGain);
-    nGain.connect(ctx.destination);
-    noise.start(now);
-
-    const sub = ctx.createOscillator();
-    const sGain = ctx.createGain();
-    sub.type = 'triangle';
-    sub.frequency.setValueAtTime(150, now);
-    sub.frequency.exponentialRampToValueAtTime(42, now + 0.18);
-    sGain.gain.setValueAtTime(0.085, now);
-    sGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.2);
-    sub.connect(sGain);
-    sGain.connect(ctx.destination);
-    sub.start(now);
-    sub.stop(now + 0.22);
-  } catch {
-    // Audio silently skipped when unavailable
-  }
-}
+/* Click burst audio removed for calm, strictly silent UX. */
 
 /* ============================================================================
    Burst Event Bus (supports viewport clientX/clientY OR relative rx/ry [0..1])
@@ -989,7 +926,6 @@ export function SeasonalCanvas({
           : height * (detail.ry ?? 0.34);
       const bStyle = detail.style || event.burstStyle;
       spawnBurst(x, y, bStyle, detail.intensity ?? 1, false);
-      playBurstSound(bStyle);
     };
 
     window.addEventListener('pointermove', onPointerMove, { passive: true });
@@ -1336,16 +1272,26 @@ export function SeasonalCanvas({
           }
         }
 
-        // Draw crisp, calm, Claude-level micro-particles!
+        // Draw crisp, calm, studio-grade micro-particles + soft starry bokeh!
         if (effect === 'snowfall') {
-          if (p.depth > 0.78) {
-            const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 1.45);
-            g.addColorStop(0, `rgba(${p.color},${p.alpha})`);
-            g.addColorStop(0.55, `rgba(${p.color},${p.alpha * 0.52})`);
+          if (p.depth > 0.91) {
+            const twinkle = 0.48 + Math.abs(Math.sin(time * 2.1 + p.phase)) * 0.52;
+            ctx.save();
+            ctx.translate(p.x, p.y);
+            ctx.fillStyle = isDark
+              ? `rgba(224,242,254,${p.alpha * twinkle})`
+              : `rgba(56,189,248,${p.alpha * 0.72 * twinkle})`;
+            drawMicroStar(ctx, p.r * 1.55);
+            ctx.restore();
+          } else if (p.depth > 0.72) {
+            const bokehR = p.r * 2.15;
+            const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, bokehR);
+            g.addColorStop(0, `rgba(${p.color},${p.alpha * 0.92})`);
+            g.addColorStop(0.45, `rgba(${p.color},${p.alpha * 0.36})`);
             g.addColorStop(1, `rgba(${p.color},0)`);
             ctx.fillStyle = g;
             ctx.beginPath();
-            ctx.arc(p.x, p.y, p.r * 1.45, 0, Math.PI * 2);
+            ctx.arc(p.x, p.y, bokehR, 0, Math.PI * 2);
             ctx.fill();
           } else {
             ctx.fillStyle = `rgba(${p.color},${p.alpha})`;
