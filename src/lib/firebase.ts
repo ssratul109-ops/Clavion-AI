@@ -41,11 +41,24 @@ export const WORKSPACE_SCOPES = [
 
 export const db = createFirestoreClient();
 export const auth = getAuth(app);
-export const googleAuthProvider = new GoogleAuthProvider();
+
+/**
+ * Clean base Google Sign-In provider (email + profile only).
+ * Avoids triggering Google's restricted Workspace-scope verification block on mobile & secondary accounts.
+ */
+export const basicGoogleAuthProvider = new GoogleAuthProvider();
+basicGoogleAuthProvider.setCustomParameters({ prompt: 'select_account' });
+
+/**
+ * Full Google Workspace provider (Drive, Gmail, Calendar) used only when explicitly connecting Workspace tools.
+ */
+export const googleWorkspaceProvider = new GoogleAuthProvider();
 for (const scope of WORKSPACE_SCOPES) {
-  googleAuthProvider.addScope(scope);
+  googleWorkspaceProvider.addScope(scope);
 }
-googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
+googleWorkspaceProvider.setCustomParameters({ prompt: 'select_account' });
+
+export const googleAuthProvider = googleWorkspaceProvider;
 
 // Strictly in-memory OAuth access token cache (never stored in localStorage/sessionStorage).
 let cachedWorkspaceAccessToken: string | null = null;

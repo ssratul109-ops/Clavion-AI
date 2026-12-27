@@ -17,15 +17,19 @@ import {
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { Composer } from './components/Composer';
+import { ConfirmDialog } from './components/ConfirmDialog';
 import { EmptyState, type ClavionPillarId } from './components/EmptyState';
 import { HauntedWorldBackdrop } from './components/HauntedWorldBackdrop';
+import { HelpShortcutsModal } from './components/HelpShortcutsModal';
 import {
   SeasonalCanvas,
   useSeasonalController,
 } from './components/SeasonalOverlay';
 import { MessageItem } from './components/MessageItem';
+import { ModelSelectorDropdown } from './components/ModelSelectorDropdown';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import type { SettingsTabId } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { ThreadSkeleton } from './components/SkeletonLoader';
 import { SourcesPanel } from './components/SourcesPanel';
@@ -52,6 +56,7 @@ import {
   HeaderNotificationBell,
   ScreenNotificationStack,
 } from './components/NotificationCenterUI';
+import { AuthRecoveryBanner } from './components/AuthRecoveryBanner';
 import { emitAppNotification } from './lib/notificationCenter';
 import { TurnJumpRail } from './components/TurnJumpRail';
 import {
@@ -73,6 +78,7 @@ import {
   MODE_LABELS,
   PROJECTS_STORAGE_KEY,
   readJsonStorage,
+  resolveIsDarkTheme,
   saveLocalPrefs,
   saveSidebarWidth,
   THEME_EXPLICIT_STORAGE_KEY,
@@ -81,6 +87,10 @@ import {
   YOUTUBE_CLONE_STORAGE_KEY,
   type RetryContext,
 } from './lib/workspaceStorage';
+import {
+  buildConversationsJsonExport,
+  buildConversationsMarkdownExport,
+} from './lib/conversationGroups';
 import {
   createChatMessage,
   createConversation,
@@ -147,8 +157,12 @@ import type {
   MemorySuggestion,
   PlaceCitationItem,
   ProjectWorkspace,
+  ResponseStyle,
+  SearchFocus,
   StreamEvent,
+  TextSizePreference,
   ThemePreference,
+  ThinkingEffortOption,
   ToolExecutionStep,
   ToolPreset,
   YouTubeAssistantContext,
@@ -186,6 +200,9 @@ const LazySharedChatView = lazy(() =>
 const LazyAdminDashboard = lazy(() =>
   import('./admin/AdminDashboard').then((mod) => ({ default: mod.AdminDashboard })),
 );
+const LazyClavionAgentPanel = lazy(() =>
+  import('./components/ClavionAgentPanel').then((mod) => ({ default: mod.ClavionAgentPanel })),
+);
 
 
 
@@ -195,9 +212,11 @@ export default function App() {
     authReady,
     profile,
     signingIn,
-    authError,
+    authIssue,
+    dismissAuthError,
     isSuperAdmin,
     signInWithGoogle,
+    signInWithGoogleRedirect,
     reconnectWorkspace,
     signOutUser,
     saveProfile,
@@ -247,9 +266,26 @@ export default function App() {
 
   // Theme & preferences (hydrated from localStorage for guests, synced with Firestore when signed in)
   const [themePref, setThemePref] = useState<ThemePreference>(initialPrefs.theme);
+  const [textSizePref, setTextSizePref] = useState<TextSizePreference>(
+    initialPrefs.textSize || 'comfortable',
+  );
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : false,
+  );
   const [mode, setMode] = useState<IntelligenceMode>(initialPrefs.defaultMode);
   const [preferredModel, setPreferredModel] = useState<ClavionEngineId>(
     initialPrefs.preferredModel,
+  );
+  const [thinkingEffort, setThinkingEffort] = useState<ThinkingEffortOption>(
+    initialPrefs.thinkingEffort || 'auto',
+  );
+  const [responseStyle, setResponseStyle] = useState<ResponseStyle>(
+    initialPrefs.responseStyle || 'balanced',
+  );
+  const [searchFocus, setSearchFocus] = useState<SearchFocus>(
+    initialPrefs.searchFocus || 'all',
   );
   const [customInstructions, setCustomInstructions] = useState(initialPrefs.customInstructions);
   const [memoryEnabled, setMemoryEnabled] = useState(initialPrefs.memoryEnabled);
@@ -270,14 +306,60 @@ export default function App() {
   }, [sidebarWidth]);
   const [memoryModalOpen, setMemoryModalOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>('general');
+  const [helpModalOpen, setHelpModalOpen] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<
+    | { kind: 'delete_conv'; convId: string; title: string }
+    | { kind: 'clear_local_history' }
+    | null
+  >(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
   const [liveStudioOpen, setLiveStudioOpen] = useState(false);
   const [sourcesPanelOpen, setSourcesPanelOpen] = useState(false);
   const [focusedSourcesMsgId, setFocusedSourcesMsgId] = useState<string | null>(null);
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
   const [workbenchInitialTab, setWorkbenchInitialTab] = useState<LabTab>('deep_research');
+  const [agentPanelOpen, setAgentPanelOpen] = useState(false);
   const [projectModalOpen, setProjectModalOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [promptLibraryOpen, setPromptLibraryOpen] = useState(false);
+  const closeAllWorkspaceViews = useCallback(() => {
+    setMemoryModalOpen(false);
+    setSettingsModalOpen(false);
+    setLiveStudioOpen(false);
+    setWorkbenchOpen(false);
+    setAgentPanelOpen(false);
+    setProjectModalOpen(false);
+    setPromptLibraryOpen(false);
+  }, []);
+  const openWorkspaceView = useCallback(
+    (
+      view: 'memory' | 'settings' | 'live' | 'workbench' | 'agent' | 'projects' | 'prompts',
+      opts?: { settingsTab?: SettingsTabId; workbenchTab?: LabTab },
+    ) => {
+      closeAllWorkspaceViews();
+      if (view === 'memory') setMemoryModalOpen(true);
+      else if (view === 'settings') {
+        if (opts?.settingsTab) setSettingsInitialTab(opts.settingsTab);
+        setSettingsModalOpen(true);
+      } else if (view === 'live') setLiveStudioOpen(true);
+      else if (view === 'workbench') {
+        if (opts?.workbenchTab) setWorkbenchInitialTab(opts.workbenchTab);
+        setWorkbenchOpen(true);
+      } else if (view === 'agent') setAgentPanelOpen(true);
+      else if (view === 'projects') setProjectModalOpen(true);
+      else if (view === 'prompts') setPromptLibraryOpen(true);
+    },
+    [closeAllWorkspaceViews],
+  );
+  const hasActiveWorkspaceView =
+    memoryModalOpen ||
+    settingsModalOpen ||
+    liveStudioOpen ||
+    workbenchOpen ||
+    agentPanelOpen ||
+    projectModalOpen ||
+    promptLibraryOpen;
   const [pendingScrollMessageId, setPendingScrollMessageId] = useState<string | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [activeArtifact, setActiveArtifact] = useState<ArtifactItem | null>(null);
@@ -512,7 +594,9 @@ export default function App() {
         if (!explicitChoice) {
           return prev;
         }
-        return profile.theme === 'light' ? 'light' : 'dark';
+        return profile.theme === 'light' || profile.theme === 'dark' || profile.theme === 'system'
+          ? profile.theme
+          : 'system';
       });
       setMode(profile.defaultMode);
       setCustomInstructions(profile.customInstructions);
@@ -524,13 +608,28 @@ export default function App() {
   useEffect(() => {
     saveLocalPrefs({
       theme: themePref,
+      textSize: textSizePref,
       defaultMode: mode,
       preferredModel,
       customInstructions,
       memoryEnabled,
       voiceName,
+      thinkingEffort,
+      responseStyle,
+      searchFocus,
     });
-  }, [themePref, mode, preferredModel, customInstructions, memoryEnabled, voiceName]);
+  }, [
+    themePref,
+    textSizePref,
+    mode,
+    preferredModel,
+    customInstructions,
+    memoryEnabled,
+    voiceName,
+    thinkingEffort,
+    responseStyle,
+    searchFocus,
+  ]);
 
   useEffect(() => {
     writeJsonStorage(PROJECTS_STORAGE_KEY, projects.slice(0, 40));
@@ -585,17 +684,28 @@ export default function App() {
     writeJsonStorage(`clavion_cloud_msgs_${user.uid}`, pendingCloudMessages);
   }, [user, pendingCloudMessages]);
 
-  // Apply Tailwind .dark theme class on <html>
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const sync = () => setSystemPrefersDark(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  const resolvedIsDark = resolveIsDarkTheme(themePref, systemPrefersDark);
+
+  // Apply Tailwind .dark theme class and text-size attribute on <html>
   useEffect(() => {
     const root = document.documentElement;
-    const shouldBeDark = themePref === 'dark';
-    root.classList.toggle('dark', shouldBeDark);
+    root.classList.toggle('dark', resolvedIsDark);
     root.classList.remove('golden');
+    root.setAttribute('data-clavion-text-size', textSizePref);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', shouldBeDark ? '#121214' : '#FAF9F6');
+      metaTheme.setAttribute('content', resolvedIsDark ? '#121214' : '#FFFFFF');
     }
-  }, [themePref]);
+  }, [resolvedIsDark, textSizePref]);
 
   // Close header popovers on outside click or Escape
   useEffect(() => {
@@ -1014,6 +1124,7 @@ export default function App() {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
     }
+    closeAllWorkspaceViews();
     setIsTemporaryChat(false);
     setTempMessages([]);
     setStreamingMessage(null);
@@ -1033,6 +1144,7 @@ export default function App() {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
     }
+    closeAllWorkspaceViews();
     setIsTemporaryChat(true);
     setTempMessages([]);
     setStreamingMessage(null);
@@ -1620,6 +1732,9 @@ export default function App() {
             prompt: params.userPrompt,
             mode: params.selectedMode,
             preferredModel,
+            thinkingOverride: thinkingEffort === 'auto' ? undefined : thinkingEffort,
+            responseStyle,
+            searchFocus,
             projectContext,
             toolPreset,
             userLocation,
@@ -1929,6 +2044,9 @@ export default function App() {
       localMessagesByConv,
       customInstructions,
       preferredModel,
+      thinkingEffort,
+      responseStyle,
+      searchFocus,
       activeProject,
       toolPreset,
       userLocation,
@@ -2727,14 +2845,89 @@ export default function App() {
     showToast('Voice transcript saved to Recents');
   };
 
+  const requestDeleteConversation = (id: string) => {
+    const target = conversations.find((c) => c.id === id);
+    setPendingConfirm({
+      kind: 'delete_conv',
+      convId: id,
+      title: target?.title || 'this conversation',
+    });
+  };
+
+  const handleConfirmDialogAction = async () => {
+    if (!pendingConfirm) return;
+    setConfirmBusy(true);
+    try {
+      if (pendingConfirm.kind === 'delete_conv') {
+        await handleDeleteConversation(pendingConfirm.convId);
+        showToast('Conversation deleted');
+      } else if (pendingConfirm.kind === 'clear_local_history') {
+        setLocalConversations([]);
+        setLocalMessagesByConv({});
+        setPendingCloudConvs([]);
+        setPendingCloudMessages({});
+        if (!user) {
+          setActiveConversationId(null);
+        }
+        try {
+          window.localStorage.removeItem(GUEST_CONVS_STORAGE_KEY);
+          window.localStorage.removeItem(GUEST_MSGS_STORAGE_KEY);
+          if (user) {
+            window.localStorage.removeItem(`clavion_cloud_convs_${user.uid}`);
+            window.localStorage.removeItem(`clavion_cloud_msgs_${user.uid}`);
+          }
+        } catch {
+          // Ignore storage restrictions
+        }
+        showToast('Local browser chat history cleared');
+      }
+      setPendingConfirm(null);
+    } finally {
+      setConfirmBusy(false);
+    }
+  };
+
+  const handleExportAllChats = (format: 'json' | 'markdown') => {
+    const messagesByConvId = user ? pendingCloudMessages : localMessagesByConv;
+    if (format === 'json') {
+      const content = buildConversationsJsonExport({
+        conversations,
+        messagesByConvId,
+        userEmail: user?.email,
+      });
+      downloadTextFile(
+        content,
+        `clavion-workspace-${new Date().toISOString().slice(0, 10)}.json`,
+        'application/json',
+      );
+    } else {
+      const content = buildConversationsMarkdownExport({
+        conversations,
+        messagesByConvId,
+      });
+      downloadTextFile(
+        content,
+        `clavion-workspace-${new Date().toISOString().slice(0, 10)}.md`,
+        'text/markdown',
+      );
+    }
+    showToast(`Exported workspace (${format.toUpperCase()})`);
+  };
+
   const handleSaveSettings = async (settings: {
     theme: ThemePreference;
+    textSize: TextSizePreference;
     defaultMode: IntelligenceMode;
+    preferredModel: ClavionEngineId;
+    thinkingEffort: ThinkingEffortOption;
+    responseStyle: ResponseStyle;
+    searchFocus: SearchFocus;
     customInstructions: string;
     memoryEnabled: boolean;
     voiceName: string;
     seasonalEnabled: boolean;
     seasonalThemeId: string | null;
+    displayName?: string;
   }) => {
     try {
       window.localStorage.setItem(HAUNTED_DEFAULT_MIGRATED_KEY, '1');
@@ -2743,7 +2936,12 @@ export default function App() {
       // Ignore storage restrictions
     }
     setThemePref(settings.theme);
+    setTextSizePref(settings.textSize);
     setMode(settings.defaultMode);
+    setPreferredModel(settings.preferredModel);
+    setThinkingEffort(settings.thinkingEffort);
+    setResponseStyle(settings.responseStyle);
+    setSearchFocus(settings.searchFocus);
     setCustomInstructions(settings.customInstructions);
     setMemoryEnabled(settings.memoryEnabled);
     setVoiceName(settings.voiceName);
@@ -2754,13 +2952,14 @@ export default function App() {
         defaultMode: settings.defaultMode,
         customInstructions: settings.customInstructions,
         memoryEnabled: settings.memoryEnabled,
+        ...(settings.displayName ? { displayName: settings.displayName } : {}),
       });
     }
     emitAppNotification({
       title: 'Workspace Preferences Updated',
       body: settings.seasonalEnabled
-        ? 'Theme, seasonal companion, and silent alert preferences saved.'
-        : 'Theme and silent alert preferences saved.',
+        ? 'Settings, seasonal companion, and silent alert preferences saved.'
+        : 'Settings and silent alert preferences saved.',
       category: settings.seasonalEnabled ? 'seasonal' : 'workspace',
       alwaysShowBrowser: false,
     });
@@ -2803,9 +3002,13 @@ export default function App() {
           user={user}
           authReady={authReady}
           signingIn={signingIn}
+          authIssue={authIssue}
           themePref={themePref}
           onSelectTheme={selectTheme}
           onSignIn={() => void signInWithGoogle()}
+          onTryRedirectSignIn={() => void signInWithGoogleRedirect()}
+          onTryPopupSignIn={() => void signInWithGoogle({ allowWebViewAttempt: true, forcePopup: true })}
+          onDismissAuthIssue={dismissAuthError}
           onSignOut={() => void signOutUser()}
           onNavigateHome={() => navigateTo('/')}
         />
@@ -3004,6 +3207,13 @@ export default function App() {
 
   return (
     <div className="h-dvh w-full flex overflow-hidden bg-[var(--clavion-bg)] text-[var(--clavion-ink)] clavion-safe-shell">
+      <AuthRecoveryBanner
+        issue={authIssue}
+        signingIn={signingIn}
+        onTryRedirect={() => void signInWithGoogleRedirect()}
+        onTryPopup={() => void signInWithGoogle({ allowWebViewAttempt: true, forcePopup: true })}
+        onDismiss={dismissAuthError}
+      />
       <ScreenNotificationStack
         onSelectConversation={(convId) => {
           setIsTemporaryChat(false);
@@ -3025,6 +3235,7 @@ export default function App() {
         conversations={conversations}
         activeConversationId={activeConversationId}
         onSelectConversation={(id) => {
+          closeAllWorkspaceViews();
           setIsTemporaryChat(false);
           setTempMessages([]);
           setActiveConversationId(id);
@@ -3038,20 +3249,34 @@ export default function App() {
         projects={projects}
         activeProjectId={activeProjectId}
         convProjectMap={convProjectMap}
-        onSelectProject={(pid) => setActiveProjectId(pid)}
-        onOpenProjects={() => setProjectModalOpen(true)}
+        onSelectProject={(pid) => {
+          closeAllWorkspaceViews();
+          setActiveProjectId(pid);
+        }}
+        onAssignConversationProject={(convId, pid) => {
+          setConvProjectMap((prev) => {
+            const next = { ...prev };
+            if (pid) next[convId] = pid;
+            else delete next[convId];
+            return next;
+          });
+          showToast(pid ? 'Moved chat to project' : 'Removed from project');
+        }}
+        onOpenProjects={() => openWorkspaceView('projects')}
         onRenameConversation={(id, title) => void handleRenameConversation(id, title)}
         onTogglePinConversation={(id, pinned) => void handleTogglePin(id, pinned)}
-        onDeleteConversation={(id) => void handleDeleteConversation(id)}
+        onDeleteConversation={(id) => requestDeleteConversation(id)}
         memoryCount={activeMemoryCount}
-        onOpenMemory={() => setMemoryModalOpen(true)}
-        onOpenSettings={() => setSettingsModalOpen(true)}
-        onOpenLiveStudio={() => setLiveStudioOpen(true)}
+        onOpenMemory={() => openWorkspaceView('memory')}
+        onOpenSettings={() => openWorkspaceView('settings', { settingsTab: 'general' })}
+        onOpenPersonalization={() => openWorkspaceView('settings', { settingsTab: 'personalization' })}
+        onOpenHelp={() => setHelpModalOpen(true)}
+        onOpenLiveStudio={() => openWorkspaceView('live')}
         onOpenCommandPalette={() => setCommandPaletteOpen(true)}
-        onOpenWorkbench={(requestedTab) => {
-          setWorkbenchInitialTab(requestedTab || 'deep_research');
-          setWorkbenchOpen(true);
-        }}
+        onOpenWorkbench={(requestedTab) =>
+          openWorkspaceView('workbench', { workbenchTab: requestedTab || 'deep_research' })
+        }
+        onOpenAgentWorkspace={() => openWorkspaceView('agent')}
         user={user}
         signingIn={signingIn}
         isSuperAdmin={isSuperAdmin}
@@ -3062,12 +3287,210 @@ export default function App() {
       />
 
       <div className="relative flex-1 flex flex-col min-w-0 min-h-0 clavion-ambient-backdrop overflow-hidden">
-        <HauntedWorldBackdrop dimmed={displayedMessages.length > 0} />
-        <SeasonalCanvas
-          event={seasonal.activeEvent}
-          enabled={!seasonal.disabled}
-          isDark={themePref === 'dark'}
-        />
+        {!hasActiveWorkspaceView && (
+          <>
+            <HauntedWorldBackdrop dimmed={displayedMessages.length > 0} />
+            <SeasonalCanvas
+              event={seasonal.activeEvent}
+              enabled={!seasonal.disabled}
+              isDark={resolvedIsDark}
+            />
+          </>
+        )}
+
+        {hasActiveWorkspaceView ? (
+          <div className="relative z-10 flex-1 min-h-0 min-w-0 flex flex-col bg-[var(--clavion-bg)] overflow-hidden">
+            {memoryModalOpen && (
+              <Suspense fallback={null}>
+                <LazyMemoryModal
+                  open={memoryModalOpen}
+                  onClose={() => setMemoryModalOpen(false)}
+                  memories={memories}
+                  memoryEnabled={memoryEnabled}
+                  isSignedIn={Boolean(user)}
+                  onAddMemory={handleAddMemory}
+                  onUpdateMemory={handleUpdateMemory}
+                  onDeleteMemory={handleDeleteMemory}
+                  onImportMemories={handleImportMemories}
+                />
+              </Suspense>
+            )}
+
+            {settingsModalOpen && (
+              <Suspense fallback={null}>
+                <LazySettingsModal
+                  open={settingsModalOpen}
+                  initialTab={settingsInitialTab}
+                  onClose={() => setSettingsModalOpen(false)}
+                  theme={themePref}
+                  textSize={textSizePref}
+                  defaultMode={mode}
+                  preferredModel={preferredModel}
+                  thinkingEffort={thinkingEffort}
+                  responseStyle={responseStyle}
+                  searchFocus={searchFocus}
+                  customInstructions={customInstructions}
+                  memoryEnabled={memoryEnabled}
+                  memoryCount={memories.length}
+                  onOpenMemory={() => openWorkspaceView('memory')}
+                  voiceName={voiceName}
+                  onOpenLiveStudio={() => openWorkspaceView('live')}
+                  globalVisualEnabled={globalVisualEnabled}
+                  onToggleGlobalVisual={(next) => {
+                    setGlobalVisualEnabled(next);
+                    try {
+                      window.localStorage.setItem('clavion_global_mode_visual', String(next));
+                    } catch {
+                      // Ignore storage errors
+                    }
+                  }}
+                  seasonalEnabled={!seasonal.disabled}
+                  seasonalThemeId={seasonal.selectedThemeId}
+                  autoSeasonalEvent={seasonal.autoEvent}
+                  user={user}
+                  displayName={profile?.displayName || user?.displayName || ''}
+                  signingIn={signingIn}
+                  onSignIn={() => void signInWithGoogle()}
+                  onSignOut={() => void signOutUser()}
+                  conversations={conversations}
+                  cachedMessageCount={Object.values(
+                    user ? pendingCloudMessages : localMessagesByConv,
+                  ).reduce((sum, list) => sum + list.length, 0)}
+                  projectsCount={projects.length}
+                  onExportAllChats={handleExportAllChats}
+                  onRequestClearLocalHistory={() =>
+                    setPendingConfirm({ kind: 'clear_local_history' })
+                  }
+                  onOpenHelp={() => setHelpModalOpen(true)}
+                  onSave={handleSaveSettings}
+                />
+              </Suspense>
+            )}
+
+            {liveStudioOpen && (
+              <Suspense fallback={null}>
+                <LazyLiveStudioModal
+                  open={liveStudioOpen}
+                  defaultVoice={voiceName}
+                  onClose={() => setLiveStudioOpen(false)}
+                  onInsertTranscript={(text) => {
+                    closeAllWorkspaceViews();
+                    setExternalDraft({ id: Date.now(), text });
+                  }}
+                  onSaveTranscriptToChat={(...args) => {
+                    closeAllWorkspaceViews();
+                    return handleSaveLiveTranscript(...args);
+                  }}
+                />
+              </Suspense>
+            )}
+
+            {workbenchOpen && (
+              <Suspense fallback={null}>
+                <LazyWorkbenchModal
+                  open={workbenchOpen}
+                  initialTab={workbenchInitialTab}
+                  onClose={() => setWorkbenchOpen(false)}
+                  onOpenArtifact={(artifact) => {
+                    closeAllWorkspaceViews();
+                    setActiveArtifact(artifact);
+                  }}
+                  clonedChannel={youtubeCloneState.profile}
+                  youtubeAssistantActive={youtubeCloneState.active}
+                  onYouTubeChannelCloned={(profile, activateAssistant = true) =>
+                    setYoutubeCloneState({ profile, active: activateAssistant })
+                  }
+                  onToggleYouTubeAssistant={(active) =>
+                    setYoutubeCloneState((prev) => ({ ...prev, active }))
+                  }
+                  onClearYouTubeChannel={() =>
+                    setYoutubeCloneState({ profile: null, active: false })
+                  }
+                  onSendPromptToChat={(chatPrompt) => {
+                    closeAllWorkspaceViews();
+                    void handleSend(chatPrompt, []);
+                  }}
+                  memories={memories}
+                  recentTurns={displayedMessages.slice(-6).map((m) => ({
+                    role: m.role,
+                    content: m.content,
+                  }))}
+                  activeYoutubeContext={activeYoutubeChannelContext}
+                  onReconnectWorkspace={reconnectWorkspace}
+                  isConnectingWorkspace={signingIn}
+                  onActivateAgent={(agent: CustomAgent, useStarterPrompt?: boolean) => {
+                    setActiveAgentId(agent.id);
+                    if (agent.defaultMode) setMode(agent.defaultMode);
+                    if (agent.defaultModel) setPreferredModel(agent.defaultModel);
+                    if (Array.isArray(agent.pinnedPluginIds)) {
+                      agent.pinnedPluginIds.forEach((pid) => pinPluginToComposer(pid));
+                    }
+                    if (useStarterPrompt && agent.starterPrompt) {
+                      closeAllWorkspaceViews();
+                      setExternalDraft({ id: Date.now(), text: agent.starterPrompt });
+                    }
+                    showToast(`${agent.emoji || '🤖'} ${agent.name} activated`);
+                  }}
+                  onDraftPromptToChat={(text: string) => {
+                    closeAllWorkspaceViews();
+                    setExternalDraft({ id: Date.now(), text });
+                  }}
+                />
+              </Suspense>
+            )}
+
+            {agentPanelOpen && (
+              <Suspense fallback={null}>
+                <LazyClavionAgentPanel
+                  open={agentPanelOpen}
+                  onClose={() => setAgentPanelOpen(false)}
+                  user={user}
+                  signingIn={signingIn}
+                  onSignIn={() => void signInWithGoogle()}
+                />
+              </Suspense>
+            )}
+
+            {projectModalOpen && (
+              <Suspense fallback={null}>
+                <LazyProjectModal
+                  open={projectModalOpen}
+                  projects={projects}
+                  activeProjectId={activeProjectId}
+                  onClose={() => setProjectModalOpen(false)}
+                  onSelectProject={(pid) => {
+                    closeAllWorkspaceViews();
+                    setActiveProjectId(pid);
+                  }}
+                  onSaveProject={handleSaveProject}
+                  onDeleteProject={handleDeleteProject}
+                  onExportProjectPdf={handleExportProjectPdf}
+                  onExportProjectBackup={handleExportProjectBackup}
+                  onRestoreProjectBackup={handleRestoreProjectBackup}
+                />
+              </Suspense>
+            )}
+
+            {promptLibraryOpen && (
+              <Suspense fallback={null}>
+                <LazyPromptLibraryModal
+                  open={promptLibraryOpen}
+                  userId={user?.uid || null}
+                  onClose={() => setPromptLibraryOpen(false)}
+                  onInsert={(prompt) => {
+                    closeAllWorkspaceViews();
+                    setExternalDraft({ id: Date.now(), text: prompt });
+                  }}
+                  onRunNow={(prompt) => {
+                    closeAllWorkspaceViews();
+                    void handleSend(prompt, []);
+                  }}
+                />
+              </Suspense>
+            )}
+          </div>
+        ) : (
+          <>
 
         {/* Uncluttered studio workspace header */}
         <header
@@ -3082,23 +3505,33 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setSidebarOpen(true)}
-                className="lg:hidden w-9 h-9 flex items-center justify-center rounded-lg text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer shrink-0"
+                className="lg:hidden w-10 h-10 flex items-center justify-center rounded-lg text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer shrink-0"
                 aria-label="Open sidebar"
               >
                 <Menu className="w-[18px] h-[18px]" />
               </button>
             )}
 
+            <ModelSelectorDropdown
+              value={preferredModel}
+              onChange={setPreferredModel}
+              disabled={Boolean(streamingMessage)}
+              compact={displayedMessages.length > 0}
+            />
+
             {(displayedMessages.length > 0 || isTemporaryChat || Boolean(activeProject)) && (
-              <div className="relative min-w-0" ref={titleMenuRef}>
+              <div className="relative min-w-0 flex items-center gap-1.5" ref={titleMenuRef}>
+                <span className="hidden sm:inline text-[var(--clavion-border-strong)] select-none" aria-hidden="true">
+                  /
+                </span>
                 <button
                   type="button"
                   onClick={() => setTitleMenuOpen((prev) => !prev)}
                   aria-haspopup="menu"
                   aria-expanded={titleMenuOpen}
-                  className="inline-flex items-center gap-1.5 px-2 py-1.5 -ml-2 rounded-lg hover:bg-[var(--clavion-surface-hover)] transition-colors max-w-full cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-lg hover:bg-[var(--clavion-surface-hover)] transition-colors max-w-full cursor-pointer min-w-0"
                 >
-                  <span className="text-[15px] font-medium tracking-tight text-[var(--clavion-ink)] truncate">
+                  <span className="text-[14px] font-medium tracking-tight text-[var(--clavion-ink-muted)] truncate max-w-[125px] sm:max-w-[260px]">
                     {isTemporaryChat
                       ? 'Temporary Chat'
                       : activeConversation
@@ -3115,7 +3548,7 @@ export default function App() {
                     role="menu"
                     aria-label="Conversation actions"
                     style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
-                    className="absolute left-0 mt-1.5 w-52 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] p-1.5 z-50 space-y-0.5 text-[13px]"
+                    className="absolute left-0 top-full mt-1.5 w-52 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] p-1.5 z-50 space-y-0.5 text-[13px]"
                   >
                     <button
                       type="button"
@@ -3178,7 +3611,7 @@ export default function App() {
                           role="menuitem"
                           onClick={() => {
                             setTitleMenuOpen(false);
-                            void handleDeleteConversation(activeConversation.id);
+                            requestDeleteConversation(activeConversation.id);
                           }}
                           className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-[var(--clavion-error-accent)] hover:bg-[var(--clavion-error-bg)] transition-colors cursor-pointer"
                         >
@@ -3232,8 +3665,8 @@ export default function App() {
                 <span
                   className="w-3 h-3 sm:w-2.5 sm:h-2.5 rounded-full border border-[var(--clavion-border-strong)] ring-1 ring-black/10 dark:ring-white/15 shrink-0"
                   style={{
-                    backgroundColor:
-                      THEME_MENU_OPTIONS.find((o) => o.id === themePref)?.swatch || '#FAF9F6',
+                    background:
+                      THEME_MENU_OPTIONS.find((o) => o.id === themePref)?.swatch || '#FFFFFF',
                   }}
                   aria-hidden="true"
                 />
@@ -3269,7 +3702,7 @@ export default function App() {
                         <span className="inline-flex items-center gap-2.5 min-w-0">
                           <span
                             className="w-3.5 h-3.5 rounded-sm border border-[var(--clavion-border-strong)] shrink-0"
-                            style={{ backgroundColor: option.swatch }}
+                            style={{ background: option.swatch }}
                             aria-hidden="true"
                           />
                           <span className="truncate">{option.label}</span>
@@ -3359,13 +3792,6 @@ export default function App() {
               onScroll={handleMainScroll}
               className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain"
             >
-              {authError && (
-                <div className="max-w-[880px] mx-auto px-5 sm:px-10 pt-6">
-                  <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border border-[var(--clavion-warning-border)] bg-[var(--clavion-warning-bg)] text-xs text-[var(--clavion-warning-ink)]">
-                    <span>Sign-in notice: {authError}</span>
-                  </div>
-                </div>
-              )}
 
               {isTemporaryChat && displayedMessages.length > 0 && (
                 <div className="max-w-[880px] mx-auto px-5 sm:px-10 pt-6">
@@ -3391,6 +3817,7 @@ export default function App() {
                 <EmptyState
                   userName={user?.displayName || undefined}
                   activeMode={mode}
+                  preferredModel={preferredModel}
                   activeMemoryCount={memoryEnabled && !isTemporaryChat ? activeMemoryCount : 0}
                   activeProjectName={
                     activeProject?.name ||
@@ -3432,6 +3859,12 @@ export default function App() {
                       onModeChange={setMode}
                       preferredModel={preferredModel}
                       onPreferredModelChange={setPreferredModel}
+                      thinkingEffort={thinkingEffort}
+                      onThinkingEffortChange={setThinkingEffort}
+                      responseStyle={responseStyle}
+                      onResponseStyleChange={setResponseStyle}
+                      searchFocus={searchFocus}
+                      onSearchFocusChange={setSearchFocus}
                       toolPreset={toolPreset}
                       onToolPresetChange={setToolPreset}
                       onLocationResolved={setUserLocation}
@@ -3446,7 +3879,7 @@ export default function App() {
                       activeConversationId={activeConversationId}
                       activeMessages={displayedMessages}
                       globalVisualEnabled={globalVisualEnabled}
-                      isDark={themePref === 'dark'}
+                      isDark={resolvedIsDark}
                       confirmedModeState={serverModeState}
                       isStreaming={Boolean(streamingMessage)}
                       onStopStreaming={() => {
@@ -3477,6 +3910,10 @@ export default function App() {
                     const versions = answerVersionsByMsgId[msg.id];
                     const vCount = versions ? versions.length : 1;
                     const vIdx = activeVersionIdxByMsgId[msg.id] ?? vCount - 1;
+                    const isLatestAssistant =
+                      msg.role === 'assistant' &&
+                      msgIndex === displayedMessages.length - 1 &&
+                      !streamingMessage;
                     return (
                       <MessageItem
                         key={msg.id}
@@ -3489,13 +3926,23 @@ export default function App() {
                         }
                         voiceName={voiceName}
                         globalVisualEnabled={globalVisualEnabled}
-                        isDark={themePref === 'dark'}
+                        isDark={resolvedIsDark}
                         onEditUserMessage={
                           msg.role === 'user' ? (id, text) => void handleEditUserMessage(id, text) : undefined
                         }
                         onRegenerateAssistant={
                           msg.role === 'assistant'
                             ? (id) => void handleRegenerateAssistant(id)
+                            : undefined
+                        }
+                        onContinueGenerating={
+                          isLatestAssistant
+                            ? () =>
+                                void handleSend(
+                                  'Continue from exactly where your previous response stopped, without repeating any earlier text.',
+                                  [],
+                                  mode,
+                                )
                             : undefined
                         }
                         onOpenArtifact={(artifact) => setActiveArtifact(artifact)}
@@ -3744,6 +4191,12 @@ export default function App() {
                 onModeChange={setMode}
                 preferredModel={preferredModel}
                 onPreferredModelChange={setPreferredModel}
+                thinkingEffort={thinkingEffort}
+                onThinkingEffortChange={setThinkingEffort}
+                responseStyle={responseStyle}
+                onResponseStyleChange={setResponseStyle}
+                searchFocus={searchFocus}
+                onSearchFocusChange={setSearchFocus}
                 toolPreset={toolPreset}
                 onToolPresetChange={setToolPreset}
                 onLocationResolved={setUserLocation}
@@ -3758,7 +4211,7 @@ export default function App() {
                 activeConversationId={activeConversationId}
                 activeMessages={displayedMessages}
                 globalVisualEnabled={globalVisualEnabled}
-                isDark={themePref === 'dark'}
+                isDark={resolvedIsDark}
                 confirmedModeState={serverModeState}
                 isStreaming={Boolean(streamingMessage)}
                 onStopStreaming={() => {
@@ -3799,118 +4252,9 @@ export default function App() {
             </Suspense>
           )}
         </div>
+          </>
+        )}
       </div>
-
-      {memoryModalOpen && (
-        <Suspense fallback={null}>
-          <LazyMemoryModal
-            open={memoryModalOpen}
-            onClose={() => setMemoryModalOpen(false)}
-            memories={memories}
-            memoryEnabled={memoryEnabled}
-            isSignedIn={Boolean(user)}
-            onAddMemory={handleAddMemory}
-            onUpdateMemory={handleUpdateMemory}
-            onDeleteMemory={handleDeleteMemory}
-            onImportMemories={handleImportMemories}
-          />
-        </Suspense>
-      )}
-
-      {settingsModalOpen && (
-        <Suspense fallback={null}>
-          <LazySettingsModal
-            open={settingsModalOpen}
-            onClose={() => setSettingsModalOpen(false)}
-            theme={themePref}
-            defaultMode={mode}
-            customInstructions={customInstructions}
-            memoryEnabled={memoryEnabled}
-            voiceName={voiceName}
-            seasonalEnabled={!seasonal.disabled}
-            seasonalThemeId={seasonal.selectedThemeId}
-            autoSeasonalEvent={seasonal.autoEvent}
-            onSave={handleSaveSettings}
-          />
-        </Suspense>
-      )}
-
-      {liveStudioOpen && (
-        <Suspense fallback={null}>
-          <LazyLiveStudioModal
-            open={liveStudioOpen}
-            defaultVoice={voiceName}
-            onClose={() => setLiveStudioOpen(false)}
-            onInsertTranscript={(text) =>
-              setExternalDraft({ id: Date.now(), text })
-            }
-            onSaveTranscriptToChat={handleSaveLiveTranscript}
-          />
-        </Suspense>
-      )}
-
-      {workbenchOpen && (
-        <Suspense fallback={null}>
-          <LazyWorkbenchModal
-            open={workbenchOpen}
-            initialTab={workbenchInitialTab}
-            onClose={() => setWorkbenchOpen(false)}
-            onOpenArtifact={(artifact) => setActiveArtifact(artifact)}
-            clonedChannel={youtubeCloneState.profile}
-            youtubeAssistantActive={youtubeCloneState.active}
-            onYouTubeChannelCloned={(profile, activateAssistant = true) =>
-              setYoutubeCloneState({ profile, active: activateAssistant })
-            }
-            onToggleYouTubeAssistant={(active) =>
-              setYoutubeCloneState((prev) => ({ ...prev, active }))
-            }
-            onClearYouTubeChannel={() =>
-              setYoutubeCloneState({ profile: null, active: false })
-            }
-            onSendPromptToChat={(chatPrompt) => void handleSend(chatPrompt, [])}
-            memories={memories}
-            recentTurns={displayedMessages.slice(-6).map((m) => ({
-              role: m.role,
-              content: m.content,
-            }))}
-            activeYoutubeContext={activeYoutubeChannelContext}
-            onReconnectWorkspace={reconnectWorkspace}
-            isConnectingWorkspace={signingIn}
-            onActivateAgent={(agent: CustomAgent, useStarterPrompt?: boolean) => {
-              setActiveAgentId(agent.id);
-              if (agent.defaultMode) setMode(agent.defaultMode);
-              if (agent.defaultModel) setPreferredModel(agent.defaultModel);
-              if (Array.isArray(agent.pinnedPluginIds)) {
-                agent.pinnedPluginIds.forEach((pid) => pinPluginToComposer(pid));
-              }
-              if (useStarterPrompt && agent.starterPrompt) {
-                setExternalDraft({ id: Date.now(), text: agent.starterPrompt });
-              }
-              showToast(`${agent.emoji || '🤖'} ${agent.name} activated`);
-            }}
-            onDraftPromptToChat={(text: string) => {
-              setExternalDraft({ id: Date.now(), text });
-            }}
-          />
-        </Suspense>
-      )}
-
-      {projectModalOpen && (
-        <Suspense fallback={null}>
-          <LazyProjectModal
-            open={projectModalOpen}
-            projects={projects}
-            activeProjectId={activeProjectId}
-            onClose={() => setProjectModalOpen(false)}
-            onSelectProject={(pid) => setActiveProjectId(pid)}
-            onSaveProject={handleSaveProject}
-            onDeleteProject={handleDeleteProject}
-            onExportProjectPdf={handleExportProjectPdf}
-            onExportProjectBackup={handleExportProjectBackup}
-            onRestoreProjectBackup={handleRestoreProjectBackup}
-          />
-        </Suspense>
-      )}
 
       {shareModalOpen && (
         <Suspense fallback={null}>
@@ -3928,18 +4272,6 @@ export default function App() {
         </Suspense>
       )}
 
-      {promptLibraryOpen && (
-        <Suspense fallback={null}>
-          <LazyPromptLibraryModal
-            open={promptLibraryOpen}
-            userId={user?.uid || null}
-            onClose={() => setPromptLibraryOpen(false)}
-            onInsert={(prompt) => setExternalDraft({ id: Date.now(), text: prompt })}
-            onRunNow={(prompt) => void handleSend(prompt, [])}
-          />
-        </Suspense>
-      )}
-
       <CommandPaletteModal
         open={commandPaletteOpen}
         onClose={() => setCommandPaletteOpen(false)}
@@ -3951,6 +4283,7 @@ export default function App() {
         onNewChat={handleNewChat}
         onStartTemporaryChat={handleStartTemporaryChat}
         onSelectConversation={(id) => {
+          closeAllWorkspaceViews();
           setIsTemporaryChat(false);
           setTempMessages([]);
           setActiveConversationId(id);
@@ -3959,6 +4292,7 @@ export default function App() {
           setMemorySuggestion(null);
         }}
         onSelectMessageMatch={(convId, messageId) => {
+          closeAllWorkspaceViews();
           setIsTemporaryChat(false);
           setTempMessages([]);
           setActiveConversationId(convId);
@@ -3967,7 +4301,7 @@ export default function App() {
           setLastRetryContext(null);
           setMemorySuggestion(null);
         }}
-        onOpenPrompts={() => setPromptLibraryOpen(true)}
+        onOpenPrompts={() => openWorkspaceView('prompts')}
         onOpenShare={displayedMessages.length > 0 ? () => setShareModalOpen(true) : undefined}
         onExportChat={
           displayedMessages.length > 0
@@ -4004,20 +4338,50 @@ export default function App() {
             agent.pinnedPluginIds.forEach((pid) => pinPluginToComposer(pid));
           }
           if (useStarterPrompt && agent.starterPrompt) {
+            closeAllWorkspaceViews();
             setExternalDraft({ id: Date.now(), text: agent.starterPrompt });
           }
           showToast(`${agent.emoji || '🤖'} ${agent.name} activated`);
         }}
-        onOpenWorkbench={(tab) => {
-          setWorkbenchInitialTab(tab);
-          setWorkbenchOpen(true);
-        }}
-        onOpenLiveStudio={() => setLiveStudioOpen(true)}
-        onOpenProjects={() => setProjectModalOpen(true)}
-        onOpenMemory={() => setMemoryModalOpen(true)}
-        onOpenSettings={() => setSettingsModalOpen(true)}
+        onOpenWorkbench={(tab) => openWorkspaceView('workbench', { workbenchTab: tab })}
+        onOpenLiveStudio={() => openWorkspaceView('live')}
+        onOpenProjects={() => openWorkspaceView('projects')}
+        onOpenMemory={() => openWorkspaceView('memory')}
+        onOpenSettings={() => openWorkspaceView('settings', { settingsTab: 'general' })}
         onSelectEngine={setPreferredModel}
         onSelectTheme={selectTheme}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingConfirm)}
+        title={
+          pendingConfirm?.kind === 'clear_local_history'
+            ? 'Clear local chat history?'
+            : 'Delete conversation?'
+        }
+        description={
+          pendingConfirm?.kind === 'clear_local_history'
+            ? 'This removes cached local conversations on this device. This action cannot be undone.'
+            : `Delete "${pendingConfirm?.kind === 'delete_conv' ? pendingConfirm.title : 'this chat'}" permanently?`
+        }
+        confirmLabel={
+          pendingConfirm?.kind === 'clear_local_history' ? 'Clear local data' : 'Delete chat'
+        }
+        tone="danger"
+        busy={confirmBusy}
+        onConfirm={handleConfirmDialogAction}
+        onCancel={() => {
+          if (!confirmBusy) setPendingConfirm(null);
+        }}
+      />
+
+      <HelpShortcutsModal
+        open={helpModalOpen}
+        onClose={() => setHelpModalOpen(false)}
+        onOpenSettingsTab={(tab) => {
+          setSettingsInitialTab(tab);
+          setSettingsModalOpen(true);
+        }}
       />
 
       <PWAInstallButton variant="banner" />

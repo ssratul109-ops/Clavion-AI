@@ -41,7 +41,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="px-4 py-2.5 text-sm font-medium rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-white transition-colors whitespace-nowrap cursor-pointer"
+              className="px-4 py-2.5 text-sm font-medium rounded-xl bg-[var(--clavion-accent)] hover:bg-[var(--clavion-accent-hover)] text-[var(--clavion-accent-contrast)] transition-colors whitespace-nowrap cursor-pointer"
             >
               Reload workspace
             </button>

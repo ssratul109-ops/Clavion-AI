@@ -41,7 +41,7 @@ service cloud.firestore {
     }
 
     function isValidMode(mode) {
-      return mode is string && mode.size() <= 32 && mode in ['auto', 'deep_think', 'research', 'expert', 'creative'];
+      return mode is string && mode.size() <= 32 && mode in ['auto', 'deep_think', 'research', 'expert', 'creative', 'study'];
     }
 
     function isValidTheme(theme) {

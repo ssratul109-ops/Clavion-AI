@@ -13,6 +13,8 @@ import type {
   IntelligenceMode,
   MemoryCategory,
   RecentThreadContext,
+  ResponseStyle,
+  SearchFocus,
   StreamEvent,
   ToolPreset,
   VoiceCatalogItem,
@@ -47,10 +49,13 @@ import {
   clampThinkingLevelForModel,
   generateContentWithModelFallback,
   getAiClient,
+  getAllModelCircuitStates,
   getDecisionsClient,
   getLiveClient,
   getTranscribeClient,
   getTtsClient,
+  supportsBuiltInSearchModel,
+  supportsFunctionCallingModel,
   supportsThinkingModel,
 } from '../ai/config.ts';
 import {
@@ -114,9 +119,25 @@ const ALLOWED_MODES = new Set<IntelligenceMode>([
   'research',
   'expert',
   'creative',
+  'study',
 ]);
 
 const ALLOWED_TOOL_PRESETS = new Set<ToolPreset>(['auto', 'search', 'python', 'maps']);
+
+const ALLOWED_RESPONSE_STYLES = new Set<ResponseStyle>([
+  'balanced',
+  'concise',
+  'explanatory',
+  'formal',
+  'direct',
+]);
+
+const ALLOWED_SEARCH_FOCUSES = new Set<SearchFocus>([
+  'all',
+  'academic',
+  'code_docs',
+  'news',
+]);
 
 const ALLOWED_ATTACHMENT_MIMES = new Set<string>([
   'image/png',
@@ -360,7 +381,7 @@ function validateAttachments(raw: unknown): {
     if (typeof att.textContent === 'string') {
       const byteEstimate = Buffer.byteLength(att.textContent, 'utf8');
       if (byteEstimate > MAX_SINGLE_FILE_BYTES) {
-        return { attachments: [], error: `${att.name} exceeds the 12 MB text attachment limit.` };
+        return { attachments: [], error: `${att.name} exceeds the 25 MB text attachment limit.` };
       }
       validated.push({
         name: att.name.trim().slice(0, 200),
@@ -464,6 +485,104 @@ router.get('/commands/registry', (_req: Request, res: Response) => {
   });
 });
 
+router.get('/models', (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 60, 60_000)) {
+    res.status(429).json({ error: 'Too many model catalog requests.' });
+    return;
+  }
+  const circuits = new Map(getAllModelCircuitStates().map((entry) => [entry.model, entry]));
+  const healthOf = (modelId: string): 'healthy' | 'recovering' | 'degraded' => {
+    const state = circuits.get(modelId)?.status;
+    if (state === 'open') return 'degraded';
+    if (state === 'half_open') return 'recovering';
+    return 'healthy';
+  };
+  const models = [
+    {
+      id: 'auto',
+      group: 'recommended',
+      label: 'Clavion Auto',
+      shortLabel: 'Auto',
+      badge: 'Recommended',
+      description: 'Automatically matches speed, web search, and reasoning depth per prompt',
+      capabilities: ['Adaptive', 'Tools', 'Vision'],
+      supportsThinking: true,
+      supportsWebSearch: true,
+      supportsFunctionCalling: true,
+      health: 'healthy' as const,
+    },
+    {
+      id: 'gemini-helium',
+      group: 'advanced',
+      label: 'Gemini Helium',
+      shortLabel: 'Helium',
+      badge: 'Gemini 4 Flash',
+      description: 'Flagship fast engine with deep thinking, live web search, and code tools',
+      capabilities: ['Thinking', 'Web search', 'Code', 'Vision'],
+      supportsThinking: supportsThinkingModel('gemini-helium'),
+      supportsWebSearch: supportsBuiltInSearchModel('gemini-helium'),
+      supportsFunctionCalling: supportsFunctionCallingModel('gemini-helium'),
+      health: healthOf('gemini-helium'),
+    },
+    {
+      id: 'gemini-4-hydrogen',
+      group: 'advanced',
+      label: 'Gemini 4 Hydrogen',
+      shortLabel: 'Hydrogen',
+      badge: 'Preview',
+      description: 'Experimental deep reasoning engine with automatic graceful fallback',
+      capabilities: ['Deep think', 'Web search', 'Code'],
+      supportsThinking: supportsThinkingModel('gemini-4-hydrogen'),
+      supportsWebSearch: supportsBuiltInSearchModel('gemini-4-hydrogen'),
+      supportsFunctionCalling: supportsFunctionCallingModel('gemini-4-hydrogen'),
+      health: healthOf('gemini-4-hydrogen'),
+    },
+    {
+      id: 'gemini-3.1-flash-lite',
+      group: 'fast',
+      label: 'Gemini 3.1 Flash-Lite',
+      shortLabel: '3.1 Flash-Lite',
+      badge: 'Balanced',
+      description: 'Fast everyday responses with structured reasoning and code support',
+      capabilities: ['Fast', 'Code', 'Vision'],
+      supportsThinking: supportsThinkingModel('gemini-3.1-flash-lite'),
+      supportsWebSearch: supportsBuiltInSearchModel('gemini-3.1-flash-lite'),
+      supportsFunctionCalling: supportsFunctionCallingModel('gemini-3.1-flash-lite'),
+      health: healthOf('gemini-3.1-flash-lite'),
+    },
+    {
+      id: 'gemini-3.5-flash-lite',
+      group: 'fast',
+      label: 'Gemini 3.5 Flash-Lite',
+      shortLabel: '3.5 Lite',
+      badge: 'Instant',
+      description: 'Lowest-latency engine for crisp summaries, drafts, and translations',
+      capabilities: ['Fastest', 'Summaries'],
+      supportsThinking: supportsThinkingModel('gemini-3.5-flash-lite'),
+      supportsWebSearch: supportsBuiltInSearchModel('gemini-3.5-flash-lite'),
+      supportsFunctionCalling: supportsFunctionCallingModel('gemini-3.5-flash-lite'),
+      health: healthOf('gemini-3.5-flash-lite'),
+    },
+    {
+      id: 'gemma-4-26b-a4b-it',
+      group: 'open',
+      label: 'Gemma 4 26B',
+      shortLabel: 'Gemma 26B',
+      badge: 'Open model',
+      description: 'Open-weights reasoning model tailored for coding and structured ideas',
+      capabilities: ['Open weights', 'Coding'],
+      supportsThinking: supportsThinkingModel('gemma-4-26b-a4b-it'),
+      supportsWebSearch: supportsBuiltInSearchModel('gemma-4-26b-a4b-it'),
+      supportsFunctionCalling: supportsFunctionCallingModel('gemma-4-26b-a4b-it'),
+      health: healthOf('gemma-4-26b-a4b-it'),
+    },
+  ];
+  res.json({
+    defaultModel: CLAVION_MODELS.primary,
+    models,
+  });
+});
+
 router.post('/chat/stream', async (req: Request, res: Response) => {
   if (!checkRateLimit(req, 40, 60_000)) {
     res.status(429).json({ error: 'Too many requests. Please slow down briefly.' });
@@ -484,6 +603,8 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
     toolPreset?: unknown;
     userLocation?: unknown;
     thinkingOverride?: unknown;
+    responseStyle?: unknown;
+    searchFocus?: unknown;
     youtubeChannelContext?: unknown;
     metaRules?: unknown;
     sensorContext?: unknown;
@@ -540,6 +661,18 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
     body.thinkingOverride === 'xhigh'
       ? body.thinkingOverride
       : undefined;
+
+  const responseStyle: ResponseStyle =
+    typeof body.responseStyle === 'string' &&
+    ALLOWED_RESPONSE_STYLES.has(body.responseStyle as ResponseStyle)
+      ? (body.responseStyle as ResponseStyle)
+      : 'balanced';
+
+  const searchFocus: SearchFocus =
+    typeof body.searchFocus === 'string' &&
+    ALLOWED_SEARCH_FOCUSES.has(body.searchFocus as SearchFocus)
+      ? (body.searchFocus as SearchFocus)
+      : 'all';
 
   const history: HistoryTurn[] = Array.isArray(body.history)
     ? body.history
@@ -886,6 +1019,8 @@ router.post('/chat/stream', async (req: Request, res: Response) => {
         toolPreset,
         userLocation,
         thinkingOverride,
+        responseStyle,
+        searchFocus,
         youtubeChannelContext,
         metaRules,
         sensorContext,
@@ -4101,11 +4236,19 @@ router.post('/video/hyperframes/compile', async (req: Request, res: Response) =>
 // ---------------------------------------------------------------------------
 // 14. Clavion 8-Pillar Apex Core Endpoints (/api/apex/*)
 // ---------------------------------------------------------------------------
-router.get('/apex/health', (_req: Request, res: Response) => {
+router.get('/apex/health', (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 40, 60_000)) {
+    res.status(429).json({ error: 'Too many health check requests.' });
+    return;
+  }
   res.json(getApexHealthSnapshot());
 });
 
-router.post('/apex/heal', (_req: Request, res: Response) => {
+router.post('/apex/heal', (req: Request, res: Response) => {
+  if (!checkRateLimit(req, 10, 60_000)) {
+    res.status(429).json({ error: 'Too many circuit reset requests. Please wait briefly.' });
+    return;
+  }
   const circuits = healAllCircuits();
   res.json({ healed: true, circuits, snapshot: getApexHealthSnapshot() });
 });

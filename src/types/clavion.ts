@@ -1,4 +1,10 @@
-export type IntelligenceMode = 'auto' | 'deep_think' | 'research' | 'expert' | 'creative';
+export type IntelligenceMode = 'auto' | 'deep_think' | 'research' | 'expert' | 'creative' | 'study';
+
+export type ThinkingEffortOption = 'auto' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
+
+export type ResponseStyle = 'balanced' | 'concise' | 'explanatory' | 'formal' | 'direct';
+
+export type SearchFocus = 'all' | 'academic' | 'code_docs' | 'news';
 
 export type ClavionEngineId =
   | 'auto'
@@ -24,7 +30,9 @@ export interface ProjectWorkspace {
 
 export type ToolPreset = 'auto' | 'search' | 'python' | 'maps';
 
-export type ThemePreference = 'light' | 'dark';
+export type ThemePreference = 'light' | 'dark' | 'system';
+
+export type TextSizePreference = 'compact' | 'comfortable' | 'large';
 
 export type MemoryCategory = 'preference' | 'fact' | 'project' | 'style';
 

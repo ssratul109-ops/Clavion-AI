@@ -127,6 +127,18 @@
     outline: 2px solid var(--clavion-accent);
     outline-offset: 2px;
   }
+
+  html[data-clavion-text-size="compact"] {
+    font-size: 14.5px;
+  }
+
+  html[data-clavion-text-size="comfortable"] {
+    font-size: 16px;
+  }
+
+  html[data-clavion-text-size="large"] {
+    font-size: 17.5px;
+  }
 }
 
 .clavion-safe-shell {

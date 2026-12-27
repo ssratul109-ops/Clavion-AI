@@ -96,30 +96,22 @@ export function ProjectModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs clavion-overlay-enter"
-      style={{ backgroundColor: 'var(--clavion-overlay)' }}
-      role="dialog"
-      aria-modal="true"
+    <section
+      className="flex-1 min-h-0 min-w-0 w-full flex flex-col bg-[var(--clavion-bg)] overflow-hidden"
       aria-labelledby="project-modal-title"
-      onClick={onClose}
     >
-      <div
-        style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
-        className="w-full max-w-xl rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] overflow-hidden flex flex-col max-h-[86vh]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--clavion-border)]">
-          <div className="flex items-center gap-2.5">
-            <FolderKanban className="w-4 h-4 text-[var(--clavion-accent-ink)]" />
-            <div>
+      <div className="flex-1 min-h-0 w-full flex flex-col overflow-hidden">
+        <div className="flex items-center justify-between px-4 sm:px-6 h-[52px] border-b border-[var(--clavion-border)] shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <FolderKanban className="w-4 h-4 text-[var(--clavion-accent-ink)] shrink-0" />
+            <div className="flex items-baseline gap-2 min-w-0">
               <h2
                 id="project-modal-title"
-                className="font-display text-lg font-semibold text-[var(--clavion-ink)]"
+                className="text-[15px] font-semibold text-[var(--clavion-ink)] tracking-tight shrink-0"
               >
-                Projects &amp; Workspaces
+                Projects
               </h2>
-              <p className="text-xs text-[var(--clavion-ink-muted)]">
+              <p className="hidden sm:block text-xs text-[var(--clavion-ink-muted)] truncate">
                 Organize chats by channel, client, or codebase with dedicated instructions.
               </p>
             </div>
@@ -127,10 +119,11 @@ export function ProjectModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-subtle)] transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2.5 h-9 rounded-lg text-[13px] font-medium text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer shrink-0"
             aria-label="Close projects dialog"
           >
             <X className="w-4 h-4" />
+            <span className="hidden sm:inline">Close</span>
           </button>
         </div>
 
@@ -380,6 +373,6 @@ export function ProjectModal({
           </form>
         </div>
       </div>
-    </div>
+    </section>
   );
 }

@@ -135,18 +135,138 @@ function tryEvaluateLocalMath(input: string): number | null {
   if (!cleaned || cleaned.length > 160) return null;
   if (!/^[0-9+\-*/().%\s^]+$/.test(cleaned)) return null;
   if (!/\d/.test(cleaned) || !/[+\-*/%^]/.test(cleaned)) return null;
-  try {
-    const expCount = (cleaned.match(/\^|\*\*/g) || []).length;
-    if (expCount > 1) return null;
-    const hugeExp = /(?:\^|\*\*)\s*\(?\s*(\d+)/.exec(cleaned);
-    if (hugeExp && Number(hugeExp[1]) > 1000) return null;
-    const jsExpr = cleaned.replace(/\^/g, '**');
-    const fn = new Function(`"use strict"; return (${jsExpr});`);
-    const val = fn();
-    return typeof val === 'number' && Number.isFinite(val) ? Number(val.toFixed(6)) : null;
-  } catch {
+
+  const expCount = (cleaned.match(/\^/g) || []).length;
+  if (expCount > 1) return null;
+
+  // Tokenize numbers, operators, and parentheses safely (no dynamic code execution)
+  const tokens: Array<{ type: 'num'; value: number } | { type: 'op'; value: string }> = [];
+  let i = 0;
+  while (i < cleaned.length) {
+    const ch = cleaned[i];
+    if (/\s/.test(ch)) {
+      i += 1;
+      continue;
+    }
+    if (/[0-9.]/.test(ch)) {
+      let numStr = '';
+      let dots = 0;
+      while (i < cleaned.length && /[0-9.]/.test(cleaned[i])) {
+        if (cleaned[i] === '.') dots += 1;
+        if (dots > 1) return null;
+        numStr += cleaned[i];
+        i += 1;
+      }
+      const numVal = Number(numStr);
+      if (!Number.isFinite(numVal)) return null;
+      tokens.push({ type: 'num', value: numVal });
+      continue;
+    }
+    if ('+-*/()%^'.includes(ch)) {
+      tokens.push({ type: 'op', value: ch });
+      i += 1;
+      continue;
+    }
     return null;
   }
+
+  if (tokens.length === 0) return null;
+  let pos = 0;
+  let depth = 0;
+  const MAX_DEPTH = 24;
+
+  const peek = () => tokens[pos];
+  const consume = () => tokens[pos++];
+
+  const parseExpression = (): number | null => {
+    let left = parseTerm();
+    if (left === null) return null;
+    while (peek()?.type === 'op' && (peek()!.value === '+' || peek()!.value === '-')) {
+      const op = consume()!.value;
+      const right = parseTerm();
+      if (right === null) return null;
+      left = op === '+' ? left + right : left - right;
+      if (!Number.isFinite(left)) return null;
+    }
+    return left;
+  };
+
+  const parseTerm = (): number | null => {
+    let left = parsePower();
+    if (left === null) return null;
+    while (
+      peek()?.type === 'op' &&
+      (peek()!.value === '*' || peek()!.value === '/' || peek()!.value === '%')
+    ) {
+      const op = consume()!.value;
+      const right = parsePower();
+      if (right === null) return null;
+      if (op === '*') left *= right;
+      else if (op === '/') {
+        if (right === 0) return null;
+        left /= right;
+      } else {
+        if (right === 0) return null;
+        left %= right;
+      }
+      if (!Number.isFinite(left)) return null;
+    }
+    return left;
+  };
+
+  const parsePower = (): number | null => {
+    const base = parseUnary();
+    if (base === null) return null;
+    if (peek()?.type === 'op' && peek()!.value === '^') {
+      consume();
+      const exp = parseUnary();
+      if (exp === null || Math.abs(exp) > 1000) return null;
+      const powered = Math.pow(base, exp);
+      return Number.isFinite(powered) ? powered : null;
+    }
+    return base;
+  };
+
+  const parseUnary = (): number | null => {
+    const tok = peek();
+    if (tok?.type === 'op' && tok.value === '+') {
+      consume();
+      return parseUnary();
+    }
+    if (tok?.type === 'op' && tok.value === '-') {
+      consume();
+      const v = parseUnary();
+      return v === null ? null : -v;
+    }
+    return parsePrimary();
+  };
+
+  const parsePrimary = (): number | null => {
+    const tok = peek();
+    if (!tok) return null;
+    if (tok.type === 'num') {
+      consume();
+      return tok.value;
+    }
+    if (tok.type === 'op' && tok.value === '(') {
+      depth += 1;
+      if (depth > MAX_DEPTH) return null;
+      consume();
+      const val = parseExpression();
+      depth -= 1;
+      if (val === null) return null;
+      const closing = consume();
+      if (!closing || closing.type !== 'op' || closing.value !== ')') return null;
+      return val;
+    }
+    return null;
+  };
+
+  const result = parseExpression();
+  if (result === null || pos !== tokens.length || !Number.isFinite(result)) {
+    return null;
+  }
+  return Number(result.toFixed(6));
 }
 
 /**

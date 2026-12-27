@@ -88,7 +88,7 @@ export async function ensureUserProfile(
       return {
         uid,
         displayName: String(data.displayName || displayName || 'User').slice(0, 100),
-        theme: data.theme === 'light' ? 'light' : 'dark',
+        theme: data.theme === 'light' || data.theme === 'dark' || data.theme === 'system' ? data.theme : 'light',
         defaultMode: (data.defaultMode as IntelligenceMode) || 'auto',
         customInstructions: String(data.customInstructions || '').slice(0, 2000),
         memoryEnabled: data.memoryEnabled !== false,
@@ -99,7 +99,7 @@ export async function ensureUserProfile(
     await setDoc(ref, {
       uid,
       displayName: cleanName,
-      theme: 'dark',
+      theme: 'light',
       defaultMode: 'auto',
       customInstructions: '',
       memoryEnabled: true,
@@ -110,7 +110,7 @@ export async function ensureUserProfile(
     return {
       uid,
       displayName: cleanName,
-      theme: 'dark',
+      theme: 'light',
       defaultMode: 'auto',
       customInstructions: '',
       memoryEnabled: true,
@@ -134,7 +134,10 @@ export async function updateUserProfile(
       payload.displayName = (updates.displayName.trim() || 'User').slice(0, 100);
     }
     if (updates.theme) {
-      payload.theme = updates.theme === 'light' ? 'light' : 'dark';
+      payload.theme =
+        updates.theme === 'light' || updates.theme === 'dark' || updates.theme === 'system'
+          ? updates.theme
+          : 'system';
     }
     if (updates.defaultMode) {
       payload.defaultMode = updates.defaultMode;

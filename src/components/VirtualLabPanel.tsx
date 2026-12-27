@@ -51,7 +51,7 @@ export function VirtualLabPanel({
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
-    host.innerHTML = '';
+    host.replaceChildren();
     host.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();

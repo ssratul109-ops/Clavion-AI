@@ -5,7 +5,11 @@ import type {
   ChatMessageRecord,
   ClavionEngineId,
   IntelligenceMode,
+  ResponseStyle,
+  SearchFocus,
+  TextSizePreference,
   ThemePreference,
+  ThinkingEffortOption,
 } from '../types/clavion';
 
 export interface RetryContext {
@@ -24,11 +28,15 @@ export interface RetryContext {
 
 export interface LocalPrefs {
   theme: ThemePreference;
+  textSize?: TextSizePreference;
   defaultMode: IntelligenceMode;
   preferredModel: ClavionEngineId;
   customInstructions: string;
   memoryEnabled: boolean;
   voiceName: string;
+  thinkingEffort?: ThinkingEffortOption;
+  responseStyle?: ResponseStyle;
+  searchFocus?: SearchFocus;
 }
 
 export const PREFS_STORAGE_KEY = 'clavion_workspace_prefs_v1';
@@ -87,22 +95,74 @@ export const ALLOWED_CLIENT_ENGINES = new Set<ClavionEngineId>([
   'gemma-4-31b-it',
 ]);
 
+export const ALLOWED_THINKING_EFFORTS = new Set<ThinkingEffortOption>([
+  'auto',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+]);
+
+export const ALLOWED_RESPONSE_STYLES = new Set<ResponseStyle>([
+  'balanced',
+  'concise',
+  'explanatory',
+  'formal',
+  'direct',
+]);
+
+export const ALLOWED_SEARCH_FOCUSES = new Set<SearchFocus>([
+  'all',
+  'academic',
+  'code_docs',
+  'news',
+]);
+
 export const MODE_LABELS: Record<IntelligenceMode, string> = {
   auto: 'Auto',
   deep_think: 'Deep Think',
   research: 'Research',
   expert: 'Expert',
   creative: 'Creative',
+  study: 'Study & Learn',
 };
+
+export const ALLOWED_TEXT_SIZES = new Set<TextSizePreference>([
+  'compact',
+  'comfortable',
+  'large',
+]);
+
+export const TEXT_SIZE_OPTIONS: Array<{
+  id: TextSizePreference;
+  label: string;
+  hint: string;
+}> = [
+  { id: 'compact', label: 'Compact', hint: 'Denser workspace & messages' },
+  { id: 'comfortable', label: 'Default', hint: 'Balanced readability' },
+  { id: 'large', label: 'Large', hint: 'Relaxed reading scale' },
+];
 
 export const THEME_MENU_OPTIONS: Array<{
   id: ThemePreference;
   label: string;
   swatch: string;
 }> = [
-  { id: 'light', label: 'Studio Light', swatch: '#FFFFFF' },
-  { id: 'dark', label: 'Studio Dark', swatch: '#1B1C20' },
+  { id: 'system', label: 'System', swatch: 'linear-gradient(135deg, #FFFFFF 50%, #1B1C20 50%)' },
+  { id: 'light', label: 'Light', swatch: '#FFFFFF' },
+  { id: 'dark', label: 'Dark', swatch: '#1B1C20' },
 ];
+
+export function resolveIsDarkTheme(pref: ThemePreference, systemPrefersDark?: boolean): boolean {
+  if (pref === 'dark') return true;
+  if (pref === 'light') return false;
+  if (typeof systemPrefersDark === 'boolean') return systemPrefersDark;
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches;
+  }
+  return false;
+}
 
 export function readJsonStorage<T>(key: string, fallback: T): T {
   try {
@@ -173,11 +233,15 @@ export function extractPrimaryCanvasArtifact(markdown: string, msgId: string): A
 export function loadInitialPrefs(): LocalPrefs {
   const defaults: LocalPrefs = {
     theme: 'light',
+    textSize: 'comfortable',
     defaultMode: 'auto',
     preferredModel: 'auto',
     customInstructions: '',
     memoryEnabled: true,
     voiceName: 'Kore',
+    thinkingEffort: 'auto',
+    responseStyle: 'balanced',
+    searchFocus: 'all',
   };
   try {
     const migrated = window.localStorage.getItem(HAUNTED_DEFAULT_MIGRATED_KEY) === '1';
@@ -190,11 +254,15 @@ export function loadInitialPrefs(): LocalPrefs {
     const parsed = JSON.parse(raw) as Partial<LocalPrefs>;
     const resolvedTheme: ThemePreference = !migrated
       ? 'light'
-      : parsed.theme === 'light' || parsed.theme === 'dark'
+      : parsed.theme === 'light' || parsed.theme === 'dark' || parsed.theme === 'system'
         ? parsed.theme
         : 'light';
     return {
       theme: resolvedTheme,
+      textSize:
+        parsed.textSize && ALLOWED_TEXT_SIZES.has(parsed.textSize)
+          ? parsed.textSize
+          : 'comfortable',
       defaultMode:
         parsed.defaultMode && parsed.defaultMode in MODE_LABELS ? parsed.defaultMode : 'auto',
       preferredModel:
@@ -207,6 +275,18 @@ export function loadInitialPrefs(): LocalPrefs {
           : '',
       memoryEnabled: typeof parsed.memoryEnabled === 'boolean' ? parsed.memoryEnabled : true,
       voiceName: typeof parsed.voiceName === 'string' && parsed.voiceName ? parsed.voiceName : 'Kore',
+      thinkingEffort:
+        parsed.thinkingEffort && ALLOWED_THINKING_EFFORTS.has(parsed.thinkingEffort)
+          ? parsed.thinkingEffort
+          : 'auto',
+      responseStyle:
+        parsed.responseStyle && ALLOWED_RESPONSE_STYLES.has(parsed.responseStyle)
+          ? parsed.responseStyle
+          : 'balanced',
+      searchFocus:
+        parsed.searchFocus && ALLOWED_SEARCH_FOCUSES.has(parsed.searchFocus)
+          ? parsed.searchFocus
+          : 'all',
     };
   } catch {
     return defaults;

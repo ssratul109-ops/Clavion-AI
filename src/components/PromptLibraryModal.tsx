@@ -395,27 +395,19 @@ export function PromptLibraryModal({
   const allFilled = activePlaceholders.every((p) => Boolean(fillValues[p]?.trim()));
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 backdrop-blur-sm"
-      style={{ backgroundColor: 'var(--clavion-overlay)' }}
-      role="dialog"
-      aria-modal="true"
+    <section
+      className="flex-1 min-h-0 min-w-0 w-full flex flex-col bg-[var(--clavion-bg)] overflow-hidden"
       aria-label="Prompt workflows library"
-      onClick={onClose}
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
-        className="clavion-reveal w-full max-w-2xl max-h-[84vh] rounded-2xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface-elevated)] flex flex-col overflow-hidden"
-      >
-        <div className="px-5 py-4 border-b border-[var(--clavion-border)] flex items-center justify-between gap-3 shrink-0">
+      <div className="flex-1 min-h-0 w-full flex flex-col overflow-hidden">
+        <div className="px-4 sm:px-6 h-[52px] border-b border-[var(--clavion-border)] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <Bookmark className="w-4 h-4 text-[var(--clavion-accent-ink)] shrink-0" />
-            <div className="min-w-0">
+            <div className="flex items-baseline gap-2 min-w-0">
               <h2 className="text-[15px] font-semibold text-[var(--clavion-ink)] truncate">
                 Saved Prompts
               </h2>
-              <p className="text-xs text-[var(--clavion-ink-muted)] truncate">
+              <p className="hidden sm:block text-xs text-[var(--clavion-ink-muted)] truncate">
                 {userId && cloudSynced
                   ? 'Synced across your signed-in devices'
                   : 'One-click reusable workflows saved on this device'}
@@ -438,9 +430,10 @@ export function PromptLibraryModal({
               type="button"
               onClick={onClose}
               aria-label="Close saved prompts"
-              className="p-1.5 rounded-lg text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 h-9 rounded-lg text-[13px] font-medium text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] cursor-pointer"
             >
               <X className="w-4 h-4" />
+              <span className="hidden sm:inline">Close</span>
             </button>
           </div>
         </div>
@@ -772,6 +765,6 @@ export function PromptLibraryModal({
           </>
         )}
       </div>
-    </div>
+    </section>
   );
 }

@@ -133,6 +133,7 @@ const MODE_LABELS: Record<IntelligenceMode, string> = {
   research: 'Research',
   expert: 'Expert',
   creative: 'Creative',
+  study: 'Study & Learn',
 };
 
 function formatCitationDomain(url: string, title: string): string {
@@ -194,6 +195,7 @@ interface MessageItemProps {
   customInstructions?: string;
   onAcceptCompareAnswer?: (messageId: string, content: string, modelUsed: string) => void;
   onForkFromMessage?: (messageId: string) => void;
+  onContinueGenerating?: (messageId: string) => void;
   versionCount?: number;
   activeVersionIdx?: number;
   onSwitchVersion?: (messageId: string, nextIdx: number) => void;
@@ -221,6 +223,7 @@ function MessageItemComponent({
   customInstructions,
   onAcceptCompareAnswer,
   onForkFromMessage,
+  onContinueGenerating,
   versionCount = 1,
   activeVersionIdx = 0,
   onSwitchVersion,
@@ -1452,9 +1455,23 @@ function MessageItemComponent({
                 onClick={() => onRegenerateAssistant(message.id)}
                 aria-label="Regenerate response"
                 title="Try again"
-                className="w-8 h-8 inline-flex items-center justify-center rounded-lg hover:bg-[var(--clavion-surface-hover)] hover:text-[var(--clavion-ink)] transition-colors cursor-pointer"
+                className="min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 sm:w-8 sm:h-8 inline-flex items-center justify-center rounded-lg hover:bg-[var(--clavion-surface-hover)] hover:text-[var(--clavion-ink)] transition-colors cursor-pointer"
               >
                 <RotateCcw className="w-4 h-4" />
+              </button>
+            )}
+
+            {onContinueGenerating && (
+              <button
+                type="button"
+                onClick={() => onContinueGenerating(message.id)}
+                aria-label="Continue generating"
+                title="Continue generating from where this left off"
+                data-testid={`continue-gen-${message.id}`}
+                className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg text-[12px] font-medium text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-hover)] hover:text-[var(--clavion-ink)] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <span>Continue</span>
+                <ArrowRight className="w-3.5 h-3.5" />
               </button>
             )}
 
@@ -1820,6 +1837,7 @@ export const MessageItem = memo(MessageItemComponent, (prev, next) => {
     prev.onSwitchVersion === next.onSwitchVersion &&
     prev.onAcceptCompareAnswer === next.onAcceptCompareAnswer &&
     prev.onForkFromMessage === next.onForkFromMessage &&
+    prev.onContinueGenerating === next.onContinueGenerating &&
     prev.feedback === next.feedback &&
     prev.onFeedback === next.onFeedback
   );

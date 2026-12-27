@@ -12,11 +12,15 @@ import {
   ExternalLink,
   Feather,
   FileText,
+  Filter,
+  Gauge,
   Globe,
+  GraduationCap,
   Layers,
   LayoutGrid,
   Loader2,
   MapPin,
+  MessageSquare,
   Mic,
   Paperclip,
   Plug,
@@ -50,6 +54,9 @@ import type {
   AttachmentPayload,
   ClavionEngineId,
   IntelligenceMode,
+  ResponseStyle,
+  SearchFocus,
+  ThinkingEffortOption,
   ToolPreset,
 } from '../types/clavion';
 import { authFetch } from '../lib/adminApi';
@@ -89,6 +96,7 @@ import {
 import { PluginBrandLogo } from './PluginBrandLogo';
 import type { LabTab } from './WorkbenchModal';
 import type { SeasonalEvent } from '../data/seasonalEvents';
+import { CLAVION_ENGINE_CATALOG } from '../lib/models';
 import { ActionButtonSeasonalCharm, ComposerSeasonalDecor } from './SeasonalCompanion';
 
 interface EngineOption {
@@ -99,50 +107,13 @@ interface EngineOption {
   hint: string;
 }
 
-const ENGINE_OPTIONS: EngineOption[] = [
-  {
-    id: 'auto',
-    label: 'Clavion (Auto)',
-    shortLabel: 'Auto',
-    badge: 'Best pick',
-    hint: 'Picks the right model for each message automatically',
-  },
-  {
-    id: 'gemini-helium',
-    label: 'Gemini Helium',
-    shortLabel: 'Helium',
-    badge: 'Gemini 4 Flash',
-    hint: 'Fast next-gen engine with full XHIGH/MINIMAL thinking & live tools',
-  },
-  {
-    id: 'gemini-3.1-flash-lite',
-    label: 'Gemini 3.1 Flash-Lite',
-    shortLabel: '3.1 Flash-Lite',
-    badge: 'Balanced',
-    hint: 'Fast, thoughtful replies with web search and code',
-  },
-  {
-    id: 'gemini-3.5-flash-lite',
-    label: 'Gemini 3.5 Flash-Lite',
-    shortLabel: '3.5 Lite',
-    badge: 'Fast',
-    hint: 'Quick answers, summaries, and natural translations',
-  },
-  {
-    id: 'gemma-4-26b-a4b-it',
-    label: 'Gemma 4 26B',
-    shortLabel: 'Gemma 26B',
-    badge: 'Open model',
-    hint: 'Open-weights reasoning model for coding and ideas',
-  },
-  {
-    id: 'gemini-4-hydrogen',
-    label: 'Gemini 4 Hydrogen',
-    shortLabel: 'Hydrogen',
-    badge: 'Preview',
-    hint: 'Experimental deep model (switches smoothly if busy)',
-  },
-];
+const ENGINE_OPTIONS: EngineOption[] = CLAVION_ENGINE_CATALOG.map((item) => ({
+  id: item.id,
+  label: item.label,
+  shortLabel: item.shortLabel,
+  badge: item.badge,
+  hint: item.description,
+}));
 
 interface ModeOption {
   id: IntelligenceMode;
@@ -156,7 +127,46 @@ const MODE_OPTIONS: ModeOption[] = [
   { id: 'deep_think', label: 'Deep Think', hint: 'Extra step-by-step reasoning and verification', icon: Brain },
   { id: 'research', label: 'Research', hint: 'Searches the web and attaches verified sources', icon: Search },
   { id: 'expert', label: 'Expert', hint: 'Principal-level depth for code, math, and strategy', icon: Layers },
+  { id: 'study', label: 'Study & Learn', hint: 'Socratic step-by-step tutoring & active recall', icon: GraduationCap },
   { id: 'creative', label: 'Creative', hint: 'Warm, natural, human-sounding writing', icon: Feather },
+];
+
+const THINKING_EFFORT_OPTIONS: Array<{
+  id: ThinkingEffortOption;
+  label: string;
+  shortLabel: string;
+  hint: string;
+}> = [
+  { id: 'auto', label: 'Auto', shortLabel: 'Auto', hint: 'Engine-matched reasoning depth' },
+  { id: 'minimal', label: 'Instant', shortLabel: 'Instant', hint: 'Minimal thinking latency for fast chat' },
+  { id: 'low', label: 'Light', shortLabel: 'Light', hint: 'Quick reasoning pass' },
+  { id: 'medium', label: 'Balanced', shortLabel: 'Balanced', hint: 'Steady analytical thinking' },
+  { id: 'high', label: 'Deep', shortLabel: 'Deep', hint: 'Multi-step critique and verification' },
+  { id: 'xhigh', label: 'Max', shortLabel: 'Max effort', hint: 'Maximum thinking budget for hard problems' },
+];
+
+const RESPONSE_STYLE_OPTIONS: Array<{
+  id: ResponseStyle;
+  label: string;
+  hint: string;
+}> = [
+  { id: 'balanced', label: 'Balanced', hint: 'Natural adaptive clarity and depth' },
+  { id: 'concise', label: 'Concise', hint: 'Crisp points & tight prose, zero filler' },
+  { id: 'explanatory', label: 'Explanatory', hint: 'Guided examples & first-principles "why"' },
+  { id: 'formal', label: 'Formal', hint: 'Executive, academic, or technical memo tone' },
+  { id: 'direct', label: 'Direct', hint: 'Answer immediately on line 1, no framing' },
+];
+
+const SEARCH_FOCUS_OPTIONS: Array<{
+  id: SearchFocus;
+  label: string;
+  shortLabel: string;
+  hint: string;
+}> = [
+  { id: 'all', label: 'All web', shortLabel: 'All web', hint: 'Broad verified web grounding' },
+  { id: 'academic', label: 'Academic', shortLabel: 'Academic', hint: 'Papers, journals, Crossref & arXiv' },
+  { id: 'code_docs', label: 'Code & Docs', shortLabel: 'Docs', hint: 'Official APIs, GitHub, MDN & RFCs' },
+  { id: 'news', label: 'News', shortLabel: 'News', hint: 'Primary reporting & fresh timelines' },
 ];
 
 const TOOL_OPTIONS: Array<{
@@ -625,6 +635,12 @@ interface ComposerProps {
   onModeChange: (mode: IntelligenceMode) => void;
   preferredModel?: ClavionEngineId;
   onPreferredModelChange?: (engine: ClavionEngineId) => void;
+  thinkingEffort?: ThinkingEffortOption;
+  onThinkingEffortChange?: (effort: ThinkingEffortOption) => void;
+  responseStyle?: ResponseStyle;
+  onResponseStyleChange?: (style: ResponseStyle) => void;
+  searchFocus?: SearchFocus;
+  onSearchFocusChange?: (focus: SearchFocus) => void;
   toolPreset: ToolPreset;
   onToolPresetChange: (preset: ToolPreset) => void;
   onLocationResolved?: (loc: { latitude: number; longitude: number } | undefined) => void;
@@ -726,6 +742,12 @@ export function Composer({
   onModeChange,
   preferredModel = 'auto',
   onPreferredModelChange,
+  thinkingEffort = 'auto',
+  onThinkingEffortChange,
+  responseStyle = 'balanced',
+  onResponseStyleChange,
+  searchFocus = 'all',
+  onSearchFocusChange,
   toolPreset,
   onToolPresetChange,
   onLocationResolved,
@@ -746,14 +768,24 @@ export function Composer({
   seasonalEvent,
   seasonalEnabled = false,
 }: ComposerProps) {
-  const [text, setText] = useState('');
+  const draftStorageKey = `clavion_composer_draft_${activeConversationId || 'new'}`;
+  const [text, setText] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    try {
+      return window.sessionStorage.getItem(draftStorageKey) || '';
+    } catch {
+      return '';
+    }
+  });
   const [attachments, setAttachments] = useState<AttachmentPayload[]>([]);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [lightboxAtt, setLightboxAtt] = useState<AttachmentPayload | null>(null);
 
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
-  const [plusSection, setPlusSection] = useState<'main' | 'mode' | 'tools' | 'model' | 'plugins'>('main');
+  const [plusSection, setPlusSection] = useState<
+    'main' | 'mode' | 'effort' | 'style' | 'tools' | 'model' | 'plugins'
+  >('main');
   const [engineMenuOpen, setEngineMenuOpen] = useState(false);
   const [openPluginPopoverId, setOpenPluginPopoverId] = useState<string | null>(null);
   const [enabledPluginIds, setEnabledPluginIds] = useState<string[]>(() => loadEnabledPluginIds());
@@ -1022,6 +1054,38 @@ export function Composer({
       });
     }
   }, [externalAppendText]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const saved = window.sessionStorage.getItem(draftStorageKey) || '';
+      setText(saved);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [draftStorageKey]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (text) {
+        window.sessionStorage.setItem(draftStorageKey, text);
+      } else {
+        window.sessionStorage.removeItem(draftStorageKey);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [draftStorageKey, text]);
+
+  useEffect(() => {
+    if (!centeredHome || typeof window === 'undefined') return;
+    if (window.innerWidth < 1024) return;
+    const raf = window.requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [centeredHome]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -1351,6 +1415,11 @@ export function Composer({
     const finalPrompt = trimmed || 'Analyze the attached file(s) thoroughly.';
     onSend(finalPrompt, attachments);
     setText('');
+    try {
+      window.sessionStorage.removeItem(draftStorageKey);
+    } catch {
+      // Ignore storage errors
+    }
     setEnhancedUndoText(null);
     setAttachments([]);
     setAttachError(null);
@@ -1486,23 +1555,43 @@ export function Composer({
     ENGINE_OPTIONS.find((e) => e.id === preferredModel) || ENGINE_OPTIONS[0];
   const activeModeObj = MODE_OPTIONS.find((m) => m.id === mode) || MODE_OPTIONS[0];
   const ActiveModeIcon = activeModeObj.icon;
+  const activeEffortObj =
+    THINKING_EFFORT_OPTIONS.find((e) => e.id === thinkingEffort) || THINKING_EFFORT_OPTIONS[0];
+  const activeStyleObj =
+    RESPONSE_STYLE_OPTIONS.find((s) => s.id === responseStyle) || RESPONSE_STYLE_OPTIONS[0];
+  const activeSearchFocusObj =
+    SEARCH_FOCUS_OPTIONS.find((f) => f.id === searchFocus) || SEARCH_FOCUS_OPTIONS[0];
   const activeToolObj = TOOL_OPTIONS.find((t) => t.id === toolPreset) || TOOL_OPTIONS[0];
   const ActiveToolIcon = activeToolObj.icon;
 
   const hasCustomSelection =
-    mode !== 'auto' || toolPreset !== 'auto' || preferredModel !== 'auto';
+    mode !== 'auto' ||
+    toolPreset !== 'auto' ||
+    preferredModel !== 'auto' ||
+    thinkingEffort !== 'auto' ||
+    responseStyle !== 'balanced' ||
+    searchFocus !== 'all';
   const mobileActiveLabel =
     toolPreset !== 'auto'
       ? activeToolObj.shortLabel
       : mode !== 'auto'
         ? activeModeObj.label
-        : preferredModel !== 'auto'
-          ? activeEngineObj.shortLabel
-          : null;
+        : thinkingEffort !== 'auto'
+          ? activeEffortObj.shortLabel
+          : responseStyle !== 'balanced'
+            ? activeStyleObj.label
+            : searchFocus !== 'all'
+              ? activeSearchFocusObj.shortLabel
+              : preferredModel !== 'auto'
+                ? activeEngineObj.shortLabel
+                : null;
   const mobileActiveCount =
     (mode !== 'auto' ? 1 : 0) +
     (toolPreset !== 'auto' ? 1 : 0) +
-    (preferredModel !== 'auto' ? 1 : 0);
+    (preferredModel !== 'auto' ? 1 : 0) +
+    (thinkingEffort !== 'auto' ? 1 : 0) +
+    (responseStyle !== 'balanced' ? 1 : 0) +
+    (searchFocus !== 'all' ? 1 : 0);
 
   return (
     <div
@@ -1986,10 +2075,36 @@ export function Composer({
                   type="button"
                   onClick={() => onModeChange('auto')}
                   title="Reset thinking mode to Auto"
-                  className="hidden sm:inline-flex items-center gap-1.5 px-2.5 h-7 rounded-full bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)] text-[12px] font-medium cursor-pointer hover:opacity-90 transition-opacity"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-2.5 h-7 rounded-full bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)] text-[12px] font-medium cursor-pointer hover:opacity-90 transition-opacity whitespace-nowrap"
                 >
                   <ActiveModeIcon className="w-3.5 h-3.5 shrink-0" />
                   <span>{activeModeObj.label}</span>
+                  <X className="w-3 h-3 opacity-70 shrink-0" />
+                </button>
+              )}
+
+              {thinkingEffort !== 'auto' && onThinkingEffortChange && (
+                <button
+                  type="button"
+                  onClick={() => onThinkingEffortChange('auto')}
+                  title="Reset reasoning effort to Auto"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-2.5 h-7 rounded-full bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)] text-[12px] font-medium cursor-pointer hover:opacity-90 transition-opacity whitespace-nowrap"
+                >
+                  <Gauge className="w-3.5 h-3.5 shrink-0" />
+                  <span>Effort: {activeEffortObj.label}</span>
+                  <X className="w-3 h-3 opacity-70 shrink-0" />
+                </button>
+              )}
+
+              {responseStyle !== 'balanced' && onResponseStyleChange && (
+                <button
+                  type="button"
+                  onClick={() => onResponseStyleChange('balanced')}
+                  title="Reset response style to Balanced"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-2.5 h-7 rounded-full bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)] text-[12px] font-medium cursor-pointer hover:opacity-90 transition-opacity whitespace-nowrap"
+                >
+                  <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                  <span>Style: {activeStyleObj.label}</span>
                   <X className="w-3 h-3 opacity-70 shrink-0" />
                 </button>
               )}
@@ -1999,10 +2114,23 @@ export function Composer({
                   type="button"
                   onClick={() => handleSelectTool('auto')}
                   title="Reset tool to Auto"
-                  className="hidden sm:inline-flex items-center gap-1.5 px-2.5 h-7 rounded-full bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)] text-[12px] font-medium cursor-pointer hover:opacity-90 transition-opacity"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-2.5 h-7 rounded-full bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)] text-[12px] font-medium cursor-pointer hover:opacity-90 transition-opacity whitespace-nowrap"
                 >
                   <ActiveToolIcon className="w-3.5 h-3.5 shrink-0" />
                   <span>{activeToolObj.shortLabel}</span>
+                  <X className="w-3 h-3 opacity-70 shrink-0" />
+                </button>
+              )}
+
+              {searchFocus !== 'all' && onSearchFocusChange && (
+                <button
+                  type="button"
+                  onClick={() => onSearchFocusChange('all')}
+                  title="Reset web source focus to All web"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-2.5 h-7 rounded-full bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)] text-[12px] font-medium cursor-pointer hover:opacity-90 transition-opacity whitespace-nowrap"
+                >
+                  <Filter className="w-3.5 h-3.5 shrink-0" />
+                  <span>Source: {activeSearchFocusObj.shortLabel}</span>
                   <X className="w-3 h-3 opacity-70 shrink-0" />
                 </button>
               )}
@@ -2012,7 +2140,7 @@ export function Composer({
                   type="button"
                   onClick={() => onPreferredModelChange('auto')}
                   title="Reset AI model to Auto"
-                  className="hidden sm:inline-flex items-center gap-1.5 px-2.5 h-7 rounded-full bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)] text-[12px] font-medium cursor-pointer hover:opacity-90 transition-opacity"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-2.5 h-7 rounded-full bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)] text-[12px] font-medium cursor-pointer hover:opacity-90 transition-opacity whitespace-nowrap"
                 >
                   <Cpu className="w-3.5 h-3.5 shrink-0" />
                   <span>{activeEngineObj.shortLabel}</span>
@@ -2033,7 +2161,13 @@ export function Composer({
                 onClick={() => {
                   if (toolPreset !== 'auto') handleSelectTool('auto');
                   else if (mode !== 'auto') onModeChange('auto');
-                  else if (preferredModel !== 'auto' && onPreferredModelChange) {
+                  else if (thinkingEffort !== 'auto' && onThinkingEffortChange) {
+                    onThinkingEffortChange('auto');
+                  } else if (responseStyle !== 'balanced' && onResponseStyleChange) {
+                    onResponseStyleChange('balanced');
+                  } else if (searchFocus !== 'all' && onSearchFocusChange) {
+                    onSearchFocusChange('all');
+                  } else if (preferredModel !== 'auto' && onPreferredModelChange) {
                     onPreferredModelChange('auto');
                   }
                 }}
@@ -2165,6 +2299,48 @@ export function Composer({
                         </span>
                       </button>
 
+                      {onThinkingEffortChange && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid="effort-menu-btn"
+                          onClick={() => setPlusSection('effort')}
+                          className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left text-[13px] text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <Gauge className="w-4 h-4 text-[var(--clavion-ink-muted)] shrink-0" />
+                            <span className="font-medium truncate">Reasoning effort</span>
+                          </span>
+                          <span className="flex items-center gap-1 text-[11.5px] text-[var(--clavion-ink-subtle)] shrink-0">
+                            <span className={thinkingEffort !== 'auto' ? 'text-[var(--clavion-ink)] font-medium' : ''}>
+                              {activeEffortObj.label}
+                            </span>
+                            <ChevronRight className="w-3.5 h-3.5 opacity-70" />
+                          </span>
+                        </button>
+                      )}
+
+                      {onResponseStyleChange && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid="style-menu-btn"
+                          onClick={() => setPlusSection('style')}
+                          className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left text-[13px] text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <MessageSquare className="w-4 h-4 text-[var(--clavion-ink-muted)] shrink-0" />
+                            <span className="font-medium truncate">Response style</span>
+                          </span>
+                          <span className="flex items-center gap-1 text-[11.5px] text-[var(--clavion-ink-subtle)] shrink-0">
+                            <span className={responseStyle !== 'balanced' ? 'text-[var(--clavion-ink)] font-medium' : ''}>
+                              {activeStyleObj.label}
+                            </span>
+                            <ChevronRight className="w-3.5 h-3.5 opacity-70" />
+                          </span>
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         role="menuitem"
@@ -2177,8 +2353,12 @@ export function Composer({
                           <span className="font-medium truncate">Web &amp; tools</span>
                         </span>
                         <span className="flex items-center gap-1 text-[11.5px] text-[var(--clavion-ink-subtle)] shrink-0">
-                          <span className={toolPreset !== 'auto' ? 'text-[var(--clavion-ink)] font-medium' : ''}>
-                            {toolPreset === 'auto' ? 'Auto' : activeToolObj.shortLabel}
+                          <span className={toolPreset !== 'auto' || searchFocus !== 'all' ? 'text-[var(--clavion-ink)] font-medium' : ''}>
+                            {toolPreset !== 'auto'
+                              ? activeToolObj.shortLabel
+                              : searchFocus !== 'all'
+                                ? activeSearchFocusObj.shortLabel
+                                : 'Auto'}
                           </span>
                           <ChevronRight className="w-3.5 h-3.5 opacity-70" />
                         </span>
@@ -2300,6 +2480,94 @@ export function Composer({
                     </div>
                   )}
 
+                  {plusSection === 'effort' && onThinkingEffortChange && (
+                    <div className="space-y-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setPlusSection('main')}
+                        className="w-full flex items-center gap-1.5 px-2 py-1.5 mb-0.5 rounded-xl text-[12px] font-semibold text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                        <span>Reasoning effort</span>
+                      </button>
+                      <div className="border-t border-[var(--clavion-border)]/70 mb-1" />
+                      {THINKING_EFFORT_OPTIONS.map((option) => {
+                        const active = thinkingEffort === option.id;
+                        return (
+                          <button
+                            key={option.id}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={active}
+                            data-testid="effort-option"
+                            onClick={() => {
+                              onThinkingEffortChange(option.id);
+                              setPlusMenuOpen(false);
+                              setPlusSection('main');
+                            }}
+                            className={`w-full flex items-start justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                                : 'text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-[13px] font-medium leading-tight">{option.label}</div>
+                              <div className="text-[11px] text-[var(--clavion-ink-subtle)] leading-snug mt-0.5">
+                                {option.hint}
+                              </div>
+                            </div>
+                            {active && <Check className="w-4 h-4 mt-0.5 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {plusSection === 'style' && onResponseStyleChange && (
+                    <div className="space-y-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setPlusSection('main')}
+                        className="w-full flex items-center gap-1.5 px-2 py-1.5 mb-0.5 rounded-xl text-[12px] font-semibold text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                        <span>Response style</span>
+                      </button>
+                      <div className="border-t border-[var(--clavion-border)]/70 mb-1" />
+                      {RESPONSE_STYLE_OPTIONS.map((option) => {
+                        const active = responseStyle === option.id;
+                        return (
+                          <button
+                            key={option.id}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={active}
+                            data-testid="style-option"
+                            onClick={() => {
+                              onResponseStyleChange(option.id);
+                              setPlusMenuOpen(false);
+                              setPlusSection('main');
+                            }}
+                            className={`w-full flex items-start justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                                : 'text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-[13px] font-medium leading-tight">{option.label}</div>
+                              <div className="text-[11px] text-[var(--clavion-ink-subtle)] leading-snug mt-0.5">
+                                {option.hint}
+                              </div>
+                            </div>
+                            {active && <Check className="w-4 h-4 mt-0.5 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   {plusSection === 'tools' && (
                     <div className="space-y-0.5">
                       <button
@@ -2341,6 +2609,44 @@ export function Composer({
                           </button>
                         );
                       })}
+                      {onSearchFocusChange && (
+                        <>
+                          <div className="my-1 border-t border-[var(--clavion-border)]/70" />
+                          <div className="px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wide text-[var(--clavion-ink-subtle)]">
+                            Source focus
+                          </div>
+                          <div className="grid grid-cols-2 gap-1 px-1 pb-1">
+                            {SEARCH_FOCUS_OPTIONS.map((focus) => {
+                              const active = searchFocus === focus.id;
+                              return (
+                                <button
+                                  key={focus.id}
+                                  type="button"
+                                  role="menuitemradio"
+                                  aria-checked={active}
+                                  onClick={() => {
+                                    onSearchFocusChange(focus.id);
+                                    if (focus.id !== 'all' && toolPreset === 'auto') {
+                                      handleSelectTool('search');
+                                    } else {
+                                      setPlusMenuOpen(false);
+                                      setPlusSection('main');
+                                    }
+                                  }}
+                                  title={focus.hint}
+                                  className={`px-2 py-1.5 rounded-lg text-[11.5px] font-medium text-left transition-colors cursor-pointer whitespace-nowrap truncate ${
+                                    active
+                                      ? 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                                      : 'text-[var(--clavion-ink-muted)] hover:bg-[var(--clavion-surface-hover)] hover:text-[var(--clavion-ink)]'
+                                  }`}
+                                >
+                                  {focus.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </>
+                      )}
                     </div>
                   )}
 
@@ -2379,8 +2685,8 @@ export function Composer({
                               <div className="min-w-0">
                                 <div className="flex items-center gap-1.5 flex-wrap">
                                   <span className="text-[13px] font-medium leading-tight">{option.label}</span>
-                                  <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-[var(--clavion-surface-subtle)] text-[var(--clavion-ink-subtle)] leading-none">
-                                    {option.badge}
+                                  <span className="text-[11px] font-normal text-[var(--clavion-ink-subtle)] leading-none">
+                                    · {option.badge}
                                   </span>
                                 </div>
                                 <div className="text-[11px] text-[var(--clavion-ink-subtle)] leading-snug mt-0.5">
@@ -2974,6 +3280,105 @@ export function Composer({
                     })}
                   </div>
                 </section>
+
+                {/* Reasoning Effort */}
+                {onThinkingEffortChange && (
+                  <section className="space-y-2.5">
+                    <div className="text-[11.5px] font-medium text-[var(--clavion-ink-subtle)] px-0.5">
+                      Reasoning Effort
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {THINKING_EFFORT_OPTIONS.map((option) => {
+                        const active = thinkingEffort === option.id;
+                        return (
+                          <button
+                            key={option.id}
+                            type="button"
+                            onClick={() => {
+                              onThinkingEffortChange(option.id);
+                              setMobileSheetOpen(false);
+                            }}
+                            className={`min-h-[44px] px-2.5 rounded-2xl border flex items-center justify-between gap-1 text-left transition-colors active:scale-[0.98] cursor-pointer ${
+                              active
+                                ? 'border-[var(--clavion-accent)]/40 bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                                : 'border-[var(--clavion-border)] bg-transparent text-[var(--clavion-ink)]'
+                            }`}
+                          >
+                            <span className="text-[12.5px] font-medium truncate">{option.label}</span>
+                            {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                {/* Response Style */}
+                {onResponseStyleChange && (
+                  <section className="space-y-2.5">
+                    <div className="text-[11.5px] font-medium text-[var(--clavion-ink-subtle)] px-0.5">
+                      Response Style
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {RESPONSE_STYLE_OPTIONS.map((option) => {
+                        const active = responseStyle === option.id;
+                        return (
+                          <button
+                            key={option.id}
+                            type="button"
+                            onClick={() => {
+                              onResponseStyleChange(option.id);
+                              setMobileSheetOpen(false);
+                            }}
+                            className={`min-h-[44px] px-3.5 rounded-2xl border flex items-center justify-between gap-2 text-left transition-colors active:scale-[0.98] cursor-pointer ${
+                              active
+                                ? 'border-[var(--clavion-accent)]/40 bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                                : 'border-[var(--clavion-border)] bg-transparent text-[var(--clavion-ink)]'
+                            }`}
+                          >
+                            <span className="text-[13px] font-medium truncate">{option.label}</span>
+                            {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                {/* Search Focus */}
+                {onSearchFocusChange && (
+                  <section className="space-y-2.5">
+                    <div className="text-[11.5px] font-medium text-[var(--clavion-ink-subtle)] px-0.5">
+                      Web Source Focus
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {SEARCH_FOCUS_OPTIONS.map((option) => {
+                        const active = searchFocus === option.id;
+                        return (
+                          <button
+                            key={option.id}
+                            type="button"
+                            onClick={() => {
+                              onSearchFocusChange(option.id);
+                              if (option.id !== 'all' && toolPreset === 'auto') {
+                                handleSelectTool('search');
+                              }
+                              setMobileSheetOpen(false);
+                            }}
+                            className={`min-h-[44px] px-3.5 rounded-2xl border flex items-center justify-between gap-2 text-left transition-colors active:scale-[0.98] cursor-pointer ${
+                              active
+                                ? 'border-[var(--clavion-accent)]/40 bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                                : 'border-[var(--clavion-border)] bg-transparent text-[var(--clavion-ink)]'
+                            }`}
+                          >
+                            <span className="text-[13px] font-medium truncate">{option.label}</span>
+                            {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
 
                 {/* AI Model selector */}
                 {onPreferredModelChange && (

@@ -1255,31 +1255,17 @@ export function WorkbenchModal({
   const activeTabMeta = STUDIO_TAB_META[tab];
 
   return (
-    <div
-      className={`fixed inset-0 z-50 flex backdrop-blur-md ${
-        isFullscreen ? 'items-stretch justify-stretch sm:p-2.5 lg:p-3' : 'items-end sm:items-center justify-center sm:p-5'
-      }`}
-      style={{ backgroundColor: 'var(--clavion-overlay)' }}
-      role="dialog"
-      aria-modal="true"
+    <section
+      className="flex-1 min-h-0 min-w-0 w-full flex flex-col bg-[var(--clavion-bg)] overflow-hidden"
       aria-labelledby="workbench-title"
-      onClick={onClose}
     >
-      <div
-        style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
-        className={`w-full border border-[var(--clavion-border-strong)] bg-[var(--clavion-surface-elevated)] overflow-hidden flex flex-col shadow-[inset_0_1px_0_0_var(--clavion-specular)] ${
-          isFullscreen
-            ? 'h-full sm:rounded-2xl'
-            : 'max-w-6xl rounded-t-3xl sm:rounded-2xl h-[92vh] sm:h-[88vh]'
-        }`}
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="flex-1 min-h-0 w-full flex flex-col overflow-hidden">
         {/* Calm Studio Header */}
-        <header className="flex items-center justify-between gap-4 px-5 sm:px-7 h-14 border-b border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)]/95 backdrop-blur-sm shrink-0">
+        <header className="flex items-center justify-between gap-4 px-4 sm:px-6 h-[52px] border-b border-[var(--clavion-border)] bg-[var(--clavion-bg)] shrink-0">
           <div className="flex items-center gap-2.5 min-w-0 text-[13.5px]">
             <h2
               id="workbench-title"
-              className="font-semibold tracking-[-0.015em] text-[var(--clavion-ink)] whitespace-nowrap shrink-0"
+              className="text-[15px] font-semibold tracking-[-0.015em] text-[var(--clavion-ink)] whitespace-nowrap shrink-0"
             >
               Clavion Studio
             </h2>
@@ -1291,21 +1277,11 @@ export function WorkbenchModal({
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setIsFullscreen((prev) => !prev)}
-              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg text-xs text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              aria-label={isFullscreen ? 'Switch to windowed view' : 'Expand to full screen'}
-              title={isFullscreen ? 'Compact window' : 'Full screen workspace'}
-            >
-              {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-              <span>{isFullscreen ? 'Windowed' : 'Expand'}</span>
-            </button>
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={onClose}
-              className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg text-xs font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 h-9 rounded-lg text-[13px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               aria-label="Close intelligence lab"
             >
               <X className="w-4 h-4" />
@@ -2944,6 +2920,6 @@ export function WorkbenchModal({
           </main>
         </div>
       </div>
-    </div>
+    </section>
   );
 }

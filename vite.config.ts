@@ -99,7 +99,13 @@ export default defineConfig(() => {
             'assets/MarkdownRenderer-*.js',
           ],
           globIgnores: ['**/assets/aistudio/**', '**/downloads/**'],
-          navigateFallbackDenylist: [/^\/api\//, /^\/vendor\//, /^\/downloads\//, /^\/\.well-known\//],
+          navigateFallbackDenylist: [
+            /^\/api\//,
+            /^\/vendor\//,
+            /^\/downloads\//,
+            /^\/\.well-known\//,
+            /^\/__\//,
+          ],
           runtimeCaching: [
             {
               urlPattern: /\/assets\/.*\.(?:js|css)$/i,

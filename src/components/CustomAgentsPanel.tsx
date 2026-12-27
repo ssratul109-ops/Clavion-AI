@@ -33,6 +33,7 @@ const MODE_CHOICES: Array<{ id: IntelligenceMode; label: string }> = [
   { id: 'research', label: 'Research' },
   { id: 'expert', label: 'Expert' },
   { id: 'creative', label: 'Creative' },
+  { id: 'study', label: 'Study & Learn' },
 ];
 const MODEL_CHOICES: Array<{ id: ClavionEngineId; label: string }> = [
   { id: 'auto', label: 'Clavion (Auto)' },

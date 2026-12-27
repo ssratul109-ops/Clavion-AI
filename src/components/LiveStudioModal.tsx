@@ -675,21 +675,13 @@ export function LiveStudioModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-sm clavion-overlay-enter"
-      style={{ backgroundColor: 'var(--clavion-overlay)' }}
-      role="dialog"
-      aria-modal="true"
+    <section
+      className="flex-1 min-h-0 min-w-0 w-full flex flex-col bg-[var(--clavion-bg)] overflow-hidden"
       aria-labelledby="live-studio-title"
-      onClick={handleCloseModal}
     >
-      <div
-        style={{ boxShadow: 'var(--clavion-shadow-elevated)' }}
-        className="relative w-full max-w-[460px] sm:max-w-[500px] h-[min(640px,88vh)] rounded-[28px] border border-[var(--clavion-border)] bg-[var(--clavion-bg)] overflow-hidden flex flex-col"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="relative flex-1 min-h-0 w-full max-w-2xl mx-auto flex flex-col overflow-hidden">
         {/* Minimal top bar: clean mode tabs + tucked settings popover */}
-        <header className="flex items-center justify-between gap-2 px-5 pt-4 pb-2 shrink-0">
+        <header className="flex items-center justify-between gap-2 px-4 sm:px-6 h-[52px] shrink-0">
           <h2 id="live-studio-title" className="sr-only">
             Clavion Voice Mode
           </h2>
@@ -1260,6 +1252,6 @@ export function LiveStudioModal({
           </button>
         </footer>
       </div>
-    </div>
+    </section>
   );
 }

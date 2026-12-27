@@ -478,4 +478,12 @@ export const MODE_PROFILES: Record<IntelligenceMode, ModeProfile> = {
     systemAddendum:
       'Prioritize originality, crisp voice, vivid structure, and strong narrative or conceptual craft while staying coherent and directly responsive to constraints.',
   },
+  study: {
+    label: 'Study & Learn',
+    thinkingLevel: ThinkingLevel.HIGH,
+    enableSearch: false,
+    includeBrief: false,
+    systemAddendum:
+      'Act as an interactive Socratic tutor (Guided Learning / Study Mode). Build intuition step by step from fundamentals using clear analogies and worked checkpoints. When the learner is solving homework or mastering a concept, guide them with hints and end with 1 short active-recall question or mini-challenge so they actively verify understanding instead of passively reading.',
+  },
 };

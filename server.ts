@@ -7,8 +7,10 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { attachLiveWebSocketServer } from './server/ai/live.ts';
 import adminRouter from './server/routes/admin.ts';
+import agentRouter from './server/routes/agent.ts';
 import apiRouter, { handleApkDownloadRequest } from './server/routes/api.ts';
 import paymentsRouter from './server/routes/payments.ts';
+import { startAgentWorker, stopAgentWorker } from './server/agent/worker.ts';
 import { resolveDigitalAssetLinksPayload } from './server/store/apkDistribution.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -147,6 +149,7 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
 
   app.use('/api/admin', adminRouter);
   app.use('/api/payments', paymentsRouter);
+  app.use('/api/agent-tasks', agentRouter);
   app.use('/api', apiRouter);
 
   // Clean JSON errors for malformed JSON or oversized payloads on API routes
@@ -293,9 +296,11 @@ if (isDirectExecution) {
       });
       server.listen(port, '0.0.0.0', () => {
         console.log(`Clavion AI server listening on http://0.0.0.0:${port}`);
+        startAgentWorker(4000);
       });
 
       const shutdown = () => {
+        stopAgentWorker();
         server.close(() => process.exit(0));
         setTimeout(() => process.exit(0), 2500).unref();
       };

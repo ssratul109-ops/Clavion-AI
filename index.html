@@ -149,8 +149,18 @@
           var migrated = window.localStorage.getItem('clavion_studio_light_v3_migrated') === '1';
           var raw = window.localStorage.getItem('clavion_workspace_prefs_v1');
           var parsed = raw ? JSON.parse(raw) : null;
-          var pref = migrated && parsed && parsed.theme ? parsed.theme : 'light';
-          isDark = pref === 'dark';
+          var pref = migrated && parsed && parsed.theme ? parsed.theme : 'system';
+          if (pref === 'dark') {
+            isDark = true;
+          } else if (pref === 'system') {
+            isDark = Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          } else {
+            isDark = false;
+          }
+          var textSize = parsed && (parsed.textSize === 'compact' || parsed.textSize === 'large' || parsed.textSize === 'comfortable')
+            ? parsed.textSize
+            : 'comfortable';
+          document.documentElement.setAttribute('data-clavion-text-size', textSize);
         } catch (e) {
           isDark = false;
         }

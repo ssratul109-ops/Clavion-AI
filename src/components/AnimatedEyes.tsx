@@ -52,7 +52,9 @@ function readEyeThemeColors(mode: IntelligenceMode): EyeThemeColors {
             ? { outer: '#8B0000', inner: '#9E5AD4', glow: 'rgba(139, 0, 0, 0.48)' }
             : mode === 'expert'
               ? { outer: '#6A0DAD', inner: '#A6CFFF', glow: 'rgba(118, 84, 184, 0.42)' }
-              : { outer: '#8B0000', inner: '#D9383A', glow: 'rgba(139, 0, 0, 0.5)' };
+              : mode === 'study'
+                ? { outer: '#0F6B54', inner: '#6EE7B7', glow: 'rgba(16, 185, 129, 0.4)' }
+                : { outer: '#8B0000', inner: '#D9383A', glow: 'rgba(139, 0, 0, 0.5)' };
 
     return {
       isDark: true,
@@ -79,7 +81,9 @@ function readEyeThemeColors(mode: IntelligenceMode): EyeThemeColors {
           ? { outer: '#BE185D', inner: '#F472B6' }
           : mode === 'expert'
             ? { outer: '#0369A1', inner: '#38BDF8' }
-            : { outer: '#1D4ED8', inner: '#60A5FA' };
+            : mode === 'study'
+              ? { outer: '#047857', inner: '#34D399' }
+              : { outer: '#1D4ED8', inner: '#60A5FA' };
 
   return {
     isDark: false,

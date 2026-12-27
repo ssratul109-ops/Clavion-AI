@@ -22,7 +22,9 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { ClavionLogo } from '../components/ClavionLogo';
+import { AuthRecoveryBanner } from '../components/AuthRecoveryBanner';
 import { fetchAdminSession } from '../lib/adminApi';
+import type { ClassifiedAuthIssue } from '../lib/mobileAuth';
 import type { AdminSessionStatus } from '../types/admin';
 import type { ThemePreference } from '../types/clavion';
 import { AiAnalyticsTab, ApiCostsTab, OverviewTab, UsersTab } from './CoreTabs';
@@ -95,9 +97,13 @@ interface AdminDashboardProps {
   user: User | null;
   authReady: boolean;
   signingIn: boolean;
+  authIssue?: ClassifiedAuthIssue | null;
   themePref: ThemePreference;
   onSelectTheme: (theme: ThemePreference) => void;
   onSignIn: () => void;
+  onTryRedirectSignIn?: () => void;
+  onTryPopupSignIn?: () => void;
+  onDismissAuthIssue?: () => void;
   onSignOut: () => void;
   onNavigateHome: () => void;
 }
@@ -106,9 +112,13 @@ export function AdminDashboard({
   user,
   authReady,
   signingIn,
+  authIssue = null,
   themePref,
   onSelectTheme,
   onSignIn,
+  onTryRedirectSignIn,
+  onTryPopupSignIn,
+  onDismissAuthIssue,
   onSignOut,
   onNavigateHome,
 }: AdminDashboardProps) {
@@ -199,6 +209,15 @@ export function AdminDashboard({
             Access to `/admin` is strictly denied by default and requires a verified Firebase Google
             account authorized as <span className="font-mono-code text-[var(--clavion-ink)]">super_admin</span>.
           </div>
+
+          <AuthRecoveryBanner
+            inline
+            issue={authIssue}
+            signingIn={signingIn}
+            onTryRedirect={onTryRedirectSignIn}
+            onTryPopup={onTryPopupSignIn}
+            onDismiss={onDismissAuthIssue}
+          />
 
           <div className="flex flex-col sm:flex-row gap-2.5">
             <button

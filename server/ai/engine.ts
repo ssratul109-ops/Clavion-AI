@@ -10,6 +10,8 @@ import type {
   MemorySuggestion,
   PlaceCitationItem,
   RecentThreadContext,
+  ResponseStyle,
+  SearchFocus,
   StreamEvent,
   ToolPreset,
   YouTubeAssistantContext,
@@ -120,6 +122,8 @@ export interface OrchestrationRequest {
   toolPreset?: ToolPreset;
   userLocation?: { latitude: number; longitude: number };
   thinkingOverride?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
+  responseStyle?: ResponseStyle;
+  searchFocus?: SearchFocus;
   youtubeChannelContext?: YouTubeAssistantContext;
   metaRules?: ApexMetaRule[];
   sensorContext?: Record<string, unknown>;
@@ -724,7 +728,7 @@ async function classifyIntent(
                 },
                 recommendedMode: {
                   type: Type.STRING,
-                  enum: ['auto', 'deep_think', 'research', 'expert', 'creative'],
+                  enum: ['auto', 'deep_think', 'research', 'expert', 'creative', 'study'],
                 },
               },
               required: ['intent', 'complexity', 'needsWebSearch', 'recommendedMode'],
@@ -782,6 +786,8 @@ export function buildSystemInstruction(params: {
   activePlugins?: Array<{ id: string; name: string; directive: string }>;
   activeRole?: ActiveRoleState;
   promptText?: string;
+  responseStyle?: ResponseStyle;
+  searchFocus?: SearchFocus;
 }): string {
   const profile = MODE_PROFILES[params.resolvedMode];
   const currentDate = new Date().toISOString().slice(0, 10);
@@ -850,18 +856,52 @@ export function buildSystemInstruction(params: {
   ];
 
   if (params.hasSearch) {
+    const searchFocusDirective =
+      params.searchFocus === 'academic'
+        ? '- Source Focus (Academic Papers & Research): Heavily prioritize peer-reviewed journals, Crossref, arXiv, university publications (.edu), institutional studies, and scholarly books over blogs.'
+        : params.searchFocus === 'code_docs'
+          ? '- Source Focus (Developer & Official Docs): Heavily prioritize official language/framework documentation, MDN, GitHub repositories/releases, RFCs, and npm/PyPI package specs.'
+          : params.searchFocus === 'news'
+            ? '- Source Focus (Current News & Timeline): Prioritize primary wire services, credible journalism, recent announcements, and exact publication dates.'
+            : null;
     sections.push(
       [
         'Live Web-First Verification Protocol:',
         '- You have live web grounding enabled (Google Search grounding, pre-grounded live sources, and search_web_sources + fetch_webpage tools). Check and verify empirical/factual claims against retrieved evidence BEFORE stating them.',
         '- Prefer authoritative primary sources (Wikipedia, official documentation, Crossref academic papers, institutional reports, public archives, Wikisource) over rumor or unverified assumptions.',
         '- State exact dates/years for current facts (e.g. "as of 2026"), cross-check numbers across sources, and openly acknowledge any conflicting figures or gaps.',
+        ...(searchFocusDirective ? [searchFocusDirective] : []),
       ].join('\n'),
     );
   } else if (!needsWebTools) {
     sections.push(
       'Direct Synthesis Mode: Answer using first-principles reasoning, engineering expertise, and verified local calculation/inspection tools — synthesize directly without triggering unnecessary web searches.',
     );
+  }
+
+  if (params.resolvedMode === 'study') {
+    sections.push(
+      [
+        'Guided Study & Active Learning Mode (Socratic Tutor):',
+        '- Explain core concepts step by step from intuition and everyday analogies before formal equations or dense jargon.',
+        '- If the user brings a practice problem or homework question, provide structured scaffolding, worked mini-checkpoints, or guiding hints first rather than dumping an unexamined shortcut.',
+        '- Close with 1 crisp, engaging active-recall question or micro-exercise tailored to their current level so they test their mastery right away.',
+      ].join('\n'),
+    );
+  }
+
+  if (params.responseStyle && params.responseStyle !== 'balanced') {
+    const styleDirectives: Record<Exclude<ResponseStyle, 'balanced'>, string> = {
+      concise:
+        'Response Style Directive (Concise): Keep explanations razor-sharp and ultra-compact. Favor short bullet lists or 1–2 sentence paragraphs with zero fluff while preserving every critical fact and runnable code block.',
+      explanatory:
+        'Response Style Directive (Explanatory): Provide rich, thorough, step-by-step explanations covering the "why" alongside the "how", concrete examples, edge cases, and clear mental models.',
+      formal:
+        'Response Style Directive (Formal & Executive): Adopt a polished, precise, authoritative register suitable for academic papers, legal/policy briefs, or executive memos—avoid slang, casual idioms, or conversational filler.',
+      direct:
+        'Response Style Directive (Ultra-Direct): Output the immediate answer, code, or decision on line 1 with zero pleasantries, framing, disclaimers, or closing wrap-up.',
+    };
+    sections.push(styleDirectives[params.responseStyle]);
   }
 
   if (params.isBookQuery || params.hasSearch) {
@@ -1714,6 +1754,9 @@ export async function runClavionStream(
     } else if (classification.recommendedMode === 'creative') {
       resolvedMode = 'creative';
       thinkingLevel = ThinkingLevel.LOW;
+    } else if (classification.recommendedMode === 'study') {
+      resolvedMode = 'study';
+      thinkingLevel = ThinkingLevel.MEDIUM;
     } else if (classification.complexity === 'medium') {
       thinkingLevel = ThinkingLevel.LOW;
     } else {
@@ -1727,7 +1770,9 @@ export async function runClavionStream(
           ? 'deep analysis'
           : request.mode === 'expert'
             ? 'expert synthesis'
-            : 'creative composition';
+            : request.mode === 'study'
+              ? 'guided learning'
+              : 'creative composition';
 
     // Automatically pair Deep Think / Expert with live Google Search when the prompt needs live factual verification
     if (!enableSearch && (request.mode === 'deep_think' || request.mode === 'expert')) {
@@ -1930,6 +1975,8 @@ export async function runClavionStream(
     activePlugins: request.activePlugins,
     activeRole,
     promptText: activeRequest.prompt,
+    responseStyle: request.responseStyle,
+    searchFocus: request.searchFocus,
   });
 
   const baseContents = buildContents(request.history, activeRequest.prompt, request.attachments);
@@ -2043,8 +2090,16 @@ export async function runClavionStream(
     }
 
     if (enableSearch && cleanQuery.length >= 2 && (!hasUrls || isBookQuery)) {
+      const focusedSearchQuery =
+        request.searchFocus === 'academic'
+          ? `${cleanQuery} research paper study`
+          : request.searchFocus === 'code_docs'
+            ? `${cleanQuery} official documentation github`
+            : request.searchFocus === 'news'
+              ? `${cleanQuery} latest news`
+              : cleanQuery;
       tasks.push(
-        searchWebSources(cleanQuery)
+        searchWebSources(focusedSearchQuery)
           .then((res) => {
             emit({
               type: 'tool_call',
