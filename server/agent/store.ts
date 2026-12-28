@@ -29,7 +29,17 @@ let configuredAgentDbPath: string =
 export const DEFAULT_ENABLED_TOOLS = [
   'web_search',
   'web_fetch',
+  'stock_images',
+  'free_books',
+  'channel_audit',
+  'package_lookup',
+  'github_repo_inspect',
   'code_security_audit',
+  'places_maps',
+  'safe_math',
+  'unit_convert',
+  'finance_math',
+  'regex_diff',
   'memory_recall',
   'ai_synthesize',
 ];

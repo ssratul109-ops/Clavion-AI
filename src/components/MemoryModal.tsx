@@ -273,8 +273,9 @@ export function MemoryModal({
           </button>
         </div>
 
-        <div className="p-5 sm:p-6 border-b border-[var(--clavion-border)] space-y-3 bg-[var(--clavion-rail)]">
-          <div className="flex flex-col sm:flex-row gap-2">
+        <div className="border-b border-[var(--clavion-border)] bg-[var(--clavion-bg)]">
+          <div className="max-w-3xl mx-auto px-6 sm:px-10 py-6 space-y-4">
+          <div className="flex flex-col sm:flex-row gap-2.5">
             <input
               type="text"
               value={newContent}
@@ -443,11 +444,13 @@ export function MemoryModal({
               </button>
             </div>
           </div>
+          </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto divide-y divide-[var(--clavion-border)]">
+        <div className="flex-1 overflow-y-auto">
+          <div className="max-w-3xl mx-auto px-6 sm:px-10 py-4 divide-y divide-[var(--clavion-border)]">
           {visibleMemories.length === 0 ? (
-            <div className="px-6 py-12 text-center text-sm text-[var(--clavion-ink-muted)]">
+            <div className="py-20 text-center text-sm text-[var(--clavion-ink-muted)]">
               {memories.length === 0
                 ? 'No saved memories yet. Add a preference or approve a suggestion during chat.'
                 : 'No memories in this category.'}
@@ -458,7 +461,7 @@ export function MemoryModal({
               return (
                 <div
                   key={mem.id}
-                  className="px-6 py-3.5 flex items-start justify-between gap-4 hover:bg-[var(--clavion-surface-subtle)] transition-colors"
+                  className="py-5 flex items-start justify-between gap-4 hover:bg-[var(--clavion-surface-subtle)]/50 transition-colors rounded-xl px-2 -mx-2"
                 >
                   <div className="flex-1 min-w-0 space-y-1">
                     <div className="flex items-center gap-2 text-xs text-[var(--clavion-ink-subtle)]">
@@ -544,6 +547,7 @@ export function MemoryModal({
               );
             })
           )}
+          </div>
         </div>
       </div>
     </section>

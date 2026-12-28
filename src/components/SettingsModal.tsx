@@ -543,13 +543,13 @@ export function SettingsModal({
             })}
           </aside>
 
-          <div className="flex-1 min-w-0 overflow-y-auto p-5 sm:p-6 space-y-6">
+          <div className="flex-1 min-w-0 overflow-y-auto px-6 sm:px-10 py-8 space-y-8">
             {activeTab === 'general' && (
               <div className="space-y-6">
                 <div>
                   <h3 className="text-[15px] font-semibold text-[var(--clavion-ink)]">General defaults</h3>
                   <p className="text-[12.5px] text-[var(--clavion-ink-muted)] mt-0.5">
-                    Configure default model routing, reasoning effort, and ambient studio atmosphere.
+                    Configure default model routing, intelligence mode, and response discipline.
                   </p>
                 </div>
 
@@ -661,156 +661,7 @@ export function SettingsModal({
                   </select>
                 </div>
 
-                {/* Preserved Seasonal Companion & 36 Themes across 12 Months */}
-                <div
-                  data-testid="settings-seasonal-section"
-                  className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-3.5"
-                >
-                  <div className="flex items-center justify-between gap-4">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--clavion-ink)]">
-                        <Sparkles className="w-4 h-4 text-[var(--clavion-accent-ink)] shrink-0" />
-                        <span>Seasonal Companion &amp; Animations</span>
-                      </div>
-                      <div className="text-xs text-[var(--clavion-ink-muted)] mt-0.5">
-                        36 animated themes across 12 months · Snowfall, petals, rain, fireflies &amp; peeking companion.
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      data-testid="settings-seasonal-switch"
-                      aria-checked={draftSeasonalEnabled}
-                      aria-label="Enable seasonal animations and companion"
-                      onClick={() => setDraftSeasonalEnabled((prev) => !prev)}
-                      className={`relative w-11 h-6 rounded-full transition-colors shrink-0 cursor-pointer ${
-                        draftSeasonalEnabled ? 'bg-[var(--clavion-accent)]' : 'bg-[var(--clavion-border-strong)]'
-                      }`}
-                    >
-                      <span
-                        className={`block w-4 h-4 rounded-full bg-[var(--clavion-accent-contrast)] transition-transform ${
-                          draftSeasonalEnabled ? 'translate-x-6' : 'translate-x-1'
-                        }`}
-                      />
-                    </button>
-                  </div>
 
-                  {draftSeasonalEnabled && (
-                    <div className="space-y-3 pt-2 border-t border-[var(--clavion-border)]">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <div className="text-[var(--clavion-ink-muted)] truncate">
-                          Active:{' '}
-                          <span className="font-medium text-[var(--clavion-ink)]">
-                            {formatSeasonalTitle(resolvedDraftTheme)}
-                          </span>{' '}
-                          <span className="text-[var(--clavion-ink-subtle)]">
-                            ({draftSeasonalThemeId ? 'Manual choice' : 'Auto by calendar date'})
-                          </span>
-                        </div>
-                        {draftSeasonalThemeId && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setDraftSeasonalThemeId(null);
-                              setSelectedMonth(autoSeasonalEvent.month);
-                            }}
-                            className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--clavion-accent-ink)] hover:underline cursor-pointer"
-                          >
-                            <RotateCcw className="w-3 h-3" />
-                            <span>Use auto ({autoSeasonalEvent.shortLabel})</span>
-                          </button>
-                        )}
-                      </div>
-
-                      <div
-                        role="tablist"
-                        aria-label="Select month (36 seasonal themes)"
-                        className="grid grid-cols-6 sm:grid-cols-12 gap-1"
-                      >
-                        {SHORT_MONTHS.map((mLabel, idx) => {
-                          const mNum = idx + 1;
-                          const active = selectedMonth === mNum;
-                          const isCurrentMonth = autoSeasonalEvent.month === mNum;
-                          return (
-                            <button
-                              key={mLabel}
-                              type="button"
-                              role="tab"
-                              aria-selected={active}
-                              data-testid={`seasonal-month-tab-${mNum}`}
-                              onClick={() => setSelectedMonth(mNum)}
-                              className={`relative py-1.5 rounded-lg text-[11.5px] font-medium transition-colors cursor-pointer ${
-                                active
-                                  ? 'bg-[var(--clavion-accent)] text-[var(--clavion-accent-contrast)]'
-                                  : 'bg-[var(--clavion-surface-subtle)] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]'
-                              }`}
-                            >
-                              {mLabel}
-                              {isCurrentMonth && !active && (
-                                <span
-                                  className="absolute top-1 right-1 w-1 h-1 rounded-full bg-[var(--clavion-accent)]"
-                                  aria-hidden="true"
-                                />
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                        {activeMonthGroup.events.map((ev) => {
-                          const isSelected = resolvedDraftTheme.id === ev.id;
-                          return (
-                            <button
-                              key={ev.id}
-                              type="button"
-                              data-testid={`seasonal-theme-card-${ev.id}`}
-                              onClick={() => {
-                                setDraftSeasonalEnabled(true);
-                                setDraftSeasonalThemeId(ev.id === autoSeasonalEvent.id ? null : ev.id);
-                              }}
-                              className={`group text-left rounded-xl p-2.5 border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
-                                isSelected
-                                  ? 'border-[var(--clavion-accent)] bg-[var(--clavion-accent-soft)]'
-                                  : 'border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] hover:border-[var(--clavion-border-strong)]'
-                              }`}
-                            >
-                              <div
-                                className="h-14 w-full rounded-lg border border-black/5 dark:border-white/10 flex items-end justify-center overflow-hidden mb-2 relative"
-                                style={{
-                                  background: `linear-gradient(180deg, ${ev.accent}1a 0%, ${ev.accentSecondary}10 100%)`,
-                                }}
-                              >
-                                <div className="clavion-pet-breathe pb-0.5">
-                                  <SeasonalMascotSvg
-                                    mascot={ev.mascot}
-                                    accent={ev.accent}
-                                    accentSecondary={ev.accentSecondary}
-                                    className="w-11 h-10"
-                                  />
-                                </div>
-                                {isSelected && (
-                                  <span className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full bg-[var(--clavion-accent)] text-[var(--clavion-accent-contrast)] flex items-center justify-center">
-                                    <Check className="w-2.5 h-2.5" />
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-xs font-semibold text-[var(--clavion-ink)] truncate">
-                                {ev.shortLabel}
-                              </div>
-                              <div className="text-[11px] text-[var(--clavion-ink-muted)] truncate mt-0.5">
-                                {ev.mascotLabel} · {EFFECT_LABELS[ev.effect]}
-                              </div>
-                              <div className="text-[10.5px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
-                                {ev.dateLabel}
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </div>
               </div>
             )}
 
@@ -1119,6 +970,157 @@ export function SettingsModal({
                     </button>
                   </div>
                 )}
+
+                {/* Preserved Seasonal Companion & 36 Themes across 12 Months */}
+                <div
+                  data-testid="settings-seasonal-section"
+                  className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-3.5"
+                >
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--clavion-ink)]">
+                        <Sparkles className="w-4 h-4 text-[var(--clavion-accent-ink)] shrink-0" />
+                        <span>Seasonal Companion &amp; Animations</span>
+                      </div>
+                      <div className="text-xs text-[var(--clavion-ink-muted)] mt-0.5">
+                        36 animated themes across 12 months · Snowfall, petals, rain, fireflies &amp; peeking companion.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      data-testid="settings-seasonal-switch"
+                      aria-checked={draftSeasonalEnabled}
+                      aria-label="Enable seasonal animations and companion"
+                      onClick={() => setDraftSeasonalEnabled((prev) => !prev)}
+                      className={`relative w-11 h-6 rounded-full transition-colors shrink-0 cursor-pointer ${
+                        draftSeasonalEnabled ? 'bg-[var(--clavion-accent)]' : 'bg-[var(--clavion-border-strong)]'
+                      }`}
+                    >
+                      <span
+                        className={`block w-4 h-4 rounded-full bg-[var(--clavion-accent-contrast)] transition-transform ${
+                          draftSeasonalEnabled ? 'translate-x-6' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {draftSeasonalEnabled && (
+                    <div className="space-y-3 pt-2 border-t border-[var(--clavion-border)]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="text-[var(--clavion-ink-muted)] truncate">
+                          Active:{' '}
+                          <span className="font-medium text-[var(--clavion-ink)]">
+                            {formatSeasonalTitle(resolvedDraftTheme)}
+                          </span>{' '}
+                          <span className="text-[var(--clavion-ink-subtle)]">
+                            ({draftSeasonalThemeId ? 'Manual choice' : 'Auto by calendar date'})
+                          </span>
+                        </div>
+                        {draftSeasonalThemeId && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDraftSeasonalThemeId(null);
+                              setSelectedMonth(autoSeasonalEvent.month);
+                            }}
+                            className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--clavion-accent-ink)] hover:underline cursor-pointer"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>Use auto ({autoSeasonalEvent.shortLabel})</span>
+                          </button>
+                        )}
+                      </div>
+
+                      <div
+                        role="tablist"
+                        aria-label="Select month (36 seasonal themes)"
+                        className="grid grid-cols-6 sm:grid-cols-12 gap-1"
+                      >
+                        {SHORT_MONTHS.map((mLabel, idx) => {
+                          const mNum = idx + 1;
+                          const active = selectedMonth === mNum;
+                          const isCurrentMonth = autoSeasonalEvent.month === mNum;
+                          return (
+                            <button
+                              key={mLabel}
+                              type="button"
+                              role="tab"
+                              aria-selected={active}
+                              data-testid={`seasonal-month-tab-${mNum}`}
+                              onClick={() => setSelectedMonth(mNum)}
+                              className={`relative py-1.5 rounded-lg text-[11.5px] font-medium transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-[var(--clavion-accent)] text-[var(--clavion-accent-contrast)]'
+                                  : 'bg-[var(--clavion-surface-subtle)] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]'
+                              }`}
+                            >
+                              {mLabel}
+                              {isCurrentMonth && !active && (
+                                <span
+                                  className="absolute top-1 right-1 w-1 h-1 rounded-full bg-[var(--clavion-accent)]"
+                                  aria-hidden="true"
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        {activeMonthGroup.events.map((ev) => {
+                          const isSelected = resolvedDraftTheme.id === ev.id;
+                          return (
+                            <button
+                              key={ev.id}
+                              type="button"
+                              data-testid={`seasonal-theme-card-${ev.id}`}
+                              onClick={() => {
+                                setDraftSeasonalEnabled(true);
+                                setDraftSeasonalThemeId(ev.id === autoSeasonalEvent.id ? null : ev.id);
+                              }}
+                              className={`group text-left rounded-xl p-2.5 border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)] ${
+                                isSelected
+                                  ? 'border-[var(--clavion-accent)] bg-[var(--clavion-accent-soft)]'
+                                  : 'border-[var(--clavion-border)] bg-[var(--clavion-surface-elevated)] hover:border-[var(--clavion-border-strong)]'
+                              }`}
+                            >
+                              <div
+                                className="h-14 w-full rounded-lg border border-black/5 dark:border-white/10 flex items-end justify-center overflow-hidden mb-2 relative"
+                                style={{
+                                  background: `linear-gradient(180deg, ${ev.accent}1a 0%, ${ev.accentSecondary}10 100%)`,
+                                }}
+                              >
+                                <div className="clavion-pet-breathe pb-0.5">
+                                  <SeasonalMascotSvg
+                                    mascot={ev.mascot}
+                                    accent={ev.accent}
+                                    accentSecondary={ev.accentSecondary}
+                                    className="w-11 h-10"
+                                  />
+                                </div>
+                                {isSelected && (
+                                  <span className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full bg-[var(--clavion-accent)] text-[var(--clavion-accent-contrast)] flex items-center justify-center">
+                                    <Check className="w-2.5 h-2.5" />
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-xs font-semibold text-[var(--clavion-ink)] truncate">
+                                {ev.shortLabel}
+                              </div>
+                              <div className="text-[11px] text-[var(--clavion-ink-muted)] truncate mt-0.5">
+                                {ev.mascotLabel} · {EFFECT_LABELS[ev.effect]}
+                              </div>
+                              <div className="text-[10.5px] text-[var(--clavion-ink-subtle)] truncate mt-0.5">
+                                {ev.dateLabel}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 

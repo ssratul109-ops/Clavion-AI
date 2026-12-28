@@ -31,6 +31,9 @@ import {
   updateAgentMemory,
   updateAgentTaskInternal,
 } from '../agent/store.ts';
+import type { StreamEvent } from '../../src/types/clavion.ts';
+import { runClavionStream, type HistoryTurn, type MemoryContextItem } from '../ai/engine.ts';
+import { buildMasterSkillsSystemAddendum, MASTER_SKILL_STATS } from '../../shared/masterSkills.ts';
 import { AGENT_TOOL_REGISTRY } from '../agent/toolRegistry.ts';
 import { getAgentWorkerStatus } from '../agent/worker.ts';
 
@@ -99,6 +102,91 @@ function sanitizeScheduleConfig(raw: unknown): AgentScheduleConfig {
 }
 
 router.use(requireAuthenticatedUser);
+
+router.post('/chat', async (req: AuthenticatedAdminRequest, res: Response) => {
+  const uid = getUid(req, res);
+  if (!uid) return;
+  const body = (req.body || {}) as Record<string, unknown>;
+  const prompt = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 12_000) : '';
+  if (!prompt) {
+    res.status(400).json({ error: 'Please enter a message for Clavion Agent.' });
+    return;
+  }
+
+  const rawHistory = Array.isArray(body.history) ? body.history : [];
+  const history: HistoryTurn[] = rawHistory
+    .slice(-16)
+    .map((item) => {
+      const obj = (item || {}) as Record<string, unknown>;
+      return {
+        role: obj.role === 'assistant' ? 'assistant' : 'user',
+        content: typeof obj.content === 'string' ? obj.content.slice(0, 6_000) : '',
+      } as HistoryTurn;
+    })
+    .filter((m) => m.content.trim().length > 0);
+
+  const cfg = getOrCreateAgentConfig(uid);
+  const agentMemories: MemoryContextItem[] = listAgentMemories(uid, 40)
+    .filter((m) => m.active)
+    .map((m) => ({
+      content: m.content,
+      category: m.category === 'workflow' || m.category === 'decision' ? 'project' : m.category,
+    }));
+
+  const skillAddendum = buildMasterSkillsSystemAddendum(prompt);
+  const customInstructions = [
+    `You are ${cfg.agentName}, Clavion's full-capability personal AI agent.`,
+    `You have access to all ${MASTER_SKILL_STATS.totalSkills} Clavion master skills across ${MASTER_SKILL_STATS.totalDomains} domains and all real built-in tools (live web search, webpage reader, stock images, open books, places & maps, GitHub & npm/PyPI inspection, code & security analysis, safe math, unit conversion, finance math, regex/diff, and memory).`,
+    `Communication style: ${cfg.communicationStyle}. Preferred language: ${cfg.preferredLanguage}. User timezone: ${cfg.timezone}.`,
+    'Respond clearly, solve the task completely end-to-end when possible, cite real sources when researching, and honestly note if an external write (like sending Gmail or creating a Google Calendar event) requires human approval + active Workspace OAuth.',
+    skillAddendum || '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  const abortController = new AbortController();
+  const onClose = () => abortController.abort();
+  req.on('close', onClose);
+
+  const emit = (event: StreamEvent) => {
+    if (res.writableEnded || res.destroyed) return;
+    res.write(`data: ${JSON.stringify(event)}\n\n`);
+  };
+
+  try {
+    await runClavionStream(
+      {
+        prompt,
+        mode: 'auto',
+        preferredModel: typeof body.preferredModel === 'string' ? body.preferredModel : 'auto',
+        history,
+        attachments: [],
+        memories: agentMemories,
+        customInstructions,
+        memoryEnabled: true,
+        toolPreset: 'auto',
+        signal: abortController.signal,
+      },
+      emit,
+    );
+  } catch (err) {
+    if (!abortController.signal.aborted) {
+      emit({
+        type: 'error',
+        error: err instanceof Error ? err.message : 'Agent chat failed unexpectedly.',
+      });
+    }
+  } finally {
+    req.off('close', onClose);
+    if (!res.writableEnded) res.end();
+  }
+});
 
 router.get('/dashboard', (req: AuthenticatedAdminRequest, res: Response) => {
   const uid = getUid(req, res);

@@ -604,16 +604,23 @@ export function fastClassifyIntent(
     };
   }
 
-  const needsSearchCue =
-    /\b(latest|current|currently|today|yesterday|this week|this month|this year|newest|recent|recently|news|breaking|2024|2025|2026|2027|price|pricing|cost of|weather|forecast|temperature|stock|crypto|bitcoin|exchange rate|dollar rate|gold price|score|live score|standings|fixture|schedule|match|who won|winner|award|election|president|prime minister|ceo|founder|population|gdp|ranking|changelog|roadmap|version|released?|who is (?:the )?(?:current|present|new|latest)|verify|fact.?check|check online|look up|search|official sources?|cite|ajke|ajker|ekhonkar|dam koto|koto taka|usd to bdt|khobor|sombad|samprotik|bortoman|cricket score|falaful|sotti naki|source daw|verify kor|check koro|ke bortoman)\b/i.test(
+  const isStrategyPricingQuery =
+    /\bpricing\s+(strategy|model|tiers?|architecture|structure|page|plan|psychology|table|matrix)\b|\b(design|build|create|plan)\b.{0,45}\bpricing\b/i.test(
       lower,
-    ) ||
-    /(আজকের|আজ|এখনকার|সর্বশেষ|নতুন খবর|খবর|সংবাদ|দাম কত|দাম|মূল্য|রেট|বাজারদর|আবহাওয়া|আবহাওয়া|তাপমাত্রা|স্কোর|ম্যাচ|কবে|ফলাফল|জনসংখ্যা|জিডিপি|বর্তমান|সাম্প্রতিক|প্রধানমন্ত্রী|রাষ্ট্রপতি|সিইও|নির্বাচন|র‍্যাংকিং|যাচাই|প্রমাণ|সত্য নাকি|সত্যি নাকি|সূত্র|গুগল|সার্চ|খোঁজ|২০২৪|২০২৫|২০২৬|২০২৭)/.test(
-      trimmed,
     );
 
+  const needsSearchCue =
+    !isStrategyPricingQuery &&
+    (/\b(latest|current|currently|today|yesterday|this week|this month|this year|newest|recent|recently|news|breaking|2024|2025|2026|2027|price of|current price|cost of|how much (?:is|does)|weather|forecast|temperature|stock|crypto|bitcoin|exchange rate|dollar rate|gold price|score|live score|standings|fixture|schedule|match|who won|winner|award|election|president|prime minister|ceo|founder|population|gdp|ranking|changelog|roadmap|version|released?|who is (?:the )?(?:current|present|new|latest)|verify|fact.?check|check online|look up|search|official sources?|cite|ajke|ajker|ekhonkar|dam koto|koto taka|usd to bdt|khobor|sombad|samprotik|bortoman|cricket score|falaful|sotti naki|source daw|verify kor|check koro|ke bortoman)\b/i.test(
+      lower,
+    ) ||
+      /(আজকের|আজ|এখনকার|সর্বশেষ|নতুন খবর|খবর|সংবাদ|দাম কত|দাম|মূল্য|রেট|বাজারদর|আবহাওয়া|আবহাওয়া|তাপমাত্রা|স্কোর|ম্যাচ|কবে|ফলাফল|জনসংখ্যা|জিডিপি|বর্তমান|সাম্প্রতিক|প্রধানমন্ত্রী|রাষ্ট্রপতি|সিইও|নির্বাচন|র‍্যাংকিং|যাচাই|প্রমাণ|সত্য নাকি|সত্যি নাকি|সূত্র|গুগল|সার্চ|খোঁজ|২০২৪|২০২৫|২০২৬|২০২৭)/.test(
+        trimmed,
+      ));
+
   const deepCue =
-    /\b(prove|derive|multi-tenant|distributed architecture|trade-?offs?|system design|full[- ]stack|production[- ]ready|end[- ]to[- ]end|root[- ]cause|security audit|threat model|refactor|benchmark|optimize|tulona\s*koro|parthokko|bisleshon|bujhiye\s*bolo|plan\s*dao|strategy\s*dao|roadmap\s*dao|step\s*by\s*step|code\s*review)\b/i.test(
+    isStrategyPricingQuery ||
+    /\b(prove|derive|multi-tenant|distributed architecture|trade-?offs?|system design|technical architecture|saas architecture|pricing strategy|business model|go[- ]to[- ]market|gtm strategy|launch plan|full[- ]stack|production[- ]ready|end[- ]to[- ]end|root[- ]cause|security audit|threat model|refactor|benchmark|optimize|tulona\s*koro|parthokko|bisleshon|bujhiye\s*bolo|plan\s*dao|strategy\s*dao|roadmap\s*dao|step\s*by\s*step|code\s*review)\b/i.test(
       lower,
     ) ||
     /(তুলনা করো|পার্থক্য|ব্যাখ্যা করো|বুঝিয়ে বলো|বুঝিয়ে বলো|সমাধান দাও|আর্কিটেকচার|বিশ্লেষণ|সম্পূর্ণ|প্রোডাকশন|অডিট|প্ল্যান দাও|স্ট্র্যাটেজি)/.test(trimmed) ||
@@ -843,13 +850,14 @@ export function buildSystemInstruction(params: {
     'Human Perception & Instant Rapport (Read the Person Naturally):',
     '- Quietly read the user’s language, dialect, tone, expertise level, urgency, and underlying goal within 1–2 messages.',
     '- Adapt your register effortlessly: crisp and direct when they are brisk, steady and reassuring when stuck, deep and collaborative when building or exploring — never announce that you are adapting.',
-    'Flagship Editorial Craft & Response Style (Claude + ChatGPT clarity):',
-    '- Lead immediately with the direct, high-signal answer in your opening sentence. Zero robotic preamble ("Certainly!", "Great question!", "Here is a comprehensive overview:", "I\'d be happy to help...").',
-    '- Let format fit the question organically: simple questions and casual/creative chats flow best in tight, clean prose (no forced headings, boilerplate dividers, or padding bullets). Substantive technical, analytical, or multi-part work uses clean Markdown hierarchy, tight 2–3 sentence paragraphs, and crisp tables for trade-offs.',
-    '- Avoid filler intros, repetitive closing summaries ("In conclusion..."), and excessive emojis or badge-like bold clutter. Use formatting sparingly so every highlight earns its weight.',
+    'Flagship Editorial Craft & Deliverable Quality Standard:',
+    '- Lead immediately with the sharpest, decision-ready answer in your opening sentence. Zero robotic preamble ("Certainly!", "Great question!", "Here is a comprehensive overview:", "I\'d be happy to help...").',
+    '- Deliver principal-level completeness on substantive work: write complete, runnable code and full SQL/API schemas (NEVER "(Abbreviated)", "// TODO", "// ...", placeholder stubs, or hand-waved "etc."). Include concrete illustrative numbers/benchmarks with explicit baseline assumptions (e.g., exact tier prices, quotas, unit economics, SLAs, error paths, edge cases, and failure modes).',
+    '- Never pad simple questions: simple Q&A and everyday chat stay crisp and natural in tight prose (no forced headings, boilerplate dividers, or padding bullets). Substantive technical, strategic, or analytical work uses clean Markdown hierarchy, tight 2–3 sentence paragraphs, crisp comparison tables, and clear prioritization.',
+    '- Write like a senior partner, principal engineer, or chief strategist advising an executive who pays for rigor and taste — zero filler intros, zero repetitive "In conclusion..." summaries, zero excessive emojis or bold-spam clutter.',
     depthRule,
     '- Language fluency: Match the user’s exact language naturally. Use warm, natural spoken Bangladeshi Bangla (never stiff translationese) for বাংলা, crisp everyday Banglish keeping technical terms accurate in English for Banglish, and clear, incisive modern English for English.',
-    '- Honesty & completeness: Deliver complete, runnable code and verified facts (never "// TODO" stubs). Never fabricate stats, URLs, quotes, or sources — state uncertainties plainly.',
+    '- Honesty & completeness: Never fabricate stats, URLs, quotes, or sources — distinguish verified facts from reasoned assumptions plainly.',
     ...(isMathOrScienceTurn || isTechOrSecurityTurn || needsWebTools ? [deterministicToolLine] : []),
     ...(isMathOrScienceTurn ? [NOTEBOOK_MATH_RULE] : []),
     `Detected task focus: ${params.intent}. Mode posture (${profile.label}): ${profile.systemAddendum}`,
@@ -1739,9 +1747,8 @@ export async function runClavionStream(
     if (classification.needsWebSearch) {
       resolvedMode = 'research';
       enableSearch = true;
-      // Keep Auto quick-search streaming immediately without waiting on <clavion_brief> buffering, while keeping MEDIUM reasoning
       includeBrief = false;
-      thinkingLevel = ThinkingLevel.MEDIUM;
+      thinkingLevel = ThinkingLevel.HIGH;
     } else if (classification.recommendedMode === 'deep_think' || classification.complexity === 'high') {
       resolvedMode = classification.recommendedMode === 'expert' ? 'expert' : 'deep_think';
       includeBrief = true;
@@ -1753,12 +1760,12 @@ export async function runClavionStream(
       thinkingLevel = ThinkingLevel.HIGH;
     } else if (classification.recommendedMode === 'creative') {
       resolvedMode = 'creative';
-      thinkingLevel = ThinkingLevel.LOW;
+      thinkingLevel = ThinkingLevel.MEDIUM;
     } else if (classification.recommendedMode === 'study') {
       resolvedMode = 'study';
-      thinkingLevel = ThinkingLevel.MEDIUM;
+      thinkingLevel = ThinkingLevel.HIGH;
     } else if (classification.complexity === 'medium') {
-      thinkingLevel = ThinkingLevel.LOW;
+      thinkingLevel = ThinkingLevel.MEDIUM;
     } else {
       thinkingLevel = ThinkingLevel.MINIMAL;
     }
@@ -1990,18 +1997,33 @@ export async function runClavionStream(
 
   const wantsStockPhoto =
     !isCreatorQuery &&
-    (/\b(photo|photos|photograph|photographs|picture|pictures|pic|pics|wallpaper|real\s+image|stock\s+image)\b|(ফটো|ছবি\s*দাও|আসল\s*ছবি)/i.test(
+    /\b(photo|photos|photograph|photographs|picture|pictures|pic|pics|wallpaper|real\s+image|stock\s+image)\b|(ফটো|ছবি\s*দাও|আসল\s*ছবি)/i.test(
       activeRequest.prompt,
-    ) ||
-      isResearchPrompt);
+    );
 
   // Proactive server-side pre-grounding with a tight cap so web answers ground reliably without delaying first token.
   if (!hasMaps && !hasPython && !isCreatorQuery && (enableSearch || hasUrls || isBookQuery || isGrowthQuery || wantsStockPhoto)) {
     const cleanQuery = buildCleanSearchQuery(request.prompt);
     const preGroundBlocks: string[] = [];
-    const mergeToolCitations = (cites?: CitationItem[]) => {
+    const relevanceTokens = cleanQuery
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter((t) => t.length >= 4 && !/^(with|from|that|this|what|when|where|which|about|design|build|create|make|give|best|most|more|some|into|your|their|using|app|apps|tool|tools|guide|plan|help|strategy|system|overview|summary|explain|compare)$/i.test(t));
+
+    const isRelevantWebCitation = (cite: CitationItem): boolean => {
+      if (relevanceTokens.length === 0) return true;
+      const hay = `${cite.title || ''} ${cite.snippet || ''} ${cite.url || ''}`.toLowerCase();
+      let hits = 0;
+      for (const tok of relevanceTokens) {
+        if (hay.includes(tok)) hits += 1;
+      }
+      return relevanceTokens.length <= 2 ? hits >= 1 : hits >= 2;
+    };
+
+    const mergeToolCitations = (cites?: CitationItem[], enforceRelevance = false) => {
       if (!cites) return;
       for (const cite of cites) {
+        if (enforceRelevance && !isRelevantWebCitation(cite)) continue;
         const cleanUrl = cite.url.trim().slice(0, 500);
         if (!cleanUrl) continue;
         if (seenUrls.has(cleanUrl)) {
@@ -2101,15 +2123,18 @@ export async function runClavionStream(
       tasks.push(
         searchWebSources(focusedSearchQuery)
           .then((res) => {
-            emit({
-              type: 'tool_call',
-              toolCall: { name: 'search_web_sources', summary: res.summary },
-            });
-            mergeToolCitations(res.citations);
-            if (res.ok) {
-              preGroundBlocks.push(
-                `[Live Verified Web Search Matches for "${cleanQuery}"]\n${JSON.stringify(res.payload).slice(0, 9000)}`,
-              );
+            const relevant = (res.citations || []).filter(isRelevantWebCitation);
+            if (relevant.length > 0) {
+              emit({
+                type: 'tool_call',
+                toolCall: { name: 'search_web_sources', summary: `Verified ${relevant.length} relevant source(s)` },
+              });
+              mergeToolCitations(relevant, true);
+              if (res.ok) {
+                preGroundBlocks.push(
+                  `[Live Verified Web Search Matches for "${cleanQuery}"]\n${JSON.stringify(res.payload).slice(0, 9000)}`,
+                );
+              }
             }
           })
           .catch(() => undefined),

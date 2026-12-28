@@ -149,7 +149,52 @@ export function buildTaskPlan(objective: string, config: AgentConfigRecord): Age
     });
   }
 
-  // 4. Web research
+  // 4. Specialized real Clavion tools
+  const wantsImages = /\b(image|images|photo|photos|picture|pictures|stock photo)\b/i.test(lower);
+  if (wantsImages && enabled.has('stock_images') && canPushWorkStep()) {
+    pushStep({
+      title: 'Search free CC stock images',
+      description: 'Find verified free HTTPS images matching this request.',
+      toolId: 'stock_images',
+      params: { query: objective.slice(0, 120), count: 4 },
+      permissionLevel: 'level_1_auto',
+    });
+  }
+
+  const wantsBooks = /\b(book|books|ebook|novel|pdf book|textbook)\b/i.test(lower);
+  if (wantsBooks && enabled.has('free_books') && canPushWorkStep()) {
+    pushStep({
+      title: 'Search open-access books',
+      description: 'Find free books and publications from open catalogs.',
+      toolId: 'free_books',
+      params: { query: objective.slice(0, 120) },
+      permissionLevel: 'level_1_auto',
+    });
+  }
+
+  const wantsPlaces = /\b(restaurant|cafe|hotel|near me|hospital|pharmacy|maps|place|address|directions)\b/i.test(lower);
+  if (wantsPlaces && enabled.has('places_maps') && canPushWorkStep()) {
+    pushStep({
+      title: 'Search places & maps',
+      description: 'Look up real-world place details and locations.',
+      toolId: 'places_maps',
+      params: { query: objective.slice(0, 120) },
+      permissionLevel: 'level_1_auto',
+    });
+  }
+
+  const ghMatch = objective.match(/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/i);
+  if (ghMatch && enabled.has('github_repo_inspect') && canPushWorkStep()) {
+    pushStep({
+      title: `Inspect GitHub repo (${ghMatch[1]}/${ghMatch[2]})`,
+      description: 'Read public repository metadata and README.',
+      toolId: 'github_repo_inspect',
+      params: { owner: ghMatch[1], repo: ghMatch[2].replace(/\.git$/i, '') },
+      permissionLevel: 'level_1_auto',
+    });
+  }
+
+  // 5. Web research
   const wantsEmail = /\b(send email|send an email|email |gmail|draft mail|write email to)\b/i.test(lower);
   const wantsCalendar = /\b(calendar|schedule meeting|book meeting|create event|set reminder event)\b/i.test(
     lower,
@@ -163,7 +208,15 @@ export function buildTaskPlan(objective: string, config: AgentConfigRecord): Age
     /\b(research|search|find|news|latest|update|updates|monitor|compare|analyze|report|ai|trend|trends|summary|summarize|market|competitor)\b/i.test(
       lower,
     ) ||
-    (urls.length === 0 && !wantsCodeAudit && !wantsEmail && !wantsCalendar && !wantsDestructive);
+    (urls.length === 0 &&
+      !wantsCodeAudit &&
+      !wantsImages &&
+      !wantsBooks &&
+      !wantsPlaces &&
+      !ghMatch &&
+      !wantsEmail &&
+      !wantsCalendar &&
+      !wantsDestructive);
 
   if (wantsResearch && enabled.has('web_search') && canPushWorkStep()) {
     pushStep({

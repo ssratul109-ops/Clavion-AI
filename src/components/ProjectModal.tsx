@@ -127,7 +127,8 @@ export function ProjectModal({
           </button>
         </div>
 
-        <div className="p-5 sm:p-6 space-y-5 overflow-y-auto flex-1">
+        <div className="flex-1 overflow-y-auto">
+          <div className="max-w-3xl mx-auto px-6 sm:px-10 py-8 space-y-6">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-medium text-[var(--clavion-ink-muted)]">
@@ -371,6 +372,7 @@ export function ProjectModal({
               </button>
             </div>
           </form>
+          </div>
         </div>
       </div>
     </section>

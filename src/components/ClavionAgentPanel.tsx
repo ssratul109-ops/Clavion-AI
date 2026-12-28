@@ -1,10 +1,11 @@
 import type { User } from 'firebase/auth';
 import {
-  Bell,
-  Bot,
+  ArrowRight,
+  ArrowUp,
+  ArrowUpRight,
   Check,
-  CheckCircle2,
   Clock,
+  Copy,
   Loader2,
   LogIn,
   Pause,
@@ -12,15 +13,20 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
-  Settings,
-  ShieldAlert,
+  Search,
   ShieldCheck,
+  Square,
+  SquarePen,
   Trash2,
-  Wrench,
   X,
   XCircle,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  MASTER_SKILL_DOMAINS,
+  MASTER_SKILL_STATS,
+  searchMasterSkills,
+} from '../../shared/masterSkills';
 import { authFetch } from '../lib/adminApi';
 import type {
   AgentActivityLogRecord,
@@ -33,10 +39,28 @@ import type {
   AgentTaskRecord,
   AgentTaskStatus,
 } from '../types/agent';
+import type { CitationItem, StreamEvent } from '../types/clavion';
 import { MarkdownRenderer } from './MarkdownRenderer';
 
-type AgentTab = 'tasks' | 'approvals' | 'tools' | 'memory' | 'settings' | 'alerts';
+type AgentTab = 'chat' | 'tasks' | 'approvals' | 'tools' | 'memory' | 'settings' | 'alerts';
 type TaskFilter = 'all' | 'active' | 'scheduled' | 'awaiting_approval' | 'paused' | 'completed' | 'failed';
+
+interface ToolTraceItem {
+  name: string;
+  summary: string;
+}
+
+interface AgentChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  stage?: string;
+  toolCalls?: ToolTraceItem[];
+  citations?: CitationItem[];
+  error?: string;
+  promptRef?: string;
+  createdAtMs: number;
+}
 
 interface ClavionAgentPanelProps {
   open: boolean;
@@ -64,6 +88,61 @@ const LEVEL_LABELS: Record<AgentApprovalLevel, string> = {
   level_2_approval: 'Level 2 · Approval required',
   level_3_restricted: 'Level 3 · Restricted',
 };
+
+const QUICK_STARTERS = [
+  {
+    title: 'Architect a B2B SaaS',
+    detail: 'Pricing tiers, PostgreSQL RLS schema, API contract, and rollout plan.',
+    prompt:
+      'Design a complete B2B invoicing SaaS pricing strategy and technical architecture with PostgreSQL Row-Level Security schema, outbox event pipeline, and edge cases.',
+  },
+  {
+    title: 'Audit & harden code',
+    detail: 'Find auth bypasses, injection risks, and race conditions with drop-in fixes.',
+    prompt:
+      'Provide a production security audit checklist and hardened Express + TypeScript API route example covering auth, input validation, rate limiting, and error handling.',
+  },
+  {
+    title: 'Run a cited brief',
+    detail: 'Synthesize recent developments with primary sources and open questions.',
+    prompt:
+      'Research the most important AI engineering updates this week and deliver an executive brief with verified sources and concrete implications.',
+  },
+  {
+    title: 'Build an execution roadmap',
+    detail: 'Sequence milestones, dependencies, risks, and measurable exit criteria.',
+    prompt:
+      'Build a 30-60-90 day launch execution plan for a paid SaaS product including pricing validation, acquisition channels, KPIs, and risk mitigations.',
+  },
+];
+
+const PUBLIC_TOOL_SUMMARY = [
+  { name: 'Web search', detail: 'Live web research and source verification', access: 'Auto' },
+  { name: 'Webpage reader', detail: 'Extract structured text from public URLs', access: 'Auto' },
+  { name: 'Stock photography', detail: 'Search verified Creative Commons photos', access: 'Auto' },
+  { name: 'Open-access books', detail: 'Internet Archive, Open Library, Wikisource, scriptures', access: 'Auto' },
+  { name: 'Channel & site audit', detail: 'Inspect public YouTube, Facebook, or website metadata', access: 'Auto' },
+  { name: 'Package lookup', detail: 'Query npm and PyPI versions and metadata', access: 'Auto' },
+  { name: 'GitHub inspector', detail: 'Read repository stats, structure, and READMEs', access: 'Auto' },
+  { name: 'Code & security audit', detail: 'Static checks for secrets, XSS, SQLi, and flaws', access: 'Auto' },
+  { name: 'Places & maps', detail: 'Search locations, landmarks, and area context', access: 'Auto' },
+  { name: 'Safe math & units', detail: 'Exact arithmetic evaluation and unit conversions', access: 'Auto' },
+  { name: 'Financial modeling', detail: 'EMI, CAGR, compound interest, and LTV calculations', access: 'Auto' },
+  { name: 'Regex & text diff', detail: 'Validate patterns and compare structured text', access: 'Auto' },
+  { name: 'Memory recall', detail: 'Load saved workspace instructions and context', access: 'Auto' },
+  { name: 'Deep synthesis', detail: 'Multi-step planning, architecture, and code delivery', access: 'Auto' },
+  { name: 'Gmail send draft', detail: 'Send email only after explicit review and Workspace OAuth', access: 'Approval + OAuth' },
+  { name: 'Calendar event', detail: 'Create calendar events after review and Workspace OAuth', access: 'Approval + OAuth' },
+  { name: 'Account deletion', detail: 'Permanently blocked from autonomous execution', access: 'Restricted' },
+];
+
+function extractHost(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname.replace(/^www\./, '');
+  } catch {
+    return rawUrl;
+  }
+}
 
 function formatTime(ms: number | null | undefined, tz?: string): string {
   if (!ms) return '—';
@@ -95,12 +174,28 @@ export function ClavionAgentPanel({
   signingIn,
   onSignIn,
 }: ClavionAgentPanelProps) {
-  const [tab, setTab] = useState<AgentTab>('tasks');
+  const [tab, setTab] = useState<AgentTab>('chat');
   const [dashboard, setDashboard] = useState<AgentDashboardPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  // Agent Chat state
+  const [messages, setMessages] = useState<AgentChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [streaming, setStreaming] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [skillQuery, setSkillQuery] = useState('');
+  const [skillDomain, setSkillDomain] = useState('all');
+  const abortRef = useRef<AbortController | null>(null);
+  const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const filteredSkills = useMemo(
+    () => searchMasterSkills(skillQuery, skillDomain),
+    [skillQuery, skillDomain],
+  );
 
   // Tasks UI state
   const [filter, setFilter] = useState<TaskFilter>('all');
@@ -144,9 +239,7 @@ export function ClavionAgentPanel({
         }
         setDashboard(data);
         setError(null);
-        setConfigDraft((prev) =>
-          Object.keys(prev).length === 0 ? { ...data.config } : prev,
-        );
+        setConfigDraft((prev) => (Object.keys(prev).length === 0 ? { ...data.config } : prev));
       } catch (err) {
         if (!silent) {
           setError(err instanceof Error ? err.message : 'Unable to reach Clavion Agent service.');
@@ -177,23 +270,244 @@ export function ClavionAgentPanel({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (abortRef.current) {
+          abortRef.current.abort();
+          abortRef.current = null;
+          setStreaming(false);
+        } else {
+          onClose();
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onClose]);
 
   useEffect(() => {
+    if (!open) return;
+    if (tab === 'chat') {
+      window.setTimeout(() => textareaRef.current?.focus(), 60);
+    }
+  }, [open, tab]);
+
+  useEffect(() => {
     if (!open || !user) return;
     setConfigDraft({});
     void loadDashboard(false);
-    // Poll only while panel is open to reflect live server-side worker progress
     const timer = window.setInterval(() => {
       void loadDashboard(true);
       if (expandedTaskId) void loadTaskLogs(expandedTaskId);
     }, 5000);
     return () => window.clearInterval(timer);
   }, [open, user, loadDashboard, expandedTaskId, loadTaskLogs]);
+
+  useEffect(() => {
+    if (tab === 'chat' && messages.length > 0) {
+      scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [messages, tab]);
+
+  const sendAgentChat = async (rawPrompt?: string) => {
+    const prompt = (rawPrompt ?? chatInput).trim();
+    if (!prompt || streaming) return;
+    setChatInput('');
+    setTab('chat');
+    setError(null);
+
+    const userMsg: AgentChatMessage = {
+      id: `u_${Date.now()}`,
+      role: 'user',
+      content: prompt,
+      createdAtMs: Date.now(),
+    };
+    const assistantId = `a_${Date.now() + 1}`;
+    const assistantMsg: AgentChatMessage = {
+      id: assistantId,
+      role: 'assistant',
+      content: '',
+      stage: 'Working…',
+      toolCalls: [],
+      citations: [],
+      promptRef: prompt,
+      createdAtMs: Date.now(),
+    };
+
+    const historyPayload = messages
+      .filter((m) => m.content.trim().length > 0)
+      .slice(-14)
+      .map((m) => ({ role: m.role, content: m.content }));
+
+    setMessages((prev) => [...prev, userMsg, assistantMsg]);
+    setStreaming(true);
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    try {
+      const endpoint = user ? '/api/agent-tasks/chat' : '/api/chat/stream';
+      const bodyPayload = user
+        ? { prompt, history: historyPayload, preferredModel: 'auto' }
+        : {
+            prompt,
+            mode: 'auto',
+            preferredModel: 'auto',
+            history: historyPayload,
+            attachments: [],
+            memories: [],
+            customInstructions: `You are Clavion Agent with all ${MASTER_SKILL_STATS.totalSkills} master skills across ${MASTER_SKILL_STATS.totalDomains} domains and all live built-in tools.`,
+            memoryEnabled: false,
+            toolPreset: 'auto',
+          };
+
+      const fetcher = user ? authFetch : fetch;
+      const res = await fetcher(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(bodyPayload),
+        signal: controller.signal,
+      });
+
+      if (!res.ok) {
+        const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errJson.error || `Request failed (${res.status})`);
+      }
+      if (!res.body) {
+        throw new Error('No response stream received.');
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split('\n\n');
+        buffer = parts.pop() || '';
+
+        for (const chunk of parts) {
+          const line = chunk.trim();
+          if (!line.startsWith('data:')) continue;
+          const jsonStr = line.slice(5).trim();
+          if (!jsonStr || jsonStr === '[DONE]') continue;
+          let ev: StreamEvent;
+          try {
+            ev = JSON.parse(jsonStr) as StreamEvent;
+          } catch {
+            continue;
+          }
+
+          if (ev.type === 'stage' && ev.stage) {
+            setMessages((prev) =>
+              prev.map((m) => (m.id === assistantId ? { ...m, stage: ev.stage } : m)),
+            );
+          } else if (ev.type === 'tool_call' && ev.toolCall) {
+            const callItem: ToolTraceItem = {
+              name: ev.toolCall.name,
+              summary: ev.toolCall.summary,
+            };
+            setMessages((prev) =>
+              prev.map((m) => {
+                if (m.id !== assistantId) return m;
+                const existing = m.toolCalls || [];
+                if (existing.some((t) => t.name === callItem.name && t.summary === callItem.summary)) {
+                  return m;
+                }
+                return { ...m, toolCalls: [...existing, callItem] };
+              }),
+            );
+          } else if (ev.type === 'token' && typeof ev.text === 'string') {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId
+                  ? { ...m, content: m.content + ev.text, stage: undefined }
+                  : m,
+              ),
+            );
+          } else if (ev.type === 'citations' && Array.isArray(ev.citations)) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId
+                  ? { ...m, citations: ev.citations }
+                  : m,
+              ),
+            );
+          } else if (ev.type === 'error') {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId
+                  ? { ...m, error: ev.error || 'Agent encountered an error.', stage: undefined }
+                  : m,
+              ),
+            );
+          } else if (ev.type === 'done') {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId ? { ...m, stage: undefined } : m,
+              ),
+            );
+          }
+        }
+      }
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError') {
+        const msg = err instanceof Error ? err.message : 'Unable to complete agent reply.';
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId ? { ...m, error: msg, stage: undefined } : m,
+          ),
+        );
+      }
+    } finally {
+      abortRef.current = null;
+      setStreaming(false);
+    }
+  };
+
+  const handleQueuePromptAsTask = async () => {
+    const prompt = chatInput.trim();
+    if (!prompt || prompt.length < 4) return;
+    if (!user) {
+      onSignIn();
+      return;
+    }
+    setCreatingTask(true);
+    setError(null);
+    try {
+      const res = await authFetch('/api/agent-tasks/tasks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          objective: prompt,
+          scheduleType: 'once',
+          timezone: defaultTimezone(),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { task?: AgentTaskRecord; error?: string };
+      if (!res.ok) throw new Error(data.error || 'Could not queue task.');
+      setChatInput('');
+      setTab('tasks');
+      if (data.task) setExpandedTaskId(data.task.id);
+      showNotice('Queued as a durable background task.');
+      await loadDashboard(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to queue task.');
+    } finally {
+      setCreatingTask(false);
+    }
+  };
+
+  const handleCopy = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      window.setTimeout(() => setCopiedId((c) => (c === id ? null : c)), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
 
   const filteredTasks = useMemo(() => {
     const list = dashboard?.tasks || [];
@@ -405,974 +719,1012 @@ export function ClavionAgentPanel({
   if (!open) return null;
 
   const summary = dashboard?.summary;
-  const navItems: Array<{ id: AgentTab; label: string; icon: typeof Bot; count?: number }> = [
-    { id: 'tasks', label: 'Tasks', icon: Bot, count: summary?.activeCount || undefined },
-    {
-      id: 'approvals',
-      label: 'Approvals',
-      icon: ShieldAlert,
-      count: summary?.awaitingApprovalCount || undefined,
-    },
-    { id: 'tools', label: 'Tools', icon: Wrench },
-    { id: 'memory', label: 'Memory', icon: CheckCircle2 },
-    { id: 'settings', label: 'Settings', icon: Settings },
-    {
-      id: 'alerts',
-      label: 'Alerts',
-      icon: Bell,
-      count: summary?.unreadNotifications || undefined,
-    },
+  const navItems: Array<{ id: AgentTab; label: string; count?: number }> = [
+    { id: 'chat', label: 'Chat' },
+    { id: 'tasks', label: 'Tasks', count: summary?.activeCount || undefined },
+    { id: 'approvals', label: 'Approvals', count: summary?.awaitingApprovalCount || undefined },
+    { id: 'tools', label: 'Tools & Skills' },
+    { id: 'memory', label: 'Memory' },
+    { id: 'settings', label: 'Settings' },
+    { id: 'alerts', label: 'Alerts', count: summary?.unreadNotifications || undefined },
   ];
+
+  const needsSignInForTab = !user && tab !== 'chat' && tab !== 'tools';
 
   return (
     <section
       className="flex-1 min-h-0 min-w-0 w-full flex flex-col bg-[var(--clavion-bg)] text-[var(--clavion-ink)] overflow-hidden"
       aria-label="Clavion Agent Workspace"
     >
-      <div className="flex-1 min-h-0 w-full flex flex-col overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center justify-between gap-3 px-4 sm:px-6 h-[52px] border-b border-[var(--clavion-border)] shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-7 h-7 rounded-lg bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)] flex items-center justify-center shrink-0">
-              <Bot className="w-4 h-4" />
-            </div>
-            <div className="min-w-0 flex items-baseline gap-2">
-              <h2 className="text-[15px] font-semibold tracking-tight truncate">Clavion Agent</h2>
-              <p className="hidden sm:block text-[12px] text-[var(--clavion-ink-muted)] truncate">
-                {dashboard?.workerStatus.running
-                  ? 'Persistent background worker active'
-                  : 'Autonomous tasks, schedules & approvals'}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1 shrink-0">
-            {user && (
-              <button
-                type="button"
-                onClick={() => void loadDashboard(false)}
-                aria-label="Refresh agent workspace"
-                className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
-              >
-                <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Back to chat"
-              className="inline-flex items-center gap-1.5 px-2.5 min-h-[36px] rounded-lg text-[13px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-              <span className="hidden sm:inline">Close</span>
-            </button>
-          </div>
+      {/* Quiet, authoritative 52px header */}
+      <div className="flex items-center justify-between gap-3 px-4 sm:px-6 h-[52px] border-b border-[var(--clavion-border)] shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <h2 className="text-[15px] font-semibold tracking-tight truncate">
+            {dashboard?.config.agentName || 'Clavion Agent'}
+          </h2>
         </div>
 
-        {/* Unauthenticated gate */}
-        {!user ? (
-          <div className="flex-1 flex flex-col items-center justify-center text-center px-6 py-12 gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-[var(--clavion-surface)] border border-[var(--clavion-border)] flex items-center justify-center">
-              <ShieldCheck className="w-6 h-6 text-[var(--clavion-accent-ink)]" />
-            </div>
-            <div className="max-w-md space-y-1.5">
-              <h3 className="text-[18px] font-semibold">Sign in to run Clavion Agent</h3>
-              <p className="text-[14px] text-[var(--clavion-ink-muted)] leading-relaxed">
-                Background tasks, recurring schedules, approval requests, and agent memories are
-                saved securely to your account on the server so they keep working after you close
-                the browser.
-              </p>
-            </div>
+        <div className="flex items-center gap-1 shrink-0">
+          {tab === 'chat' && messages.length > 0 && (
             <button
               type="button"
-              onClick={onSignIn}
-              disabled={signingIn}
-              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl bg-[var(--clavion-accent)] text-[var(--clavion-accent-contrast)] text-[14px] font-medium hover:opacity-92 transition-opacity cursor-pointer disabled:opacity-60"
+              onClick={() => {
+                abortRef.current?.abort();
+                setMessages([]);
+                setStreaming(false);
+              }}
+              title="New thread"
+              aria-label="New agent chat"
+              className="inline-flex items-center gap-1.5 px-2.5 min-h-[36px] rounded-lg text-[13px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer whitespace-nowrap"
             >
-              {signingIn ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />}
-              <span>{signingIn ? 'Signing in…' : 'Sign in with Google'}</span>
+              <SquarePen className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">New</span>
             </button>
-          </div>
-        ) : (
-          <>
-            {/* Tab Bar */}
-            <div
-              role="tablist"
-              aria-label="Agent workspace sections"
-              className="flex items-center gap-1 px-3 sm:px-6 border-b border-[var(--clavion-border)] overflow-x-auto no-scrollbar shrink-0"
+          )}
+          {user && tab !== 'chat' && (
+            <button
+              type="button"
+              onClick={() => void loadDashboard(false)}
+              aria-label="Refresh agent workspace"
+              className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
             >
-              {navItems.map(({ id, label, icon: Icon, count }) => {
-                const active = tab === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setTab(id)}
-                    className={`relative flex items-center gap-2 px-3 min-h-[44px] text-[13.5px] font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0 border-b-2 ${
-                      active
-                        ? 'border-[var(--clavion-accent)] text-[var(--clavion-ink)]'
-                        : 'border-transparent text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)]'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span>{label}</span>
-                    {count !== undefined && count > 0 && (
-                      <span className="text-[11px] font-semibold tabular-nums text-[var(--clavion-accent-ink)]">
-                        {count}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Back to chat"
+            className="inline-flex items-center gap-1.5 px-2.5 min-h-[36px] rounded-lg text-[13px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <X className="w-4 h-4" />
+            <span className="hidden sm:inline">Close</span>
+          </button>
+        </div>
+      </div>
 
-            {/* Inline status banner */}
-            {(error || notice) && (
-              <div
-                className={`px-4 sm:px-6 py-2.5 text-[13px] border-b border-[var(--clavion-border)] flex items-center justify-between gap-2 shrink-0 ${
-                  error
-                    ? 'bg-red-500/10 text-red-700 dark:text-red-300'
-                    : 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
-                }`}
-              >
-                <span className="truncate">{error || notice}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setError(null);
-                    setNotice(null);
-                  }}
-                  className="text-[12px] underline shrink-0 cursor-pointer"
-                >
-                  Dismiss
-                </button>
-              </div>
-            )}
-
-            {/* Body */}
-            <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-5 min-h-0">
-              {loading && !dashboard ? (
-                <div className="flex items-center justify-center py-16 text-[var(--clavion-ink-muted)] gap-2 text-[14px]">
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Loading agent workspace…</span>
-                </div>
-              ) : null}
-
-              {/* TASKS TAB */}
-              {tab === 'tasks' && dashboard && (
-                <div className="space-y-5">
-                  {/* Compact summary row */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    {[
-                      { label: 'Active', val: dashboard.summary.activeCount },
-                      { label: 'Scheduled', val: dashboard.summary.scheduledCount },
-                      { label: 'Needs approval', val: dashboard.summary.awaitingApprovalCount },
-                      { label: 'Completed', val: dashboard.summary.completedCount },
-                    ].map((stat) => (
-                      <div
-                        key={stat.label}
-                        className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-3.5 py-2.5"
-                      >
-                        <div className="text-[12px] text-[var(--clavion-ink-muted)]">{stat.label}</div>
-                        <div className="text-[20px] font-semibold tabular-nums mt-0.5">{stat.val}</div>
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* New task composer */}
-                  <div className="rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] overflow-hidden">
-                    <button
-                      type="button"
-                      onClick={() => setShowNewTask((v) => !v)}
-                      className="w-full flex items-center justify-between px-4 min-h-[44px] text-[14px] font-medium hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
-                    >
-                      <span className="inline-flex items-center gap-2">
-                        <Plus className="w-4 h-4" />
-                        <span>New autonomous task</span>
-                      </span>
-                      <span className="text-[12px] text-[var(--clavion-ink-muted)]">
-                        {showNewTask ? 'Hide' : 'Expand'}
-                      </span>
-                    </button>
-
-                    {showNewTask && (
-                      <form onSubmit={handleCreateTask} className="p-4 pt-2 border-t border-[var(--clavion-border)] space-y-3">
-                        <input
-                          type="text"
-                          value={taskTitle}
-                          onChange={(e) => setTaskTitle(e.target.value)}
-                          placeholder="Short title (optional)"
-                          className="w-full min-h-[40px] px-3 rounded-xl bg-[var(--clavion-bg)] border border-[var(--clavion-border)] text-[14px] focus:outline-2 focus:outline-[var(--clavion-accent)]"
-                        />
-                        <textarea
-                          rows={3}
-                          value={taskObjective}
-                          onChange={(e) => setTaskObjective(e.target.value)}
-                          placeholder="Example: Research the latest AI product releases this week and summarize key takeaways with sources."
-                          className="w-full px-3 py-2.5 rounded-xl bg-[var(--clavion-bg)] border border-[var(--clavion-border)] text-[14px] leading-relaxed resize-y focus:outline-2 focus:outline-[var(--clavion-accent)]"
-                        />
-
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                          <label className="space-y-1 text-[12px] text-[var(--clavion-ink-muted)]">
-                            <span>Schedule</span>
-                            <select
-                              value={scheduleType}
-                              onChange={(e) => setScheduleType(e.target.value as AgentScheduleType)}
-                              className="w-full min-h-[40px] px-2.5 rounded-xl bg-[var(--clavion-bg)] border border-[var(--clavion-border)] text-[13.5px] text-[var(--clavion-ink)]"
-                            >
-                              <option value="once">Run once now</option>
-                              <option value="daily">Daily</option>
-                              <option value="weekly">Weekly</option>
-                              <option value="monthly">Monthly</option>
-                              <option value="custom_minutes">Every N minutes</option>
-                            </select>
-                          </label>
-
-                          {scheduleType === 'custom_minutes' && (
-                            <label className="space-y-1 text-[12px] text-[var(--clavion-ink-muted)]">
-                              <span>Interval (min, min 15)</span>
-                              <input
-                                type="number"
-                                min={15}
-                                max={43200}
-                                value={intervalMinutes}
-                                onChange={(e) => setIntervalMinutes(Number(e.target.value) || 60)}
-                                className="w-full min-h-[40px] px-2.5 rounded-xl bg-[var(--clavion-bg)] border border-[var(--clavion-border)] text-[13.5px] text-[var(--clavion-ink)]"
-                              />
-                            </label>
-                          )}
-
-                          {(scheduleType === 'daily' ||
-                            scheduleType === 'weekly' ||
-                            scheduleType === 'monthly') && (
-                            <label className="space-y-1 text-[12px] text-[var(--clavion-ink-muted)]">
-                              <span>Time of day</span>
-                              <input
-                                type="time"
-                                value={timeOfDay}
-                                onChange={(e) => setTimeOfDay(e.target.value)}
-                                className="w-full min-h-[40px] px-2.5 rounded-xl bg-[var(--clavion-bg)] border border-[var(--clavion-border)] text-[13.5px] text-[var(--clavion-ink)]"
-                              />
-                            </label>
-                          )}
-
-                          {scheduleType === 'weekly' && (
-                            <label className="space-y-1 text-[12px] text-[var(--clavion-ink-muted)]">
-                              <span>Day of week</span>
-                              <select
-                                value={dayOfWeek}
-                                onChange={(e) => setDayOfWeek(Number(e.target.value))}
-                                className="w-full min-h-[40px] px-2.5 rounded-xl bg-[var(--clavion-bg)] border border-[var(--clavion-border)] text-[13.5px] text-[var(--clavion-ink)]"
-                              >
-                                {['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map(
-                                  (day, idx) => (
-                                    <option key={day} value={idx}>
-                                      {day}
-                                    </option>
-                                  ),
-                                )}
-                              </select>
-                            </label>
-                          )}
-
-                          {scheduleType === 'monthly' && (
-                            <label className="space-y-1 text-[12px] text-[var(--clavion-ink-muted)]">
-                              <span>Day of month (1–28)</span>
-                              <input
-                                type="number"
-                                min={1}
-                                max={28}
-                                value={dayOfMonth}
-                                onChange={(e) => setDayOfMonth(Number(e.target.value) || 1)}
-                                className="w-full min-h-[40px] px-2.5 rounded-xl bg-[var(--clavion-bg)] border border-[var(--clavion-border)] text-[13.5px] text-[var(--clavion-ink)]"
-                              />
-                            </label>
-                          )}
-
-                          {scheduleType !== 'once' && (
-                            <label className="space-y-1 text-[12px] text-[var(--clavion-ink-muted)]">
-                              <span>Timezone</span>
-                              <input
-                                type="text"
-                                value={taskTimezone}
-                                onChange={(e) => setTaskTimezone(e.target.value)}
-                                placeholder="UTC"
-                                className="w-full min-h-[40px] px-2.5 rounded-xl bg-[var(--clavion-bg)] border border-[var(--clavion-border)] text-[13.5px] text-[var(--clavion-ink)]"
-                              />
-                            </label>
-                          )}
-                        </div>
-
-                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pt-1">
-                          <p className="text-[12px] text-[var(--clavion-ink-muted)]">
-                            External writes pause for approval. Destructive actions are blocked.
-                          </p>
-                          <button
-                            type="submit"
-                            disabled={creatingTask || taskObjective.trim().length < 4}
-                            className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl bg-[var(--clavion-accent)] text-[var(--clavion-accent-contrast)] text-[13.5px] font-medium hover:opacity-92 transition-opacity cursor-pointer disabled:opacity-50 shrink-0"
-                          >
-                            {creatingTask ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
-                            <span>{scheduleType === 'once' ? 'Queue task' : 'Save schedule'}</span>
-                          </button>
-                        </div>
-                      </form>
-                    )}
-                  </div>
-
-                  {/* Filter strip */}
-                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-                    {(
-                      [
-                        ['all', 'All'],
-                        ['active', 'Active'],
-                        ['scheduled', 'Scheduled'],
-                        ['awaiting_approval', 'Needs approval'],
-                        ['paused', 'Paused'],
-                        ['completed', 'Completed'],
-                        ['failed', 'Failed'],
-                      ] as Array<[TaskFilter, string]>
-                    ).map(([key, label]) => (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => setFilter(key)}
-                        className={`px-3 min-h-[34px] rounded-lg text-[12.5px] font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
-                          filter === key
-                            ? 'bg-[var(--clavion-ink)] text-[var(--clavion-bg)]'
-                            : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Task list */}
-                  {filteredTasks.length === 0 ? (
-                    <div className="rounded-2xl border border-dashed border-[var(--clavion-border)] py-10 px-4 text-center text-[13.5px] text-[var(--clavion-ink-muted)]">
-                      No tasks match this filter yet.
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      {filteredTasks.map((task) => {
-                        const expanded = expandedTaskId === task.id;
-                        const completedCount = task.planSteps.filter(
-                          (s) => s.status === 'completed' || s.status === 'skipped',
-                        ).length;
-                        const totalCount = task.planSteps.length;
-                        const pct = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : task.status === 'completed' ? 100 : 0;
-                        const logs = taskLogs[task.id] || [];
-
-                        return (
-                          <div
-                            key={task.id}
-                            className="rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] overflow-hidden"
-                          >
-                            <div className="p-4 space-y-2.5">
-                              <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const nextId = expanded ? null : task.id;
-                                    setExpandedTaskId(nextId);
-                                    if (nextId) void loadTaskLogs(nextId);
-                                  }}
-                                  className="text-left min-w-0 flex-1 cursor-pointer"
-                                >
-                                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                                    <h3 className="text-[14.5px] font-semibold truncate">{task.title}</h3>
-                                    <span className="text-[12px] font-medium text-[var(--clavion-accent-ink)]">
-                                      {STATUS_LABELS[task.status]}
-                                    </span>
-                                  </div>
-                                  <p className="text-[13px] text-[var(--clavion-ink-muted)] line-clamp-2 mt-0.5">
-                                    {task.objective}
-                                  </p>
-                                </button>
-
-                                <div className="flex items-center gap-1 shrink-0">
-                                  {(task.status === 'queued' ||
-                                    task.status === 'running' ||
-                                    task.status === 'planning' ||
-                                    task.status === 'awaiting_approval') && (
-                                    <button
-                                      type="button"
-                                      disabled={busyId !== null}
-                                      onClick={() => void handleTaskAction(task.id, 'pause')}
-                                      title="Pause task"
-                                      aria-label="Pause task"
-                                      className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] cursor-pointer"
-                                    >
-                                      <Pause className="w-4 h-4" />
-                                    </button>
-                                  )}
-                                  {task.status === 'paused' && (
-                                    <button
-                                      type="button"
-                                      disabled={busyId !== null}
-                                      onClick={() => void handleTaskAction(task.id, 'resume')}
-                                      title="Resume task"
-                                      aria-label="Resume task"
-                                      className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-[var(--clavion-accent-ink)] hover:bg-[var(--clavion-surface-hover)] cursor-pointer"
-                                    >
-                                      <Play className="w-4 h-4" />
-                                    </button>
-                                  )}
-                                  {(task.status === 'failed' || task.status === 'cancelled') && (
-                                    <button
-                                      type="button"
-                                      disabled={busyId !== null}
-                                      onClick={() => void handleTaskAction(task.id, 'retry')}
-                                      title="Retry task"
-                                      aria-label="Retry task"
-                                      className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] cursor-pointer"
-                                    >
-                                      <RotateCcw className="w-4 h-4" />
-                                    </button>
-                                  )}
-                                  {task.status !== 'cancelled' && task.status !== 'completed' && (
-                                    <button
-                                      type="button"
-                                      disabled={busyId !== null}
-                                      onClick={() => void handleTaskAction(task.id, 'cancel')}
-                                      title="Cancel task"
-                                      aria-label="Cancel task"
-                                      className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-[var(--clavion-ink-muted)] hover:text-red-500 hover:bg-[var(--clavion-surface-hover)] cursor-pointer"
-                                    >
-                                      <XCircle className="w-4 h-4" />
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    disabled={busyId !== null}
-                                    onClick={() => void handleTaskAction(task.id, 'delete')}
-                                    title="Delete task"
-                                    aria-label="Delete task"
-                                    className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-[var(--clavion-ink-muted)] hover:text-red-500 hover:bg-[var(--clavion-surface-hover)] cursor-pointer"
-                                  >
-                                    <Trash2 className="w-4 h-4" />
-                                  </button>
-                                </div>
-                              </div>
-
-                              {/* Progress & metadata */}
-                              <div className="space-y-1.5">
-                                {totalCount > 0 && (
-                                  <div className="h-1.5 rounded-full bg-[var(--clavion-border)] overflow-hidden">
-                                    <div
-                                      className="h-full bg-[var(--clavion-accent)] transition-all duration-300"
-                                      style={{ width: `${pct}%` }}
-                                    />
-                                  </div>
-                                )}
-                                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--clavion-ink-muted)]">
-                                  {totalCount > 0 && (
-                                    <span className="tabular-nums">
-                                      {completedCount}/{totalCount} steps
-                                    </span>
-                                  )}
-                                  {task.scheduleType && task.scheduleType !== 'once' && (
-                                    <span className="inline-flex items-center gap-1">
-                                      <Clock className="w-3.5 h-3.5" />
-                                      {task.scheduleType} · {task.timezone}
-                                      {task.nextRunAtMs ? ` · Next ${formatTime(task.nextRunAtMs, task.timezone)}` : ''}
-                                    </span>
-                                  )}
-                                  <span>Runs: {task.runCount}</span>
-                                  {task.errorMessage && (
-                                    <span className="text-red-600 dark:text-red-400">{task.errorMessage}</span>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-
-                            {expanded && (
-                              <div className="border-t border-[var(--clavion-border)] bg-[var(--clavion-bg)]/60 p-4 space-y-4">
-                                {task.planSteps.length > 0 && (
-                                  <div className="space-y-1.5">
-                                    <h4 className="text-[12px] font-semibold uppercase tracking-wide text-[var(--clavion-ink-muted)]">
-                                      Execution Plan
-                                    </h4>
-                                    <ol className="space-y-1.5">
-                                      {task.planSteps.map((step) => (
-                                        <li
-                                          key={step.index}
-                                          className="flex items-start justify-between gap-3 text-[13px] rounded-lg px-3 py-2 bg-[var(--clavion-surface)] border border-[var(--clavion-border)]"
-                                        >
-                                          <div className="min-w-0">
-                                            <div className="font-medium">
-                                              {step.index + 1}. {step.title}
-                                            </div>
-                                            <div className="text-[12px] text-[var(--clavion-ink-muted)]">
-                                              {LEVEL_LABELS[step.permissionLevel]} · Tool: {step.toolId}
-                                            </div>
-                                            {step.error && (
-                                              <div className="text-[12px] text-red-600 dark:text-red-400 mt-0.5">
-                                                {step.error}
-                                              </div>
-                                            )}
-                                          </div>
-                                          <span className="text-[12px] capitalize text-[var(--clavion-ink-muted)] shrink-0">
-                                            {step.status.replace('_', ' ')}
-                                          </span>
-                                        </li>
-                                      ))}
-                                    </ol>
-                                  </div>
-                                )}
-
-                                {task.resultMarkdown && (
-                                  <div className="space-y-1.5">
-                                    <h4 className="text-[12px] font-semibold uppercase tracking-wide text-[var(--clavion-ink-muted)]">
-                                      Deliverable
-                                    </h4>
-                                    <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 text-[13.5px]">
-                                      <MarkdownRenderer content={task.resultMarkdown} />
-                                    </div>
-                                  </div>
-                                )}
-
-                                <div className="space-y-1.5">
-                                  <h4 className="text-[12px] font-semibold uppercase tracking-wide text-[var(--clavion-ink-muted)]">
-                                    Activity Timeline
-                                  </h4>
-                                  {logs.length === 0 ? (
-                                    <p className="text-[12.5px] text-[var(--clavion-ink-muted)]">
-                                      No activity recorded yet.
-                                    </p>
-                                  ) : (
-                                    <ul className="space-y-1.5">
-                                      {logs.map((entry) => (
-                                        <li
-                                          key={entry.id}
-                                          className="text-[12.5px] flex items-start justify-between gap-3 py-1 border-b border-[var(--clavion-border)]/60 last:border-b-0"
-                                        >
-                                          <div className="min-w-0">
-                                            <span className="font-medium">{entry.title}</span>
-                                            <span className="text-[var(--clavion-ink-muted)]"> — {entry.detail}</span>
-                                          </div>
-                                          <span className="text-[11px] text-[var(--clavion-ink-subtle)] shrink-0 tabular-nums">
-                                            {formatTime(entry.createdAtMs)}
-                                          </span>
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  )}
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+      {/* Pure typographic hairline tab bar */}
+      <div
+        role="tablist"
+        aria-label="Agent workspace sections"
+        className="flex items-center gap-1 px-4 sm:px-6 border-b border-[var(--clavion-border)] overflow-x-auto no-scrollbar shrink-0"
+      >
+        {navItems.map(({ id, label, count }) => {
+          const active = tab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setTab(id)}
+              className={`relative flex items-center gap-1.5 px-3 min-h-[42px] text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0 border-b-[1.5px] ${
+                active
+                  ? 'border-[var(--clavion-ink)] text-[var(--clavion-ink)]'
+                  : 'border-transparent text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)]'
+              }`}
+            >
+              <span>{label}</span>
+              {count !== undefined && count > 0 && (
+                <span className="text-[11px] font-semibold tabular-nums text-[var(--clavion-accent-ink)]">
+                  {count}
+                </span>
               )}
+            </button>
+          );
+        })}
+      </div>
 
-              {/* APPROVALS TAB */}
-              {tab === 'approvals' && dashboard && (
-                <div className="space-y-4">
-                  <div className="text-[13px] text-[var(--clavion-ink-muted)]">
-                    Every sensitive external write pauses here with exact parameters bound to a
-                    SHA-256 hash and expiration window. Level 3 restricted actions are blocked from
-                    autonomous execution.
-                  </div>
+      {/* Inline status notice */}
+      {(error || notice) && (
+        <div
+          className={`px-6 py-2.5 text-[13px] border-b border-[var(--clavion-border)] flex items-center justify-between gap-2 shrink-0 ${
+            error
+              ? 'bg-red-500/10 text-red-700 dark:text-red-300'
+              : 'bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+          }`}
+        >
+          <span className="truncate">{error || notice}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setError(null);
+              setNotice(null);
+            }}
+            className="text-[12px] underline shrink-0 cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
-                  {pendingApprovals.length === 0 && (
-                    <div className="rounded-2xl border border-dashed border-[var(--clavion-border)] py-10 text-center text-[13.5px] text-[var(--clavion-ink-muted)]">
-                      No pending approvals right now.
-                    </div>
-                  )}
+      {/* CHAT TAB — spacious chat-first experience with ALL Clavion skills */}
+      {tab === 'chat' && (
+        <div className="flex-1 min-h-0 flex flex-col">
+          <div className="flex-1 overflow-y-auto px-5 sm:px-10 py-8 sm:py-12">
+            {messages.length === 0 ? (
+              <div className="min-h-full flex flex-col items-start sm:items-center justify-start sm:justify-center max-w-2xl mx-auto gap-8 py-2 sm:py-6">
+                <div className="space-y-2.5 sm:text-center w-full">
+                  <h3 className="clavion-editorial-greeting text-[30px] sm:text-[38px] leading-[1.12] text-[var(--clavion-ink)]">
+                    Direct the work.
+                  </h3>
+                  <p className="text-[14.5px] text-[var(--clavion-ink-muted)] max-w-lg sm:mx-auto leading-relaxed">
+                    Principal-level engineering, strategy, cited research, and scheduled background execution.
+                  </p>
+                </div>
 
-                  {dashboard.approvals.map((appr) => {
-                    const isRestricted = appr.riskLevel === 'level_3_restricted';
-                    return (
-                      <div
-                        key={appr.id}
-                        className="rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-3"
-                      >
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <h3 className="text-[14.5px] font-semibold">{appr.actionSummary}</h3>
-                            <p className="text-[12.5px] text-[var(--clavion-ink-muted)] mt-0.5">
-                              {appr.targetApp} · {LEVEL_LABELS[appr.riskLevel]} · Status: {appr.status}
-                            </p>
-                          </div>
-                          <span className="text-[11.5px] text-[var(--clavion-ink-subtle)] font-mono">
-                            #{appr.paramsHash.slice(0, 12)}
-                          </span>
+                <div className="w-full divide-y divide-[var(--clavion-border)] border-y border-[var(--clavion-border)]">
+                  {QUICK_STARTERS.map(({ title, detail, prompt }) => (
+                    <button
+                      key={title}
+                      type="button"
+                      onClick={() => void sendAgentChat(prompt)}
+                      className="group w-full flex items-center justify-between gap-4 py-4 px-2 hover:bg-[var(--clavion-surface-hover)]/45 text-left transition-colors cursor-pointer"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="text-[14px] font-medium text-[var(--clavion-ink)]">
+                          {title}
                         </div>
-
-                        <p className="text-[13px]">{appr.reason}</p>
-                        <p className="text-[12.5px] text-[var(--clavion-ink-muted)]">
-                          Consequence: {appr.consequence} · Expires {formatTime(appr.expiresAtMs)}
-                        </p>
-
-                        <pre className="rounded-xl bg-[var(--clavion-bg)] border border-[var(--clavion-border)] p-3 text-[12px] overflow-x-auto">
-                          {JSON.stringify(appr.params, null, 2)}
-                        </pre>
-
-                        {appr.status === 'pending' && (
-                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <div className="text-[13px] text-[var(--clavion-ink-muted)] leading-snug">
+                          {detail}
+                        </div>
+                      </div>
+                      <ArrowRight className="w-4 h-4 text-[var(--clavion-ink-subtle)] group-hover:text-[var(--clavion-ink)] group-hover:translate-x-0.5 transition-all shrink-0" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="max-w-3xl mx-auto space-y-9">
+                {messages.map((msg) => (
+                  <div
+                    key={msg.id}
+                    className={msg.role === 'user' ? 'flex justify-end' : 'flex justify-start'}
+                  >
+                    {msg.role === 'user' ? (
+                      <div className="max-w-[82%] rounded-2xl px-4 py-2.5 bg-[var(--clavion-user-bubble)] text-[var(--clavion-user-bubble-ink)] text-[14.5px] leading-relaxed whitespace-pre-wrap">
+                        {msg.content}
+                      </div>
+                    ) : (
+                      <div className="w-full space-y-3 text-[15px] leading-relaxed">
+                        {msg.toolCalls && msg.toolCalls.length > 0 && (
+                          <div className="space-y-1 text-[12px] text-[var(--clavion-ink-subtle)] pb-1">
+                            {msg.toolCalls.map((tc, i) => (
+                              <div key={`${tc.name}-${i}`} className="flex items-center gap-2">
+                                <span className="font-mono">{tc.name}</span>
+                                <span aria-hidden="true">·</span>
+                                <span>{tc.summary}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {msg.stage && (
+                          <div className="inline-flex items-center gap-2 text-[13px] text-[var(--clavion-ink-muted)]">
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <span>{msg.stage}</span>
+                          </div>
+                        )}
+                        {msg.content && (
+                          <div className="prose-clavion">
+                            <MarkdownRenderer content={msg.content} />
+                          </div>
+                        )}
+                        {msg.error && (
+                          <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-[13px] text-red-700 dark:text-red-300">
+                            {msg.error}
+                          </div>
+                        )}
+                        {msg.citations && msg.citations.length > 0 && (
+                          <div className="pt-3 border-t border-[var(--clavion-border)] space-y-1.5">
+                            <div className="text-[12px] font-medium text-[var(--clavion-ink-subtle)]">
+                              Sources
+                            </div>
+                            <div className="divide-y divide-[var(--clavion-border)]/70">
+                              {msg.citations.slice(0, 6).map((c, idx) => (
+                                <a
+                                  key={`${c.url}-${idx}`}
+                                  href={c.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="group flex items-center justify-between gap-3 py-2 text-[13px] hover:text-[var(--clavion-accent-ink)] transition-colors"
+                                >
+                                  <span className="min-w-0 truncate text-[var(--clavion-ink)] group-hover:text-[var(--clavion-accent-ink)]">
+                                    {c.title || extractHost(c.url)}
+                                  </span>
+                                  <span className="inline-flex items-center gap-1 text-[12px] text-[var(--clavion-ink-subtle)] shrink-0">
+                                    <span>{extractHost(c.url)}</span>
+                                    <ArrowUpRight className="w-3 h-3" />
+                                  </span>
+                                </a>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                        {msg.content && !msg.stage && (
+                          <div className="pt-1 flex items-center gap-1">
                             <button
                               type="button"
-                              disabled={isRestricted || busyId !== null}
-                              onClick={() =>
-                                void handleApprovalDecision(appr.id, 'approve', appr.paramsHash)
-                              }
-                              className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-[var(--clavion-accent)] text-[var(--clavion-accent-contrast)] text-[13px] font-medium cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                              onClick={() => void handleCopy(msg.id, msg.content)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12px] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
                             >
-                              <Check className="w-4 h-4" />
-                              <span>{isRestricted ? 'Blocked (Level 3)' : 'Approve action'}</span>
+                              {copiedId === msg.id ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                              <span>{copiedId === msg.id ? 'Copied' : 'Copy'}</span>
                             </button>
-                            <button
-                              type="button"
-                              disabled={busyId !== null}
-                              onClick={() => void handleApprovalDecision(appr.id, 'reject')}
-                              className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] text-[13px] font-medium hover:bg-[var(--clavion-surface-hover)] cursor-pointer"
-                            >
-                              <X className="w-4 h-4" />
-                              <span>Reject &amp; pause</span>
-                            </button>
+                            {msg.promptRef && !streaming && (
+                              <button
+                                type="button"
+                                onClick={() => void sendAgentChat(msg.promptRef)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12px] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                <span>Regenerate</span>
+                              </button>
+                            )}
                           </div>
                         )}
                       </div>
-                    );
-                  })}
-                </div>
-              )}
+                    )}
+                  </div>
+                ))}
+                <div ref={scrollEndRef} />
+              </div>
+            )}
+          </div>
 
-              {/* TOOLS TAB */}
-              {tab === 'tools' && dashboard && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {dashboard.tools.map((tool) => (
+          {/* Refined architectural composer */}
+          <div className="px-4 sm:px-8 pb-5 pt-2 shrink-0">
+            <div className="max-w-3xl mx-auto space-y-2">
+              <div className="rounded-2xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-bg)] px-4 py-2.5 flex items-end gap-2 focus-within:border-[var(--clavion-ink)]/45 transition-colors">
+                <textarea
+                  ref={textareaRef}
+                  rows={1}
+                  value={chatInput}
+                  onChange={(e) => {
+                    setChatInput(e.target.value);
+                    e.target.style.height = 'auto';
+                    e.target.style.height = `${Math.min(180, e.target.scrollHeight)}px`;
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      void sendAgentChat();
+                    }
+                  }}
+                  placeholder="Describe the objective, code, research brief, or task…"
+                  className="flex-1 bg-transparent resize-none text-[14.5px] leading-relaxed focus:outline-none max-h-[180px] py-1.5 placeholder:text-[var(--clavion-ink-subtle)]"
+                />
+
+                {chatInput.trim().length >= 4 && !streaming && (
+                  <button
+                    type="button"
+                    onClick={() => void handleQueuePromptAsTask()}
+                    disabled={creatingTask}
+                    title={user ? 'Queue as persistent background task' : 'Sign in to queue background task'}
+                    className="hidden sm:inline-flex items-center gap-1.5 px-3 h-9 rounded-lg border border-[var(--clavion-border)] text-[12px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>Run as task</span>
+                  </button>
+                )}
+
+                {streaming ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      abortRef.current?.abort();
+                      abortRef.current = null;
+                      setStreaming(false);
+                    }}
+                    aria-label="Stop agent"
+                    className="w-9 h-9 rounded-xl bg-[var(--clavion-ink)] text-[var(--clavion-bg)] flex items-center justify-center shrink-0 cursor-pointer hover:opacity-90"
+                  >
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void sendAgentChat()}
+                    disabled={!chatInput.trim()}
+                    aria-label="Send to Clavion Agent"
+                    className="w-9 h-9 rounded-xl bg-[var(--clavion-ink)] text-[var(--clavion-bg)] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-25 hover:opacity-90 transition-opacity"
+                  >
+                    <ArrowUp className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between gap-3 text-[11.5px] text-[var(--clavion-ink-subtle)] px-1">
+                <span>Shift + Enter for new line</span>
+                {!user ? (
+                  <button
+                    type="button"
+                    onClick={onSignIn}
+                    className="hover:text-[var(--clavion-ink)] underline cursor-pointer"
+                  >
+                    Sign in for background tasks
+                  </button>
+                ) : (
+                  <span>Persistent memory &amp; scheduling active</span>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Auth gate for persisted tabs */}
+      {needsSignInForTab && (
+        <div className="flex-1 flex flex-col items-center justify-center text-center px-6 py-16 gap-5">
+          <div className="w-12 h-12 rounded-2xl bg-[var(--clavion-surface)] border border-[var(--clavion-border)] flex items-center justify-center">
+            <ShieldCheck className="w-6 h-6 text-[var(--clavion-accent-ink)]" />
+          </div>
+          <div className="max-w-md space-y-2">
+            <h3 className="text-[20px] font-semibold">Sign in to manage persisted tasks</h3>
+            <p className="text-[14px] text-[var(--clavion-ink-muted)] leading-relaxed">
+              You can chat with Clavion Agent right now in the Chat tab. Sign in to save recurring
+              schedules, background jobs, approvals, and agent memory securely to your account.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onSignIn}
+            disabled={signingIn}
+            className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl bg-[var(--clavion-accent)] text-[var(--clavion-accent-contrast)] text-[14px] font-medium hover:opacity-92 transition-opacity cursor-pointer disabled:opacity-60"
+          >
+            {signingIn ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />}
+            <span>{signingIn ? 'Signing in…' : 'Sign in with Google'}</span>
+          </button>
+        </div>
+      )}
+
+      {/* SECONDARY TABS — spacious centered reading columns */}
+      {tab !== 'chat' && !needsSignInForTab && (
+        <div className="flex-1 overflow-y-auto px-6 sm:px-10 py-8 min-h-0">
+          <div className="max-w-4xl mx-auto space-y-7">
+            {loading && !dashboard && tab !== 'tools' ? (
+              <div className="flex items-center justify-center py-20 text-[var(--clavion-ink-muted)] gap-2 text-[14px]">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Loading agent workspace…</span>
+              </div>
+            ) : null}
+
+            {/* TASKS TAB */}
+            {tab === 'tasks' && dashboard && (
+              <div className="space-y-6">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {[
+                    { label: 'Active', val: dashboard.summary.activeCount },
+                    { label: 'Scheduled', val: dashboard.summary.scheduledCount },
+                    { label: 'Needs approval', val: dashboard.summary.awaitingApprovalCount },
+                    { label: 'Completed', val: dashboard.summary.completedCount },
+                  ].map((stat) => (
                     <div
-                      key={tool.id}
-                      className="rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-4 space-y-1.5"
+                      key={stat.label}
+                      className="rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)]/60 px-4 py-3.5"
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <h3 className="text-[14px] font-semibold">{tool.name}</h3>
-                        <span className="text-[11.5px] font-medium text-[var(--clavion-accent-ink)] shrink-0">
-                          {tool.availability === 'available'
-                            ? 'Available'
-                            : tool.availability === 'requires_oauth'
-                              ? 'Needs OAuth'
-                              : 'Restricted'}
-                        </span>
-                      </div>
-                      <p className="text-[12.5px] text-[var(--clavion-ink-muted)]">{tool.description}</p>
-                      <div className="text-[12px] text-[var(--clavion-ink-subtle)] pt-1">
-                        {LEVEL_LABELS[tool.permissionLevel]} · Timeout:{' '}
-                        {tool.timeoutMs > 0 ? `${Math.round(tool.timeoutMs / 1000)}s` : 'Blocked'}
-                      </div>
-                      <p className="text-[12px] text-[var(--clavion-ink-muted)]">{tool.availabilityNote}</p>
+                      <div className="text-[12px] text-[var(--clavion-ink-muted)]">{stat.label}</div>
+                      <div className="text-[22px] font-semibold tabular-nums mt-0.5">{stat.val}</div>
                     </div>
                   ))}
                 </div>
-              )}
 
-              {/* MEMORY TAB */}
-              {tab === 'memory' && dashboard && (
-                <div className="space-y-4">
-                  <form onSubmit={handleAddMemory} className="flex flex-col sm:flex-row gap-2">
-                    <select
-                      value={newMemoryCat}
-                      onChange={(e) => setNewMemoryCat(e.target.value as AgentMemoryRecord['category'])}
-                      className="min-h-[42px] px-3 rounded-xl bg-[var(--clavion-surface)] border border-[var(--clavion-border)] text-[13px]"
-                    >
-                      <option value="project">Project</option>
-                      <option value="preference">Preference</option>
-                      <option value="workflow">Workflow</option>
-                      <option value="decision">Decision</option>
-                    </select>
-                    <input
-                      type="text"
-                      value={newMemoryText}
-                      onChange={(e) => setNewMemoryText(e.target.value)}
-                      placeholder="Add a durable preference or project fact for your agent…"
-                      className="flex-1 min-h-[42px] px-3 rounded-xl bg-[var(--clavion-surface)] border border-[var(--clavion-border)] text-[13.5px]"
-                    />
-                    <button
-                      type="submit"
-                      disabled={busyId !== null || newMemoryText.trim().length < 3}
-                      className="min-h-[42px] px-4 rounded-xl bg-[var(--clavion-accent)] text-[var(--clavion-accent-contrast)] text-[13.5px] font-medium cursor-pointer disabled:opacity-50 shrink-0"
-                    >
-                      Save
-                    </button>
-                  </form>
+                <div className="rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)]/40 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setShowNewTask((v) => !v)}
+                    className="w-full flex items-center justify-between px-5 min-h-[48px] text-[14px] font-medium hover:bg-[var(--clavion-surface-hover)]/60 transition-colors cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Plus className="w-4 h-4" />
+                      <span>New autonomous or scheduled task</span>
+                    </span>
+                    <span className="text-[12px] text-[var(--clavion-ink-muted)]">
+                      {showNewTask ? 'Hide' : 'Expand'}
+                    </span>
+                  </button>
 
-                  {dashboard.memories.length === 0 ? (
-                    <div className="rounded-2xl border border-dashed border-[var(--clavion-border)] py-10 text-center text-[13.5px] text-[var(--clavion-ink-muted)]">
-                      No agent memories stored yet.
-                    </div>
-                  ) : (
-                    <div className="space-y-2.5">
-                      {dashboard.memories.map((mem) => (
-                        <div
-                          key={mem.id}
-                          className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] p-3.5 space-y-2"
+                  {showNewTask && (
+                    <form onSubmit={handleCreateTask} className="p-5 pt-3 border-t border-[var(--clavion-border)] space-y-4">
+                      <input
+                        type="text"
+                        value={taskTitle}
+                        onChange={(e) => setTaskTitle(e.target.value)}
+                        placeholder="Short title (optional)"
+                        className="w-full min-h-[42px] px-3.5 rounded-xl bg-[var(--clavion-bg)] border border-[var(--clavion-border)] text-[14px]"
+                      />
+                      <textarea
+                        rows={3}
+                        value={taskObjective}
+                        onChange={(e) => setTaskObjective(e.target.value)}
+                        placeholder="Example: Research the latest AI product releases this week and summarize key takeaways with sources."
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--clavion-bg)] border border-[var(--clavion-border)] text-[14px] leading-relaxed resize-y"
+                      />
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <label className="space-y-1 text-[12px] text-[var(--clavion-ink-muted)]">
+                          <span>Schedule</span>
+                          <select
+                            value={scheduleType}
+                            onChange={(e) => setScheduleType(e.target.value as AgentScheduleType)}
+                            className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--clavion-bg)] border border-[var(--clavion-border)] text-[13.5px] text-[var(--clavion-ink)]"
+                          >
+                            <option value="once">Run once now</option>
+                            <option value="daily">Daily</option>
+                            <option value="weekly">Weekly</option>
+                            <option value="monthly">Monthly</option>
+                            <option value="custom_minutes">Every N minutes</option>
+                          </select>
+                        </label>
+                        {scheduleType === 'custom_minutes' && (
+                          <label className="space-y-1 text-[12px] text-[var(--clavion-ink-muted)]">
+                            <span>Interval (min, min 15)</span>
+                            <input
+                              type="number"
+                              min={15}
+                              max={43200}
+                              value={intervalMinutes}
+                              onChange={(e) => setIntervalMinutes(Number(e.target.value) || 60)}
+                              className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--clavion-bg)] border border-[var(--clavion-border)] text-[13.5px] text-[var(--clavion-ink)]"
+                            />
+                          </label>
+                        )}
+                        {(scheduleType === 'daily' || scheduleType === 'weekly' || scheduleType === 'monthly') && (
+                          <label className="space-y-1 text-[12px] text-[var(--clavion-ink-muted)]">
+                            <span>Time of day</span>
+                            <input
+                              type="time"
+                              value={timeOfDay}
+                              onChange={(e) => setTimeOfDay(e.target.value)}
+                              className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--clavion-bg)] border border-[var(--clavion-border)] text-[13.5px] text-[var(--clavion-ink)]"
+                            />
+                          </label>
+                        )}
+                        {scheduleType === 'weekly' && (
+                          <label className="space-y-1 text-[12px] text-[var(--clavion-ink-muted)]">
+                            <span>Day of week</span>
+                            <select
+                              value={dayOfWeek}
+                              onChange={(e) => setDayOfWeek(Number(e.target.value))}
+                              className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--clavion-bg)] border border-[var(--clavion-border)] text-[13.5px] text-[var(--clavion-ink)]"
+                            >
+                              {['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((d, i) => (
+                                <option key={d} value={i}>{d}</option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
+                        {scheduleType === 'monthly' && (
+                          <label className="space-y-1 text-[12px] text-[var(--clavion-ink-muted)]">
+                            <span>Day of month (1–28)</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={28}
+                              value={dayOfMonth}
+                              onChange={(e) => setDayOfMonth(Number(e.target.value) || 1)}
+                              className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--clavion-bg)] border border-[var(--clavion-border)] text-[13.5px] text-[var(--clavion-ink)]"
+                            />
+                          </label>
+                        )}
+                        {scheduleType !== 'once' && (
+                          <label className="space-y-1 text-[12px] text-[var(--clavion-ink-muted)]">
+                            <span>Timezone</span>
+                            <input
+                              type="text"
+                              value={taskTimezone}
+                              onChange={(e) => setTaskTimezone(e.target.value)}
+                              className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--clavion-bg)] border border-[var(--clavion-border)] text-[13.5px] text-[var(--clavion-ink)]"
+                            />
+                          </label>
+                        )}
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pt-1">
+                        <p className="text-[12px] text-[var(--clavion-ink-muted)]">
+                          External writes pause for approval. Destructive actions are blocked.
+                        </p>
+                        <button
+                          type="submit"
+                          disabled={creatingTask || taskObjective.trim().length < 4}
+                          className="inline-flex items-center justify-center gap-2 min-h-[42px] px-5 rounded-xl bg-[var(--clavion-accent)] text-[var(--clavion-accent-contrast)] text-[13.5px] font-medium cursor-pointer disabled:opacity-50 shrink-0"
                         >
-                          {editingMemoryId === mem.id ? (
-                            <div className="flex flex-col sm:flex-row gap-2">
-                              <input
-                                type="text"
-                                value={editingMemoryDraft}
-                                onChange={(e) => setEditingMemoryDraft(e.target.value)}
-                                className="flex-1 min-h-[38px] px-3 rounded-lg bg-[var(--clavion-bg)] border border-[var(--clavion-border)] text-[13px]"
-                              />
-                              <div className="flex gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    void handleUpdateMemory(mem.id, { content: editingMemoryDraft })
-                                  }
-                                  className="min-h-[38px] px-3 rounded-lg bg-[var(--clavion-accent)] text-[var(--clavion-accent-contrast)] text-[12.5px] cursor-pointer"
-                                >
-                                  Save
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingMemoryId(null)}
-                                  className="min-h-[38px] px-3 rounded-lg border border-[var(--clavion-border)] text-[12.5px] cursor-pointer"
-                                >
-                                  Cancel
-                                </button>
+                          {creatingTask ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+                          <span>{scheduleType === 'once' ? 'Queue task' : 'Save schedule'}</span>
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+                  {([
+                    ['all', 'All'],
+                    ['active', 'Active'],
+                    ['scheduled', 'Scheduled'],
+                    ['awaiting_approval', 'Needs approval'],
+                    ['paused', 'Paused'],
+                    ['completed', 'Completed'],
+                    ['failed', 'Failed'],
+                  ] as Array<[TaskFilter, string]>).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setFilter(key)}
+                      className={`px-3 min-h-[34px] rounded-lg text-[12.5px] font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
+                        filter === key
+                          ? 'bg-[var(--clavion-ink)] text-[var(--clavion-bg)]'
+                          : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {filteredTasks.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-[var(--clavion-border)] py-14 px-4 text-center text-[13.5px] text-[var(--clavion-ink-muted)]">
+                    No tasks match this filter yet.
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {filteredTasks.map((task) => {
+                      const expanded = expandedTaskId === task.id;
+                      const completedCount = task.planSteps.filter((s) => s.status === 'completed' || s.status === 'skipped').length;
+                      const totalCount = task.planSteps.length;
+                      const pct = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : task.status === 'completed' ? 100 : 0;
+                      const logs = taskLogs[task.id] || [];
+
+                      return (
+                        <div key={task.id} className="rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)]/40 overflow-hidden">
+                          <div className="p-5 space-y-3">
+                            <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextId = expanded ? null : task.id;
+                                  setExpandedTaskId(nextId);
+                                  if (nextId) void loadTaskLogs(nextId);
+                                }}
+                                className="text-left min-w-0 flex-1 cursor-pointer"
+                              >
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                  <h3 className="text-[14.5px] font-semibold truncate">{task.title}</h3>
+                                  <span className="text-[12px] font-medium text-[var(--clavion-accent-ink)]">
+                                    {STATUS_LABELS[task.status]}
+                                  </span>
+                                </div>
+                                <p className="text-[13px] text-[var(--clavion-ink-muted)] line-clamp-2 mt-1">{task.objective}</p>
+                              </button>
+
+                              <div className="flex items-center gap-1 shrink-0">
+                                {(task.status === 'queued' || task.status === 'running' || task.status === 'planning' || task.status === 'awaiting_approval') && (
+                                  <button type="button" disabled={busyId !== null} onClick={() => void handleTaskAction(task.id, 'pause')} aria-label="Pause task" className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] cursor-pointer"><Pause className="w-4 h-4" /></button>
+                                )}
+                                {task.status === 'paused' && (
+                                  <button type="button" disabled={busyId !== null} onClick={() => void handleTaskAction(task.id, 'resume')} aria-label="Resume task" className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-[var(--clavion-accent-ink)] hover:bg-[var(--clavion-surface-hover)] cursor-pointer"><Play className="w-4 h-4" /></button>
+                                )}
+                                {(task.status === 'failed' || task.status === 'cancelled') && (
+                                  <button type="button" disabled={busyId !== null} onClick={() => void handleTaskAction(task.id, 'retry')} aria-label="Retry task" className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] cursor-pointer"><RotateCcw className="w-4 h-4" /></button>
+                                )}
+                                {task.status !== 'cancelled' && task.status !== 'completed' && (
+                                  <button type="button" disabled={busyId !== null} onClick={() => void handleTaskAction(task.id, 'cancel')} aria-label="Cancel task" className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-[var(--clavion-ink-muted)] hover:text-red-500 hover:bg-[var(--clavion-surface-hover)] cursor-pointer"><XCircle className="w-4 h-4" /></button>
+                                )}
+                                <button type="button" disabled={busyId !== null} onClick={() => void handleTaskAction(task.id, 'delete')} aria-label="Delete task" className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-[var(--clavion-ink-muted)] hover:text-red-500 hover:bg-[var(--clavion-surface-hover)] cursor-pointer"><Trash2 className="w-4 h-4" /></button>
                               </div>
                             </div>
-                          ) : (
-                            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                              <div className="min-w-0">
-                                <div className={`text-[13.5px] ${mem.active ? '' : 'opacity-50 line-through'}`}>
-                                  {mem.content}
-                                </div>
-                                <div className="text-[12px] text-[var(--clavion-ink-muted)] mt-0.5 capitalize">
-                                  {mem.category} · {mem.active ? 'Active' : 'Disabled'}
-                                </div>
+
+                            {totalCount > 0 && (
+                              <div className="h-1.5 rounded-full bg-[var(--clavion-border)] overflow-hidden">
+                                <div className="h-full bg-[var(--clavion-accent)] transition-all duration-300" style={{ width: `${pct}%` }} />
                               </div>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() => void handleUpdateMemory(mem.id, { active: !mem.active })}
-                                  className="min-h-[34px] px-2.5 rounded-lg border border-[var(--clavion-border)] text-[12px] hover:bg-[var(--clavion-surface-hover)] cursor-pointer"
-                                >
-                                  {mem.active ? 'Disable' : 'Enable'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditingMemoryId(mem.id);
-                                    setEditingMemoryDraft(mem.content);
-                                  }}
-                                  className="min-h-[34px] px-2.5 rounded-lg border border-[var(--clavion-border)] text-[12px] hover:bg-[var(--clavion-surface-hover)] cursor-pointer"
-                                >
-                                  Edit
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDeleteMemory(mem.id)}
-                                  aria-label="Delete memory"
-                                  className="min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center text-[var(--clavion-ink-muted)] hover:text-red-500 hover:bg-[var(--clavion-surface-hover)] cursor-pointer"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
+                            )}
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--clavion-ink-muted)]">
+                              {totalCount > 0 && <span className="tabular-nums">{completedCount}/{totalCount} steps</span>}
+                              {task.scheduleType && task.scheduleType !== 'once' && (
+                                <span className="inline-flex items-center gap-1">
+                                  <Clock className="w-3.5 h-3.5" />
+                                  {task.scheduleType} · {task.timezone}
+                                  {task.nextRunAtMs ? ` · Next ${formatTime(task.nextRunAtMs, task.timezone)}` : ''}
+                                </span>
+                              )}
+                              <span>Runs: {task.runCount}</span>
+                              {task.errorMessage && <span className="text-red-600 dark:text-red-400">{task.errorMessage}</span>}
+                            </div>
+                          </div>
+
+                          {expanded && (
+                            <div className="border-t border-[var(--clavion-border)] bg-[var(--clavion-bg)] p-5 space-y-5">
+                              {task.planSteps.length > 0 && (
+                                <div className="space-y-2">
+                                  <h4 className="text-[12px] font-semibold uppercase tracking-wide text-[var(--clavion-ink-muted)]">Execution Plan</h4>
+                                  <ol className="space-y-2">
+                                    {task.planSteps.map((step) => (
+                                      <li key={step.index} className="flex items-start justify-between gap-3 text-[13px] rounded-xl px-3.5 py-2.5 bg-[var(--clavion-surface)]/50 border border-[var(--clavion-border)]">
+                                        <div className="min-w-0">
+                                          <div className="font-medium">{step.index + 1}. {step.title}</div>
+                                          <div className="text-[12px] text-[var(--clavion-ink-muted)]">{LEVEL_LABELS[step.permissionLevel]} · {step.toolId}</div>
+                                          {step.error && <div className="text-[12px] text-red-600 dark:text-red-400 mt-0.5">{step.error}</div>}
+                                        </div>
+                                        <span className="text-[12px] capitalize text-[var(--clavion-ink-muted)] shrink-0">{step.status.replace('_', ' ')}</span>
+                                      </li>
+                                    ))}
+                                  </ol>
+                                </div>
+                              )}
+                              {task.resultMarkdown && (
+                                <div className="space-y-2">
+                                  <h4 className="text-[12px] font-semibold uppercase tracking-wide text-[var(--clavion-ink-muted)]">Deliverable</h4>
+                                  <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)]/40 p-4 text-[13.5px]">
+                                    <MarkdownRenderer content={task.resultMarkdown} />
+                                  </div>
+                                </div>
+                              )}
+                              <div className="space-y-2">
+                                <h4 className="text-[12px] font-semibold uppercase tracking-wide text-[var(--clavion-ink-muted)]">Activity Timeline</h4>
+                                {logs.length === 0 ? (
+                                  <p className="text-[12.5px] text-[var(--clavion-ink-muted)]">No activity recorded yet.</p>
+                                ) : (
+                                  <ul className="space-y-2">
+                                    {logs.map((entry) => (
+                                      <li key={entry.id} className="text-[12.5px] flex items-start justify-between gap-3 py-1.5 border-b border-[var(--clavion-border)]/60 last:border-b-0">
+                                        <div className="min-w-0"><span className="font-medium">{entry.title}</span><span className="text-[var(--clavion-ink-muted)]"> — {entry.detail}</span></div>
+                                        <span className="text-[11px] text-[var(--clavion-ink-subtle)] shrink-0 tabular-nums">{formatTime(entry.createdAtMs)}</span>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
                               </div>
                             </div>
                           )}
                         </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* APPROVALS TAB */}
+            {tab === 'approvals' && dashboard && (
+              <div className="space-y-5">
+                <p className="text-[13.5px] text-[var(--clavion-ink-muted)] leading-relaxed">
+                  Every sensitive external write pauses here with exact parameters bound to a SHA-256 hash and expiration window. Level 3 restricted actions are blocked from autonomous execution.
+                </p>
+                {pendingApprovals.length === 0 && dashboard.approvals.length === 0 && (
+                  <div className="rounded-2xl border border-dashed border-[var(--clavion-border)] py-14 text-center text-[13.5px] text-[var(--clavion-ink-muted)]">
+                    No pending approvals right now.
+                  </div>
+                )}
+                {dashboard.approvals.map((appr) => {
+                  const isRestricted = appr.riskLevel === 'level_3_restricted';
+                  return (
+                    <div key={appr.id} className="rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)]/40 p-5 space-y-3">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <h3 className="text-[14.5px] font-semibold">{appr.actionSummary}</h3>
+                          <p className="text-[12.5px] text-[var(--clavion-ink-muted)] mt-0.5">
+                            {appr.targetApp} · {LEVEL_LABELS[appr.riskLevel]} · Status: {appr.status}
+                          </p>
+                        </div>
+                        <span className="text-[11.5px] text-[var(--clavion-ink-subtle)] font-mono">#{appr.paramsHash.slice(0, 12)}</span>
+                      </div>
+                      <p className="text-[13.5px]">{appr.reason}</p>
+                      <p className="text-[12.5px] text-[var(--clavion-ink-muted)]">
+                        Consequence: {appr.consequence} · Expires {formatTime(appr.expiresAtMs)}
+                      </p>
+                      <pre className="rounded-xl bg-[var(--clavion-bg)] border border-[var(--clavion-border)] p-3.5 text-[12px] overflow-x-auto">
+                        {JSON.stringify(appr.params, null, 2)}
+                      </pre>
+                      {appr.status === 'pending' && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <button type="button" disabled={isRestricted || busyId !== null} onClick={() => void handleApprovalDecision(appr.id, 'approve', appr.paramsHash)} className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-[var(--clavion-accent)] text-[var(--clavion-accent-contrast)] text-[13px] font-medium cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed">
+                            <Check className="w-4 h-4" />
+                            <span>{isRestricted ? 'Blocked (Level 3)' : 'Approve action'}</span>
+                          </button>
+                          <button type="button" disabled={busyId !== null} onClick={() => void handleApprovalDecision(appr.id, 'reject')} className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] text-[13px] font-medium hover:bg-[var(--clavion-surface-hover)] cursor-pointer">
+                            <X className="w-4 h-4" />
+                            <span>Reject &amp; pause</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* TOOLS & SKILLS TAB — searchable real directory usable signed in or out */}
+            {tab === 'tools' && (
+              <div className="space-y-12">
+                {/* Searchable 500 Master Skills */}
+                <div className="space-y-5">
+                  <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+                    <div>
+                      <h3 className="text-[18px] font-semibold tracking-tight">
+                        Master Skills Directory
+                      </h3>
+                      <p className="text-[13.5px] text-[var(--clavion-ink-muted)] mt-1 tabular-nums">
+                        {MASTER_SKILL_STATS.totalSkills} specialist playbooks across {MASTER_SKILL_STATS.totalDomains} domains. Select any skill to load it into chat.
+                      </p>
+                    </div>
+                    <span className="text-[12.5px] text-[var(--clavion-ink-subtle)] tabular-nums shrink-0">
+                      Showing {Math.min(filteredSkills.length, 40)} of {filteredSkills.length}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <div className="relative flex-1">
+                      <Search className="w-4 h-4 text-[var(--clavion-ink-subtle)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={skillQuery}
+                        onChange={(e) => setSkillQuery(e.target.value)}
+                        placeholder="Search skills (e.g. SaaS, SQL, security, SEO, finance)…"
+                        className="w-full h-10 pl-10 pr-3 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] text-[13.5px] focus:outline-none focus:border-[var(--clavion-ink)]/40"
+                      />
+                    </div>
+                    <select
+                      aria-label="Filter skills by domain"
+                      value={skillDomain}
+                      onChange={(e) => setSkillDomain(e.target.value)}
+                      className="h-10 px-3 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-bg)] text-[13px] text-[var(--clavion-ink)] sm:w-[220px] focus:outline-none focus:border-[var(--clavion-ink)]/40"
+                    >
+                      <option value="all">All domains ({MASTER_SKILL_STATS.totalDomains})</option>
+                      {MASTER_SKILL_DOMAINS.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.shortLabel} (25)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {filteredSkills.length === 0 ? (
+                    <div className="py-12 text-center text-[13.5px] text-[var(--clavion-ink-muted)] border-y border-[var(--clavion-border)]">
+                      No skills matched &ldquo;{skillQuery}&rdquo;.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-[var(--clavion-border)] border-y border-[var(--clavion-border)]">
+                      {filteredSkills.slice(0, 40).map((skill) => (
+                        <button
+                          key={skill.id}
+                          type="button"
+                          onClick={() => {
+                            setChatInput(skill.promptTemplate);
+                            setTab('chat');
+                            requestAnimationFrame(() => textareaRef.current?.focus());
+                          }}
+                          className="group w-full flex items-center justify-between gap-4 py-3.5 px-2 text-left hover:bg-[var(--clavion-surface-hover)]/45 transition-colors cursor-pointer"
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex items-baseline gap-2 min-w-0">
+                              <span className="text-[14px] font-medium text-[var(--clavion-ink)] truncate">
+                                {skill.name}
+                              </span>
+                              <span className="text-[12px] text-[var(--clavion-ink-subtle)] shrink-0">
+                                {skill.domainTitle}
+                              </span>
+                            </div>
+                            <p className="text-[12.5px] text-[var(--clavion-ink-muted)] leading-snug line-clamp-1">
+                              {skill.summary}
+                            </p>
+                          </div>
+                          <span className="text-[12px] font-medium text-[var(--clavion-ink-subtle)] group-hover:text-[var(--clavion-ink)] shrink-0 whitespace-nowrap">
+                            Use skill
+                          </span>
+                        </button>
                       ))}
                     </div>
                   )}
                 </div>
-              )}
 
-              {/* SETTINGS TAB */}
-              {tab === 'settings' && dashboard && (
-                <form onSubmit={handleSaveConfig} className="space-y-4 max-w-2xl">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <label className="space-y-1 text-[12.5px] text-[var(--clavion-ink-muted)]">
-                      <span>Agent name</span>
-                      <input
-                        type="text"
-                        value={configDraft.agentName ?? dashboard.config.agentName}
-                        onChange={(e) => setConfigDraft((p) => ({ ...p, agentName: e.target.value }))}
-                        className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--clavion-surface)] border border-[var(--clavion-border)] text-[13.5px] text-[var(--clavion-ink)]"
-                      />
-                    </label>
-                    <label className="space-y-1 text-[12.5px] text-[var(--clavion-ink-muted)]">
-                      <span>Communication style</span>
-                      <select
-                        value={configDraft.communicationStyle ?? dashboard.config.communicationStyle}
-                        onChange={(e) =>
-                          setConfigDraft((p) => ({
-                            ...p,
-                            communicationStyle: e.target.value as AgentConfigRecord['communicationStyle'],
-                          }))
-                        }
-                        className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--clavion-surface)] border border-[var(--clavion-border)] text-[13.5px] text-[var(--clavion-ink)]"
-                      >
-                        <option value="concise">Concise</option>
-                        <option value="balanced">Balanced</option>
-                        <option value="detailed">Detailed</option>
-                        <option value="executive">Executive</option>
-                      </select>
-                    </label>
-                    <label className="space-y-1 text-[12.5px] text-[var(--clavion-ink-muted)]">
-                      <span>Preferred language</span>
-                      <input
-                        type="text"
-                        value={configDraft.preferredLanguage ?? dashboard.config.preferredLanguage}
-                        onChange={(e) =>
-                          setConfigDraft((p) => ({ ...p, preferredLanguage: e.target.value }))
-                        }
-                        className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--clavion-surface)] border border-[var(--clavion-border)] text-[13.5px] text-[var(--clavion-ink)]"
-                      />
-                    </label>
-                    <label className="space-y-1 text-[12.5px] text-[var(--clavion-ink-muted)]">
-                      <span>Default timezone</span>
-                      <input
-                        type="text"
-                        value={configDraft.timezone ?? dashboard.config.timezone}
-                        onChange={(e) => setConfigDraft((p) => ({ ...p, timezone: e.target.value }))}
-                        className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--clavion-surface)] border border-[var(--clavion-border)] text-[13.5px] text-[var(--clavion-ink)]"
-                      />
-                    </label>
-                    <label className="space-y-1 text-[12.5px] text-[var(--clavion-ink-muted)]">
-                      <span>Notifications</span>
-                      <select
-                        value={configDraft.notificationMode ?? dashboard.config.notificationMode}
-                        onChange={(e) =>
-                          setConfigDraft((p) => ({
-                            ...p,
-                            notificationMode: e.target.value as AgentNotificationMode,
-                          }))
-                        }
-                        className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--clavion-surface)] border border-[var(--clavion-border)] text-[13.5px] text-[var(--clavion-ink)]"
-                      >
-                        <option value="immediate">Immediate</option>
-                        <option value="important_only">Important only (approvals &amp; failures)</option>
-                        <option value="digest">Digest</option>
-                        <option value="disabled">Disabled</option>
-                      </select>
-                    </label>
-                    <label className="space-y-1 text-[12.5px] text-[var(--clavion-ink-muted)]">
-                      <span>Max steps per task (2–10)</span>
-                      <input
-                        type="number"
-                        min={2}
-                        max={10}
-                        value={configDraft.maxStepsPerTask ?? dashboard.config.maxStepsPerTask}
-                        onChange={(e) =>
-                          setConfigDraft((p) => ({
-                            ...p,
-                            maxStepsPerTask: Number(e.target.value) || 6,
-                          }))
-                        }
-                        className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--clavion-surface)] border border-[var(--clavion-border)] text-[13.5px] text-[var(--clavion-ink)]"
-                      />
-                    </label>
+                {/* Live Agent Tools Table */}
+                <div className="space-y-4">
+                  <div>
+                    <h3 className="text-[18px] font-semibold tracking-tight">
+                      Execution Tools
+                    </h3>
+                    <p className="text-[13.5px] text-[var(--clavion-ink-muted)] mt-1">
+                      Server-side tools available inside Chat and background tasks, with explicit permission boundaries.
+                    </p>
                   </div>
 
-                  <div className="space-y-2">
-                    <div className="text-[12.5px] text-[var(--clavion-ink-muted)]">Enabled automatic tools</div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {dashboard.tools
-                        .filter((t) => t.permissionLevel === 'level_1_auto')
-                        .map((tool) => {
-                          const enabledList =
-                            configDraft.enabledToolIds ?? dashboard.config.enabledToolIds;
-                          const checked = enabledList.includes(tool.id);
-                          return (
-                            <label
-                              key={tool.id}
-                              className="flex items-center gap-2.5 px-3 min-h-[42px] rounded-xl bg-[var(--clavion-surface)] border border-[var(--clavion-border)] text-[13px] cursor-pointer"
-                            >
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={(e) => {
-                                  const next = e.target.checked
-                                    ? Array.from(new Set([...enabledList, tool.id]))
-                                    : enabledList.filter((id) => id !== tool.id);
-                                  setConfigDraft((p) => ({ ...p, enabledToolIds: next }));
-                                }}
-                                className="accent-[var(--clavion-accent)]"
-                              />
-                              <span>{tool.name}</span>
-                            </label>
-                          );
-                        })}
-                    </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={savingConfig}
-                    className="inline-flex items-center gap-2 min-h-[44px] px-5 rounded-xl bg-[var(--clavion-accent)] text-[var(--clavion-accent-contrast)] text-[13.5px] font-medium cursor-pointer disabled:opacity-60"
-                  >
-                    {savingConfig && <Loader2 className="w-4 h-4 animate-spin" />}
-                    <span>Save preferences</span>
-                  </button>
-                </form>
-              )}
-
-              {/* ALERTS TAB */}
-              {tab === 'alerts' && dashboard && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[13px] text-[var(--clavion-ink-muted)]">
-                      {dashboard.summary.unreadNotifications} unread alert(s)
-                    </span>
-                    {dashboard.summary.unreadNotifications > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => void handleReadNotification()}
-                        className="text-[12.5px] font-medium text-[var(--clavion-accent-ink)] hover:underline cursor-pointer"
-                      >
-                        Mark all read
-                      </button>
-                    )}
-                  </div>
-
-                  {dashboard.notifications.length === 0 ? (
-                    <div className="rounded-2xl border border-dashed border-[var(--clavion-border)] py-10 text-center text-[13.5px] text-[var(--clavion-ink-muted)]">
-                      No agent notifications yet.
-                    </div>
-                  ) : (
-                    dashboard.notifications.map((n) => (
-                      <div
-                        key={n.id}
-                        className={`rounded-xl border border-[var(--clavion-border)] p-3.5 flex items-start justify-between gap-3 ${
-                          n.read ? 'bg-[var(--clavion-bg)] opacity-75' : 'bg-[var(--clavion-surface)]'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <div className="text-[13.5px] font-medium">{n.title}</div>
-                          <div className="text-[12.5px] text-[var(--clavion-ink-muted)] mt-0.5">{n.body}</div>
-                          <div className="text-[11px] text-[var(--clavion-ink-subtle)] mt-1">
-                            {formatTime(n.createdAtMs)}
-                          </div>
-                        </div>
-                        {!n.read && (
-                          <button
-                            type="button"
-                            onClick={() => void handleReadNotification(n.id)}
-                            className="text-[12px] text-[var(--clavion-accent-ink)] hover:underline shrink-0 cursor-pointer"
+                  <div className="divide-y divide-[var(--clavion-border)] border-y border-[var(--clavion-border)]">
+                    {dashboard?.tools
+                      ? dashboard.tools.map((tool) => (
+                          <div
+                            key={tool.id}
+                            className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 py-3.5"
                           >
-                            Read
-                          </button>
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="text-[14px] font-medium text-[var(--clavion-ink)]">
+                                {tool.name}
+                              </div>
+                              <p className="text-[12.5px] text-[var(--clavion-ink-muted)]">
+                                {tool.description}
+                              </p>
+                            </div>
+                            <div className="text-[12px] text-[var(--clavion-ink-subtle)] shrink-0 tabular-nums whitespace-nowrap">
+                              {tool.availability === 'available'
+                                ? 'Auto'
+                                : tool.availability === 'requires_oauth'
+                                  ? 'Approval + OAuth'
+                                  : 'Restricted'}
+                              {tool.timeoutMs > 0 ? ` · ${Math.round(tool.timeoutMs / 1000)}s` : ''}
+                            </div>
+                          </div>
+                        ))
+                      : PUBLIC_TOOL_SUMMARY.map((t) => (
+                          <div
+                            key={t.name}
+                            className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 py-3.5"
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="text-[14px] font-medium text-[var(--clavion-ink)]">
+                                {t.name}
+                              </div>
+                              <p className="text-[12.5px] text-[var(--clavion-ink-muted)]">
+                                {t.detail}
+                              </p>
+                            </div>
+                            <div className="text-[12px] text-[var(--clavion-ink-subtle)] shrink-0 whitespace-nowrap">
+                              {t.access}
+                            </div>
+                          </div>
+                        ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* MEMORY TAB */}
+            {tab === 'memory' && dashboard && (
+              <div className="space-y-6">
+                <form onSubmit={handleAddMemory} className="flex flex-col sm:flex-row gap-2.5">
+                  <select value={newMemoryCat} onChange={(e) => setNewMemoryCat(e.target.value as AgentMemoryRecord['category'])} className="min-h-[42px] px-3 rounded-xl bg-[var(--clavion-surface)] border border-[var(--clavion-border)] text-[13px]">
+                    <option value="project">Project</option>
+                    <option value="preference">Preference</option>
+                    <option value="workflow">Workflow</option>
+                    <option value="decision">Decision</option>
+                  </select>
+                  <input type="text" value={newMemoryText} onChange={(e) => setNewMemoryText(e.target.value)} placeholder="Add a durable preference or project fact for your agent…" className="flex-1 min-h-[42px] px-3.5 rounded-xl bg-[var(--clavion-surface)] border border-[var(--clavion-border)] text-[13.5px]" />
+                  <button type="submit" disabled={busyId !== null || newMemoryText.trim().length < 3} className="min-h-[42px] px-5 rounded-xl bg-[var(--clavion-accent)] text-[var(--clavion-accent-contrast)] text-[13.5px] font-medium cursor-pointer disabled:opacity-50 shrink-0">Save</button>
+                </form>
+
+                {dashboard.memories.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-[var(--clavion-border)] py-14 text-center text-[13.5px] text-[var(--clavion-ink-muted)]">No agent memories stored yet.</div>
+                ) : (
+                  <div className="space-y-3">
+                    {dashboard.memories.map((mem) => (
+                      <div key={mem.id} className="rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)]/40 p-4">
+                        {editingMemoryId === mem.id ? (
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <input type="text" value={editingMemoryDraft} onChange={(e) => setEditingMemoryDraft(e.target.value)} className="flex-1 min-h-[38px] px-3 rounded-lg bg-[var(--clavion-bg)] border border-[var(--clavion-border)] text-[13px]" />
+                            <div className="flex gap-2">
+                              <button type="button" onClick={() => void handleUpdateMemory(mem.id, { content: editingMemoryDraft })} className="min-h-[38px] px-3 rounded-lg bg-[var(--clavion-accent)] text-[var(--clavion-accent-contrast)] text-[12.5px] cursor-pointer">Save</button>
+                              <button type="button" onClick={() => setEditingMemoryId(null)} className="min-h-[38px] px-3 rounded-lg border border-[var(--clavion-border)] text-[12.5px] cursor-pointer">Cancel</button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className={`text-[13.5px] ${mem.active ? '' : 'opacity-50 line-through'}`}>{mem.content}</div>
+                              <div className="text-[12px] text-[var(--clavion-ink-muted)] mt-0.5 capitalize">{mem.category} · {mem.active ? 'Active' : 'Disabled'}</div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button type="button" onClick={() => void handleUpdateMemory(mem.id, { active: !mem.active })} className="min-h-[34px] px-2.5 rounded-lg border border-[var(--clavion-border)] text-[12px] hover:bg-[var(--clavion-surface-hover)] cursor-pointer">{mem.active ? 'Disable' : 'Enable'}</button>
+                              <button type="button" onClick={() => { setEditingMemoryId(mem.id); setEditingMemoryDraft(mem.content); }} className="min-h-[34px] px-2.5 rounded-lg border border-[var(--clavion-border)] text-[12px] hover:bg-[var(--clavion-surface-hover)] cursor-pointer">Edit</button>
+                              <button type="button" onClick={() => void handleDeleteMemory(mem.id)} aria-label="Delete memory" className="min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center text-[var(--clavion-ink-muted)] hover:text-red-500 hover:bg-[var(--clavion-surface-hover)] cursor-pointer"><Trash2 className="w-4 h-4" /></button>
+                            </div>
+                          </div>
                         )}
                       </div>
-                    ))
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* SETTINGS TAB */}
+            {tab === 'settings' && dashboard && (
+              <form onSubmit={handleSaveConfig} className="space-y-6 max-w-2xl">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <label className="space-y-1 text-[12.5px] text-[var(--clavion-ink-muted)]">
+                    <span>Agent name</span>
+                    <input type="text" value={configDraft.agentName ?? dashboard.config.agentName} onChange={(e) => setConfigDraft((p) => ({ ...p, agentName: e.target.value }))} className="w-full min-h-[42px] px-3.5 rounded-xl bg-[var(--clavion-surface)]/50 border border-[var(--clavion-border)] text-[13.5px] text-[var(--clavion-ink)]" />
+                  </label>
+                  <label className="space-y-1 text-[12.5px] text-[var(--clavion-ink-muted)]">
+                    <span>Communication style</span>
+                    <select value={configDraft.communicationStyle ?? dashboard.config.communicationStyle} onChange={(e) => setConfigDraft((p) => ({ ...p, communicationStyle: e.target.value as AgentConfigRecord['communicationStyle'] }))} className="w-full min-h-[42px] px-3.5 rounded-xl bg-[var(--clavion-surface)]/50 border border-[var(--clavion-border)] text-[13.5px] text-[var(--clavion-ink)]">
+                      <option value="concise">Concise</option>
+                      <option value="balanced">Balanced</option>
+                      <option value="detailed">Detailed</option>
+                      <option value="executive">Executive</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-[12.5px] text-[var(--clavion-ink-muted)]">
+                    <span>Preferred language</span>
+                    <input type="text" value={configDraft.preferredLanguage ?? dashboard.config.preferredLanguage} onChange={(e) => setConfigDraft((p) => ({ ...p, preferredLanguage: e.target.value }))} className="w-full min-h-[42px] px-3.5 rounded-xl bg-[var(--clavion-surface)]/50 border border-[var(--clavion-border)] text-[13.5px] text-[var(--clavion-ink)]" />
+                  </label>
+                  <label className="space-y-1 text-[12.5px] text-[var(--clavion-ink-muted)]">
+                    <span>Default timezone</span>
+                    <input type="text" value={configDraft.timezone ?? dashboard.config.timezone} onChange={(e) => setConfigDraft((p) => ({ ...p, timezone: e.target.value }))} className="w-full min-h-[42px] px-3.5 rounded-xl bg-[var(--clavion-surface)]/50 border border-[var(--clavion-border)] text-[13.5px] text-[var(--clavion-ink)]" />
+                  </label>
+                  <label className="space-y-1 text-[12.5px] text-[var(--clavion-ink-muted)]">
+                    <span>Notifications</span>
+                    <select value={configDraft.notificationMode ?? dashboard.config.notificationMode} onChange={(e) => setConfigDraft((p) => ({ ...p, notificationMode: e.target.value as AgentNotificationMode }))} className="w-full min-h-[42px] px-3.5 rounded-xl bg-[var(--clavion-surface)]/50 border border-[var(--clavion-border)] text-[13.5px] text-[var(--clavion-ink)]">
+                      <option value="immediate">Immediate</option>
+                      <option value="important_only">Important only (approvals &amp; failures)</option>
+                      <option value="digest">Digest</option>
+                      <option value="disabled">Disabled</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-[12.5px] text-[var(--clavion-ink-muted)]">
+                    <span>Max steps per task (2–10)</span>
+                    <input type="number" min={2} max={10} value={configDraft.maxStepsPerTask ?? dashboard.config.maxStepsPerTask} onChange={(e) => setConfigDraft((p) => ({ ...p, maxStepsPerTask: Number(e.target.value) || 6 }))} className="w-full min-h-[42px] px-3.5 rounded-xl bg-[var(--clavion-surface)]/50 border border-[var(--clavion-border)] text-[13.5px] text-[var(--clavion-ink)]" />
+                  </label>
+                </div>
+
+                <div className="space-y-2.5">
+                  <div className="text-[12.5px] text-[var(--clavion-ink-muted)]">Enabled automatic tools</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {dashboard.tools.filter((t) => t.permissionLevel === 'level_1_auto').map((tool) => {
+                      const enabledList = configDraft.enabledToolIds ?? dashboard.config.enabledToolIds;
+                      const checked = enabledList.includes(tool.id);
+                      return (
+                        <label key={tool.id} className="flex items-center gap-2.5 px-3.5 min-h-[42px] rounded-xl bg-[var(--clavion-surface)]/40 border border-[var(--clavion-border)] text-[13px] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              const next = e.target.checked ? Array.from(new Set([...enabledList, tool.id])) : enabledList.filter((id) => id !== tool.id);
+                              setConfigDraft((p) => ({ ...p, enabledToolIds: next }));
+                            }}
+                            className="accent-[var(--clavion-accent)]"
+                          />
+                          <span className="truncate">{tool.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <button type="submit" disabled={savingConfig} className="inline-flex items-center gap-2 min-h-[44px] px-5 rounded-xl bg-[var(--clavion-accent)] text-[var(--clavion-accent-contrast)] text-[13.5px] font-medium cursor-pointer disabled:opacity-60">
+                  {savingConfig && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>Save preferences</span>
+                </button>
+              </form>
+            )}
+
+            {/* ALERTS TAB */}
+            {tab === 'alerts' && dashboard && (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-[13px] text-[var(--clavion-ink-muted)]">{dashboard.summary.unreadNotifications} unread alert(s)</span>
+                  {dashboard.summary.unreadNotifications > 0 && (
+                    <button type="button" onClick={() => void handleReadNotification()} className="text-[12.5px] font-medium text-[var(--clavion-accent-ink)] hover:underline cursor-pointer">Mark all read</button>
                   )}
                 </div>
-              )}
-            </div>
-          </>
-        )}
-      </div>
+                {dashboard.notifications.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-[var(--clavion-border)] py-14 text-center text-[13.5px] text-[var(--clavion-ink-muted)]">No agent notifications yet.</div>
+                ) : (
+                  dashboard.notifications.map((n) => (
+                    <div key={n.id} className={`rounded-2xl border border-[var(--clavion-border)] p-4 flex items-start justify-between gap-3 ${n.read ? 'bg-[var(--clavion-bg)] opacity-75' : 'bg-[var(--clavion-surface)]/50'}`}>
+                      <div className="min-w-0">
+                        <div className="text-[13.5px] font-medium">{n.title}</div>
+                        <div className="text-[12.5px] text-[var(--clavion-ink-muted)] mt-0.5">{n.body}</div>
+                        <div className="text-[11px] text-[var(--clavion-ink-subtle)] mt-1">{formatTime(n.createdAtMs)}</div>
+                      </div>
+                      {!n.read && (
+                        <button type="button" onClick={() => void handleReadNotification(n.id)} className="text-[12px] text-[var(--clavion-accent-ink)] hover:underline shrink-0 cursor-pointer">Read</button>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </section>
   );
 }
