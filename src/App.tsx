@@ -658,8 +658,8 @@ export default function App() {
   // Load/save per-user local resilience cache so logged-in answers never vanish even if Firestore lags/offline
   useEffect(() => {
     if (!user) {
-      setPendingCloudConvs([]);
-      setPendingCloudMessages({});
+      setPendingCloudConvs((prev) => (prev.length === 0 ? prev : []));
+      setPendingCloudMessages((prev) => (Object.keys(prev).length === 0 ? prev : {}));
       return;
     }
     const cachedConvs = readJsonStorage<ConversationRecord[]>(

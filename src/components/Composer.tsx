@@ -841,10 +841,10 @@ export function Composer({
   useEffect(() => {
     if (externalDropFiles && externalDropFiles.id !== lastDropIdRef.current) {
       lastDropIdRef.current = externalDropFiles.id;
-      void processFiles(externalDropFiles.files);
+      void processFilesRef.current(externalDropFiles.files);
       textareaRef.current?.focus();
     }
-  });
+  }, [externalDropFiles]);
 
   const persistentModeState: PersistedModeSnapshot = useMemo(() => {
     if (

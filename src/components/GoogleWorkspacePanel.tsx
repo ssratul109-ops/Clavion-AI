@@ -14,7 +14,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   createCalendarEvent,
   createGmailDraft,
@@ -206,13 +206,21 @@ export function GoogleWorkspacePanel({
     }
   }, []);
 
+  const fetchedTabsRef = useRef<Record<string, boolean>>({});
+  useEffect(() => {
+    fetchedTabsRef.current = {};
+  }, [token]);
+
   useEffect(() => {
     if (!token) return;
-    if (tab === 'drive' && driveFiles.length === 0 && !driveLoading) {
+    if (tab === 'drive' && !fetchedTabsRef.current.drive && driveFiles.length === 0 && !driveLoading) {
+      fetchedTabsRef.current.drive = true;
       void loadDrive(token, driveQuery);
-    } else if (tab === 'gmail' && gmailMessages.length === 0 && !gmailLoading) {
+    } else if (tab === 'gmail' && !fetchedTabsRef.current.gmail && gmailMessages.length === 0 && !gmailLoading) {
+      fetchedTabsRef.current.gmail = true;
       void loadGmail(token, gmailQuery);
-    } else if (tab === 'calendar' && calendarEvents.length === 0 && !calendarLoading) {
+    } else if (tab === 'calendar' && !fetchedTabsRef.current.calendar && calendarEvents.length === 0 && !calendarLoading) {
+      fetchedTabsRef.current.calendar = true;
       void loadCalendar(token);
     }
   }, [token, tab]);

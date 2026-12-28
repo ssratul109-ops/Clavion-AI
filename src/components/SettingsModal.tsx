@@ -22,7 +22,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import type {
   ClavionEngineId,
@@ -298,64 +298,69 @@ export function SettingsModal({
 
   const monthGroups = useMemo(() => getEventsByMonth(), []);
 
-  useEffect(() => {
-    if (open) {
-      setActiveTab(initialTab);
-      setDraftTheme(theme);
-      setDraftTextSize(textSize);
-      setDraftMode(defaultMode);
-      setDraftModel(preferredModel);
-      setDraftThinking(thinkingEffort);
-      setDraftStyle(responseStyle);
-      setDraftSearchFocus(searchFocus);
-      setDraftDisplayName(displayName || user?.displayName || '');
-      setDraftInstructions(customInstructions);
-      setDraftMemoryEnabled(memoryEnabled);
-      setDraftVoice(voiceName);
-      setDraftSeasonalEnabled(seasonalEnabled);
-      setDraftSeasonalThemeId(seasonalThemeId);
-      setDraftPersonalization(loadPersonalization());
-      setDraftNotifPrefs(loadNotificationPrefs());
-      setBrowserPermission(getBrowserNotificationPermission());
-      const activeEv = seasonalThemeId
-        ? SEASONAL_EVENTS.find((ev) => ev.id === seasonalThemeId)
-        : autoSeasonalEvent;
-      setSelectedMonth(activeEv?.month || autoSeasonalEvent.month || 12);
-      setSaveError(null);
+  const wasOpenRef = useRef(false);
+  const autoSeasonalMonth = autoSeasonalEvent.month || 12;
 
-      let active = true;
-      void fetchVoiceCatalogCached().then((catalog) => {
-        if (!active || !catalog) return;
-        setVoices(catalog.voices);
-        setDraftVoice((current) => {
-          const matched = catalog.voices.find(
-            (v) => v.id.toLowerCase() === current.toLowerCase(),
-          );
-          return matched ? matched.id : current;
-        });
+  useEffect(() => {
+    const justOpened = open && !wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!open || !justOpened) return;
+
+    setActiveTab(initialTab);
+    setDraftTheme(theme);
+    setDraftTextSize(textSize);
+    setDraftMode(defaultMode);
+    setDraftModel(preferredModel);
+    setDraftThinking(thinkingEffort);
+    setDraftStyle(responseStyle);
+    setDraftSearchFocus(searchFocus);
+    setDraftDisplayName(displayName || user?.displayName || '');
+    setDraftInstructions(customInstructions);
+    setDraftMemoryEnabled(memoryEnabled);
+    setDraftVoice(voiceName);
+    setDraftSeasonalEnabled(seasonalEnabled);
+    setDraftSeasonalThemeId(seasonalThemeId);
+    setDraftPersonalization(loadPersonalization());
+    setDraftNotifPrefs(loadNotificationPrefs());
+    setBrowserPermission(getBrowserNotificationPermission());
+    const activeEv = seasonalThemeId
+      ? SEASONAL_EVENTS.find((ev) => ev.id === seasonalThemeId)
+      : undefined;
+    setSelectedMonth(activeEv?.month || autoSeasonalMonth);
+    setSaveError(null);
+
+    let active = true;
+    void fetchVoiceCatalogCached().then((catalog) => {
+      if (!active || !catalog) return;
+      setVoices(catalog.voices);
+      setDraftVoice((current) => {
+        const matched = catalog.voices.find(
+          (v) => v.id.toLowerCase() === current.toLowerCase(),
+        );
+        return matched ? matched.id : current;
+      });
+    });
+
+    setQuotaLoading(true);
+    setQuotaError(null);
+    void authFetch('/api/session/quota')
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return (await res.json()) as QuotaStatusSnapshot;
+      })
+      .then((data) => {
+        if (active) setQuotaStatus(data);
+      })
+      .catch(() => {
+        if (active) setQuotaError('Unable to reach server quota status right now.');
+      })
+      .finally(() => {
+        if (active) setQuotaLoading(false);
       });
 
-      setQuotaLoading(true);
-      setQuotaError(null);
-      void authFetch('/api/session/quota')
-        .then(async (res) => {
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          return (await res.json()) as QuotaStatusSnapshot;
-        })
-        .then((data) => {
-          if (active) setQuotaStatus(data);
-        })
-        .catch(() => {
-          if (active) setQuotaError('Unable to reach server quota status right now.');
-        })
-        .finally(() => {
-          if (active) setQuotaLoading(false);
-        });
-
-      return () => {
-        active = false;
-      };
-    }
+    return () => {
+      active = false;
+    };
   }, [
     open,
     initialTab,
@@ -373,7 +378,7 @@ export function SettingsModal({
     voiceName,
     seasonalEnabled,
     seasonalThemeId,
-    autoSeasonalEvent,
+    autoSeasonalMonth,
   ]);
 
   useEffect(() => {

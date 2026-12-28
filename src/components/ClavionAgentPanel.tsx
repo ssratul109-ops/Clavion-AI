@@ -291,16 +291,23 @@ export function ClavionAgentPanel({
     }
   }, [open, tab]);
 
+  const expandedTaskIdRef = useRef<string | null>(null);
+  expandedTaskIdRef.current = expandedTaskId;
+
   useEffect(() => {
     if (!open || !user) return;
-    setConfigDraft({});
+    setConfigDraft((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+  }, [open, user?.uid]);
+
+  useEffect(() => {
+    if (!open || !user) return;
     void loadDashboard(false);
     const timer = window.setInterval(() => {
       void loadDashboard(true);
-      if (expandedTaskId) void loadTaskLogs(expandedTaskId);
+      if (expandedTaskIdRef.current) void loadTaskLogs(expandedTaskIdRef.current);
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [open, user, loadDashboard, expandedTaskId, loadTaskLogs]);
+  }, [open, user, loadDashboard, loadTaskLogs]);
 
   useEffect(() => {
     if (tab === 'chat' && messages.length > 0) {

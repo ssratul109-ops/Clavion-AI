@@ -337,6 +337,179 @@ interface RippleRing {
   lineWidth: number;
 }
 
+interface SnowballGrain {
+  a: number;
+  d: number;
+  s: number;
+  alpha: number;
+}
+
+interface Snowball {
+  id: number;
+  x: number;
+  y: number;
+  r: number;
+  vx: number;
+  vy: number;
+  rot: number;
+  vrot: number;
+  held: boolean;
+  resting: boolean;
+  dusting: number;
+  seed: number;
+  lastRollX: number;
+  lastRollY: number;
+  grains: SnowballGrain[];
+}
+
+interface SnowSplat {
+  x: number;
+  y: number;
+  r: number;
+  alpha: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  isCrystal?: boolean;
+}
+
+function makeSnowballGrains(seed: number, count = 12): SnowballGrain[] {
+  const out: SnowballGrain[] = [];
+  let s = (seed * 9301 + 49297) % 233280;
+  const rnd = () => {
+    s = (s * 9301 + 49297) % 233280;
+    return s / 233280;
+  };
+  for (let i = 0; i < count; i++) {
+    out.push({
+      a: rnd() * Math.PI * 2,
+      d: 0.18 + Math.sqrt(rnd()) * 0.68,
+      s: 0.055 + rnd() * 0.075,
+      alpha: 0.18 + rnd() * 0.28,
+    });
+  }
+  return out;
+}
+
+function createSnowSprites(isDark: boolean): {
+  soft: HTMLCanvasElement;
+  bokeh: HTMLCanvasElement;
+  crystal: HTMLCanvasElement;
+  puff: HTMLCanvasElement;
+} {
+  const make = (size: number, draw: (c: CanvasRenderingContext2D, s: number) => void) => {
+    const off = document.createElement('canvas');
+    off.width = size;
+    off.height = size;
+    const octx = off.getContext('2d');
+    if (octx) draw(octx, size);
+    return off;
+  };
+
+  // Soft matte falling snowflake (crisp center + natural fluffy falloff)
+  const soft = make(48, (c, s) => {
+    const mid = s / 2;
+    const g = c.createRadialGradient(mid, mid, 0, mid, mid, mid);
+    if (isDark) {
+      g.addColorStop(0, 'rgba(255,255,255,1)');
+      g.addColorStop(0.32, 'rgba(241,245,249,0.9)');
+      g.addColorStop(0.68, 'rgba(226,232,240,0.28)');
+      g.addColorStop(1, 'rgba(226,232,240,0)');
+    } else {
+      // Airy winter daylight snowflake — crisp pale frost core with gentle glacial slate falloff
+      g.addColorStop(0, 'rgba(255,255,255,1)');
+      g.addColorStop(0.26, 'rgba(226,232,240,0.92)');
+      g.addColorStop(0.58, 'rgba(182,196,214,0.52)');
+      g.addColorStop(1, 'rgba(148,163,184,0)');
+    }
+    c.fillStyle = g;
+    c.beginPath();
+    c.arc(mid, mid, mid, 0, Math.PI * 2);
+    c.fill();
+  });
+
+  // Large out-of-focus foreground bokeh flake
+  const bokeh = make(64, (c, s) => {
+    const mid = s / 2;
+    const g = c.createRadialGradient(mid, mid, 0, mid, mid, mid);
+    if (isDark) {
+      g.addColorStop(0, 'rgba(255,255,255,0.68)');
+      g.addColorStop(0.45, 'rgba(226,232,240,0.34)');
+      g.addColorStop(0.78, 'rgba(203,213,225,0.09)');
+      g.addColorStop(1, 'rgba(203,213,225,0)');
+    } else {
+      g.addColorStop(0, 'rgba(226,232,240,0.8)');
+      g.addColorStop(0.45, 'rgba(148,163,184,0.34)');
+      g.addColorStop(0.78, 'rgba(148,163,184,0.09)');
+      g.addColorStop(1, 'rgba(148,163,184,0)');
+    }
+    c.fillStyle = g;
+    c.beginPath();
+    c.arc(mid, mid, mid, 0, Math.PI * 2);
+    c.fill();
+  });
+
+  // Delicate 6-point dendritic crystalline snowflake
+  const crystal = make(64, (c, s) => {
+    const mid = s / 2;
+    const armLen = s * 0.4;
+    c.save();
+    c.translate(mid, mid);
+    c.lineCap = 'round';
+    c.strokeStyle = isDark ? 'rgba(241,245,249,0.92)' : 'rgba(100,116,139,0.68)';
+    c.fillStyle = isDark ? 'rgba(255,255,255,0.95)' : 'rgba(148,163,184,0.62)';
+    for (let i = 0; i < 6; i++) {
+      c.save();
+      c.rotate((Math.PI / 3) * i);
+      c.lineWidth = 1.6;
+      c.beginPath();
+      c.moveTo(0, 0);
+      c.lineTo(0, -armLen);
+      c.stroke();
+
+      c.lineWidth = 1.15;
+      for (const frac of [0.42, 0.7]) {
+        const y = -armLen * frac;
+        const barb = armLen * (frac === 0.42 ? 0.34 : 0.23);
+        c.beginPath();
+        c.moveTo(0, y);
+        c.lineTo(-barb, y - barb * 0.78);
+        c.moveTo(0, y);
+        c.lineTo(barb, y - barb * 0.78);
+        c.stroke();
+      }
+      c.restore();
+    }
+    c.beginPath();
+    c.arc(0, 0, 2.3, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+  });
+
+  // Soft snow powder puff for snowball rolls & bursts
+  const puff = make(48, (c, s) => {
+    const mid = s / 2;
+    const g = c.createRadialGradient(mid, mid, 0, mid, mid, mid);
+    if (isDark) {
+      g.addColorStop(0, 'rgba(255,255,255,0.95)');
+      g.addColorStop(0.42, 'rgba(226,232,240,0.62)');
+      g.addColorStop(1, 'rgba(203,213,225,0)');
+    } else {
+      g.addColorStop(0, 'rgba(255,255,255,0.98)');
+      g.addColorStop(0.38, 'rgba(203,213,225,0.72)');
+      g.addColorStop(0.72, 'rgba(148,163,184,0.28)');
+      g.addColorStop(1, 'rgba(148,163,184,0)');
+    }
+    c.fillStyle = g;
+    c.beginPath();
+    c.arc(mid, mid, mid, 0, Math.PI * 2);
+    c.fill();
+  });
+
+  return { soft, bokeh, crystal, puff };
+}
+
 function drawMicroStar(ctx: CanvasRenderingContext2D, r: number) {
   ctx.beginPath();
   for (let i = 0; i < 8; i++) {
@@ -519,12 +692,235 @@ export function SeasonalCanvas({
     const isRising = effect === 'lanterns' || effect === 'diyas';
     const isCompact = width < 640;
 
-    // Tasteful, serene particle densities (matches Claude's calm atmospheric snowfall!)
+    const isSnow = effect === 'snowfall';
+    const snowSprites = isSnow ? createSnowSprites(isDark) : null;
+
+    // Ground snowbank heightmap (for authentic Claude-style deep bottom drift + snowball scooping!)
+    const groundBinW = 5;
+    let groundBins = new Float32Array(0);
+    let bgDriftBins = new Float32Array(0);
+    let maxGroundH = isCompact ? 34 : 52;
+    let nextBallId = 1;
+    const snowballs: Snowball[] = [];
+    const snowSplats: SnowSplat[] = [];
+    let heldBallId: number | null = null;
+    let pointerSamples: Array<{ x: number; y: number; t: number }> = [];
+    let activeCursorStyle = '';
+    const setGrabCursor = (mode: '' | 'grab' | 'grabbing') => {
+      if (activeCursorStyle === mode) return;
+      activeCursorStyle = mode;
+      document.body.style.cursor = mode;
+    };
+
+    const initGroundDrift = (preserveExisting = false) => {
+      maxGroundH = width < 640 ? 34 : 52;
+      const countBins = Math.max(8, Math.ceil(width / groundBinW) + 2);
+      const next = new Float32Array(countBins);
+      const nextBg = new Float32Array(countBins);
+      const baseH = width < 640 ? 11 : 17;
+      for (let i = 0; i < countBins; i++) {
+        const u = i / Math.max(1, countBins - 1);
+        const wave =
+          Math.sin(u * Math.PI * 2.1 + 0.4) * 3.4 +
+          Math.sin(u * Math.PI * 5.3 + 1.8) * 1.9 +
+          Math.cos(u * Math.PI * 9.7 + 0.9) * 0.9;
+        // Soft natural drifts slightly deeper toward the left & right corners
+        const edgeBank = Math.pow(Math.abs(u - 0.5) * 2, 2.2) * (width < 640 ? 6 : 11);
+        const seeded = Math.max(5.5, Math.min(maxGroundH * 0.72, baseH + wave + edgeBank));
+        if (preserveExisting && groundBins.length > 1) {
+          const oldIdx = Math.min(
+            groundBins.length - 1,
+            Math.max(0, Math.round((u * (groundBins.length - 1)))),
+          );
+          next[i] = Math.min(maxGroundH, groundBins[oldIdx]);
+        } else {
+          next[i] = seeded;
+        }
+        nextBg[i] =
+          seeded +
+          (width < 640 ? 4 : 7) +
+          Math.sin(u * Math.PI * 3.6 + 2.1) * 3.2 +
+          Math.cos(u * Math.PI * 7.2) * 1.4;
+      }
+      groundBins = next;
+      bgDriftBins = nextBg;
+    };
+
+    const getGroundHeightAt = (x: number): number => {
+      if (groundBins.length === 0) return 0;
+      const fx = Math.max(0, Math.min(groundBins.length - 1, x / groundBinW));
+      const i0 = Math.floor(fx);
+      const i1 = Math.min(groundBins.length - 1, i0 + 1);
+      const t = fx - i0;
+      return groundBins[i0] * (1 - t) + groundBins[i1] * t;
+    };
+
+    const depositOnGround = (x: number, amount: number, spreadPx = 14) => {
+      if (!isSnow || groundBins.length === 0) return;
+      const center = x / groundBinW;
+      const spreadBins = Math.max(1, Math.round(spreadPx / groundBinW));
+      const sigmaSq = Math.max(1, spreadBins * spreadBins * 0.42);
+      const start = Math.max(0, Math.floor(center - spreadBins));
+      const end = Math.min(groundBins.length - 1, Math.ceil(center + spreadBins));
+      for (let i = start; i <= end; i++) {
+        const d = i - center;
+        const w = Math.exp(-(d * d) / (2 * sigmaSq));
+        groundBins[i] = Math.min(maxGroundH, groundBins[i] + amount * w);
+      }
+    };
+
+    const carveGround = (x: number, radiusPx: number, depthPx: number): number => {
+      if (!isSnow || groundBins.length === 0) return 0;
+      const center = x / groundBinW;
+      const span = Math.max(1, Math.ceil(radiusPx / groundBinW));
+      const start = Math.max(0, Math.floor(center - span));
+      const end = Math.min(groundBins.length - 1, Math.ceil(center + span));
+      let taken = 0;
+      for (let i = start; i <= end; i++) {
+        const dNorm = (i - center) / Math.max(0.5, radiusPx / groundBinW);
+        if (Math.abs(dNorm) > 1) continue;
+        const profile = Math.sqrt(Math.max(0, 1 - dNorm * dNorm));
+        const want = depthPx * profile;
+        const floorMin = 2.0; // leave a thin frosty crust so ground stays snowy
+        const avail = Math.max(0, groundBins[i] - floorMin);
+        const remove = Math.min(avail, want);
+        groundBins[i] -= remove;
+        taken += remove;
+      }
+      return taken;
+    };
+
+    const relaxGroundSnow = () => {
+      const len = groundBins.length;
+      if (len < 3) return;
+      // Physical repose-angle slumping keeps drifts silky & rounded, never spiky
+      const maxSlope = 1.65;
+      for (let i = 0; i < len - 1; i++) {
+        const diff = groundBins[i] - groundBins[i + 1];
+        if (diff > maxSlope) {
+          const transfer = (diff - maxSlope) * 0.24;
+          groundBins[i] -= transfer;
+          groundBins[i + 1] = Math.min(maxGroundH, groundBins[i + 1] + transfer);
+        } else if (diff < -maxSlope) {
+          const transfer = (-diff - maxSlope) * 0.24;
+          groundBins[i] = Math.min(maxGroundH, groundBins[i] + transfer);
+          groundBins[i + 1] -= transfer;
+        }
+      }
+      // Subtle gentle evening wind smoothing so deep divots soften naturally
+      for (let i = 1; i < len - 1; i++) {
+        const avg = (groundBins[i - 1] + groundBins[i + 1]) * 0.5;
+        groundBins[i] += (avg - groundBins[i]) * 0.008;
+      }
+    };
+
+    const spawnSnowPowder = (
+      x: number,
+      y: number,
+      countPuffs: number,
+      speedScale = 1,
+      upwardBias = 1.4,
+      baseVx = 0,
+      baseVy = 0,
+    ) => {
+      if (!isSnow) return;
+      const cap = 260;
+      const room = Math.max(0, cap - snowSplats.length);
+      const n = Math.min(countPuffs, room);
+      for (let i = 0; i < n; i++) {
+        const angle = -Math.PI + Math.random() * Math.PI * 1.45;
+        const spd = (0.7 + Math.random() * 3.8) * speedScale;
+        const isCrystal = Math.random() < 0.28;
+        snowSplats.push({
+          x: x + (Math.random() - 0.5) * 8,
+          y: y + (Math.random() - 0.5) * 6,
+          r: isCrystal ? 1.1 + Math.random() * 1.8 : 3.2 + Math.random() * 6.8,
+          alpha: isCrystal ? 0.85 : 0.78,
+          vx: Math.cos(angle) * spd + baseVx * 0.22,
+          vy: Math.sin(angle) * spd - upwardBias + baseVy * 0.14,
+          life: 0,
+          maxLife: isCrystal ? 28 + Math.random() * 24 : 24 + Math.random() * 30,
+          isCrystal,
+        });
+      }
+    };
+
+    const splatSnowball = (ball: Snowball, impactX: number, impactY: number, onLedge?: SurfaceLedge) => {
+      const power = Math.min(2.2, 0.7 + ball.r / 18);
+      spawnSnowPowder(
+        impactX,
+        impactY,
+        Math.round(18 + ball.r * 1.1),
+        power,
+        2.0 + power * 0.8,
+        ball.vx * 0.4,
+        -Math.abs(ball.vy) * 0.2,
+      );
+      rings.push({
+        x: impactX,
+        y: impactY,
+        r: Math.max(4, ball.r * 0.45),
+        maxR: ball.r * 2.6 + 18,
+        alpha: isDark ? 0.34 : 0.28,
+        color: isDark ? '241,245,249' : '148,163,184',
+        lineWidth: 1.1,
+      });
+      if (onLedge) {
+        depositOnLedge(onLedge, impactX, Math.min(6.5, ball.r * 0.32));
+      } else {
+        depositOnGround(impactX, Math.min(11, ball.r * 0.48), Math.max(16, ball.r * 1.9));
+      }
+    };
+
+    if (isSnow) initGroundDrift(false);
+
+    // Re-wrap ResizeObserver so snowbank scales smoothly without resetting piled drifts
+    // or dumping off-screen particles into a dense band at the top edge
+    ro.disconnect();
+    let prevW = width;
+    let prevH = height;
+    let particlesInitialized = false;
+    const roSnowAware = new ResizeObserver(() => {
+      resize();
+      scanLedges();
+      if (isSnow) initGroundDrift(true);
+      if (particlesInitialized && prevW > 0 && prevH > 0) {
+        const sx = width / prevW;
+        const sy = height / prevH;
+        for (let i = 0; i < particles.length; i++) {
+          particles[i].x *= sx;
+          particles[i].y *= sy;
+        }
+        const compactNow = width < 640;
+        const targetCount =
+          effect === 'snowfall'
+            ? compactNow
+              ? 92
+              : 185
+            : effect === 'rain'
+              ? compactNow
+                ? 68
+                : 128
+              : count;
+        if (particles.length > targetCount) {
+          particles.length = targetCount;
+        } else {
+          while (particles.length < targetCount) {
+            particles.push(spawnParticle(true));
+          }
+        }
+      }
+      prevW = width;
+      prevH = height;
+    });
+    roSnowAware.observe(parent);
+
+    // Tasteful, serene particle densities (lush, authentic winter snowfall!)
     const count =
       effect === 'snowfall'
         ? isCompact
-          ? 56
-          : 108
+          ? 92
+          : 185
         : effect === 'rain'
           ? isCompact
             ? 68
@@ -561,7 +957,7 @@ export function SeasonalCanvas({
       return `el-${id}`;
     };
 
-    // Pointer state for Claude-signature breeze wake & interactive snow/petal brushing
+    // Pointer state for breeze wake, ledge brushing & interactive snowballs
     const pointer = {
       x: -9999,
       y: -9999,
@@ -572,7 +968,7 @@ export function SeasonalCanvas({
     };
 
     const maxDepthForLedge = (isHeading: boolean) => {
-      if (effect === 'snowfall') return isHeading ? 4.4 : 7.0;
+      if (effect === 'snowfall') return isHeading ? 6.4 : 9.6;
       if (effect === 'rain') return 3.6;
       if (effect === 'blossoms' || effect === 'petals' || effect === 'leaves') {
         return isHeading ? 4.2 : 6.4;
@@ -581,20 +977,28 @@ export function SeasonalCanvas({
     };
 
     const seedLedge = (ledge: SurfaceLedge) => {
-      // Gentle instant dusting so the effect looks alive within the very first frame!
       const len = ledge.bins.length;
       if (len < 3) return;
-      const clusterCount = effect === 'rain' ? Math.max(2, Math.floor(len / 8)) : Math.max(1, Math.floor(len / 9));
+      const clusterCount =
+        effect === 'rain'
+          ? Math.max(2, Math.floor(len / 8))
+          : effect === 'snowfall'
+            ? Math.max(2, Math.floor(len / 6))
+            : Math.max(1, Math.floor(len / 9));
       for (let c = 0; c < clusterCount; c++) {
         const center = Math.floor(Math.random() * len);
-        const radius = effect === 'rain' ? 1.5 : 2 + Math.random() * (ledge.isHeading ? 3.5 : 5);
+        const radius = effect === 'rain' ? 1.5 : 2.5 + Math.random() * (ledge.isHeading ? 4 : 6.5);
         const peak =
           effect === 'snowfall'
-            ? 2.2 + Math.random() * (ledge.isHeading ? 2.8 : 4.2)
+            ? 2.8 + Math.random() * (ledge.isHeading ? 3.2 : 5.4)
             : effect === 'rain'
               ? 1.6 + Math.random() * 1.9
               : 1.5 + Math.random() * 2.6;
-        for (let i = Math.max(0, Math.floor(center - radius)); i <= Math.min(len - 1, Math.ceil(center + radius)); i++) {
+        for (
+          let i = Math.max(0, Math.floor(center - radius));
+          i <= Math.min(len - 1, Math.ceil(center + radius));
+          i++
+        ) {
           const dist = Math.abs(i - center) / radius;
           const bump = Math.cos(dist * Math.PI * 0.5) * peak;
           ledge.bins[i] = Math.min(ledge.maxBins[i], ledge.bins[i] + bump);
@@ -608,8 +1012,6 @@ export function SeasonalCanvas({
       const candidates = parent.querySelectorAll<HTMLElement>(
         'h1, form, [data-seasonal-ledge], [data-testid="composer-form"]',
       );
-
-      // Only accumulate on real physical card surfaces & composer — never across unboxed text links
       const extraCandidates = parent.querySelectorAll<HTMLElement>(
         '[data-testid="message-item"] > div',
       );
@@ -625,10 +1027,8 @@ export function SeasonalCanvas({
         if (r.width > canvasRect.width - 12) return;
         const lx = r.left - canvasRect.left;
         const ly = r.top - canvasRect.top;
-        // Must sit visibly inside the canvas below header bar
         if (ly < 54 || ly > height - 24 || lx + r.width < 8 || lx > width - 8) return;
 
-        // Avoid stacked/duplicate edges on the same horizontal line
         for (const s of seenRects) {
           const overlapX = Math.max(0, Math.min(lx + r.width, s.x + s.w) - Math.max(lx, s.x));
           const sameY = Math.abs(ly - s.y) < 18;
@@ -636,13 +1036,12 @@ export function SeasonalCanvas({
         }
         seenRects.push({ x: lx, y: ly, w: r.width, h: r.height });
 
-        // Stable per-element key so identical cards/chips each keep their own independent drift
         const key = `${getElKey(el)}-${priority}`;
-        const binWidth = effect === 'rain' ? 9 : 7;
-        const pad = isHeading ? 4 : 10;
+        const binWidth = effect === 'rain' ? 9 : 6.5;
+        const pad = isHeading ? 4 : 12;
         const usableW = Math.max(28, r.width - pad * 2);
         const usableX = lx + pad;
-        const binCount = Math.max(5, Math.min(96, Math.round(usableW / binWidth)));
+        const binCount = Math.max(5, Math.min(110, Math.round(usableW / binWidth)));
         const actualBinW = usableW / binCount;
         const maxH = maxDepthForLedge(isHeading);
 
@@ -661,7 +1060,6 @@ export function SeasonalCanvas({
         const maxBins = new Float32Array(binCount);
         const colorHints = new Uint8Array(binCount);
         for (let i = 0; i < binCount; i++) {
-          // Soft taper toward rounded corners so drifts never hang awkwardly past corners!
           const u = binCount > 1 ? i / (binCount - 1) : 0.5;
           const edgeFade = Math.sin(Math.min(1, Math.min(u, 1 - u) * 5.2) * Math.PI * 0.5);
           maxBins[i] = maxH * (0.4 + 0.6 * edgeFade);
@@ -708,16 +1106,16 @@ export function SeasonalCanvas({
     parent.addEventListener('scroll', onScroll, { passive: true, capture: true });
 
     const spawnParticle = (randomY = true): Particle => {
-      const depth = Math.pow(Math.random(), 1.35); // More delicate distant specks, fewer foreground flakes (matches Claude!)
+      const depth = Math.pow(Math.random(), 1.25); // Rich layered depth-of-field parallax
       const isGlint =
         (effect === 'sparkles' || effect === 'crescent_stars' || effect === 'fireworks') &&
         depth > 0.78;
       return {
-        x: Math.random() * width,
-        y: randomY ? Math.random() * height : isRising ? height + 18 : -16,
+        x: Math.random() * (width + 80) - 40,
+        y: randomY ? Math.random() * height : isRising ? height + 18 : -20,
         r:
           effect === 'snowfall'
-            ? 0.68 + depth * 2.15
+            ? 1.15 + depth * 3.8
             : effect === 'rain'
               ? 0.7 + depth * 0.65
               : effect === 'petals' || effect === 'blossoms' || effect === 'leaves'
@@ -732,10 +1130,10 @@ export function SeasonalCanvas({
             ? -1.4 - depth * 1.2
             : effect === 'petals' || effect === 'blossoms' || effect === 'leaves'
               ? 0.28 + Math.random() * 0.65
-              : (Math.random() - 0.5) * 0.28,
+              : (Math.random() - 0.5) * (effect === 'snowfall' ? 0.34 : 0.28),
         vy:
           effect === 'snowfall'
-            ? 0.34 + depth * 0.92
+            ? 0.48 + depth * 1.55
             : effect === 'rain'
               ? 9.5 + depth * 8.5
               : isRising
@@ -748,8 +1146,8 @@ export function SeasonalCanvas({
         alpha:
           effect === 'snowfall'
             ? isDark
-              ? 0.28 + depth * 0.62
-              : 0.3 + depth * 0.48
+              ? 0.34 + depth * 0.62
+              : 0.44 + depth * 0.52
             : effect === 'rain'
               ? isDark
                 ? 0.14 + depth * 0.22
@@ -758,9 +1156,9 @@ export function SeasonalCanvas({
                 ? 0.3 + depth * 0.58
                 : 0.32 + depth * 0.46,
         phase: Math.random() * Math.PI * 2,
-        speed: 0.008 + Math.random() * 0.02,
+        speed: 0.009 + Math.random() * 0.022,
         rot: Math.random() * Math.PI * 2,
-        vrot: (Math.random() - 0.5) * 0.028,
+        vrot: (Math.random() - 0.5) * (effect === 'snowfall' ? 0.022 : 0.028),
         depth,
         color: pickPaletteColor(effect, isDark, c1, c2, burstRgbs),
         length: 10 + depth * 13,
@@ -769,11 +1167,11 @@ export function SeasonalCanvas({
     };
 
     for (let i = 0; i < count; i++) particles.push(spawnParticle(true));
+    particlesInitialized = true;
 
     const depositOnLedge = (ledge: SurfaceLedge, px: number, amount: number) => {
       const idx = Math.floor((px - ledge.x) / ledge.binWidth);
       if (idx < 0 || idx >= ledge.bins.length) return;
-      // Smooth Gaussian spread across adjacent bins so drifts stay silky & rounded!
       const spread = effect === 'rain' ? 1 : 2;
       for (let k = -spread; k <= spread; k++) {
         const j = idx + k;
@@ -793,6 +1191,22 @@ export function SeasonalCanvas({
       intensity = 1,
       fromBrush = false,
     ) => {
+      if (isSnow) {
+        spawnSnowPowder(x, y, fromBrush ? 7 : Math.round(18 * intensity), intensity, 1.1);
+        if (!fromBrush) {
+          rings.push({
+            x,
+            y,
+            r: 5,
+            maxR: 54 * intensity,
+            alpha: isDark ? 0.28 : 0.24,
+            color: isDark ? '241,245,249' : '148,163,184',
+            lineWidth: 1.0,
+          });
+        }
+        return;
+      }
+
       const num = Math.round(
         (fromBrush ? 5 : style === 'firework_grand' || style === 'crimson_emerald_salute' ? 54 : 34) *
           intensity,
@@ -804,12 +1218,7 @@ export function SeasonalCanvas({
           r: 6,
           maxR: (style === 'rain_ripple' ? 68 : 82) * intensity,
           alpha: isDark ? 0.42 : 0.34,
-          color:
-            effect === 'snowfall'
-              ? isDark
-                ? '255,255,255'
-                : '148,163,184'
-              : pickPaletteColor(effect, isDark, c1, c2, burstRgbs),
+          color: pickPaletteColor(effect, isDark, c1, c2, burstRgbs),
           lineWidth: 1.25,
         });
       }
@@ -854,21 +1263,119 @@ export function SeasonalCanvas({
       }
     };
 
+    const isInteractiveElement = (target: EventTarget | null) => {
+      const el = target as HTMLElement | null;
+      return Boolean(
+        el?.closest(
+          'button, a, input, textarea, select, [role="dialog"], [role="button"], [contenteditable="true"], header, aside, label',
+        ),
+      );
+    };
+
+    const findSnowballAt = (nx: number, ny: number): Snowball | null => {
+      for (let i = snowballs.length - 1; i >= 0; i--) {
+        const b = snowballs[i];
+        const dist = Math.hypot(nx - b.x, ny - b.y);
+        if (dist <= Math.max(16, b.r + 11)) return b;
+      }
+      return null;
+    };
+
+    const isOverSnowbank = (nx: number, ny: number): boolean => {
+      if (!isSnow || nx < 0 || nx > width || ny < 0 || ny > height) return false;
+      const gH = getGroundHeightAt(nx);
+      return gH >= 4 && ny >= height - gH - 18;
+    };
+
     const onPointerMove = (e: PointerEvent) => {
       const nx = e.clientX - canvasRect.left;
       const ny = e.clientY - canvasRect.top;
+      const nowMs = performance.now();
+
       if (nx < 0 || ny < 0 || nx > width || ny > height) {
         pointer.active = false;
+        if (heldBallId === null) setGrabCursor('');
         return;
       }
-      pointer.vx = pointer.active ? Math.max(-28, Math.min(28, nx - pointer.x)) : 0;
-      pointer.vy = pointer.active ? Math.max(-28, Math.min(28, ny - pointer.y)) : 0;
+      pointer.vx = pointer.active ? Math.max(-32, Math.min(32, nx - pointer.x)) : 0;
+      pointer.vy = pointer.active ? Math.max(-32, Math.min(32, ny - pointer.y)) : 0;
       pointer.x = nx;
       pointer.y = ny;
       pointer.active = true;
-      pointer.lastMoveTs = performance.now();
+      pointer.lastMoveTs = nowMs;
 
-      // Tactile Claude brush: sweeping the cursor across piled snow/petals/beads scatters them!
+      // Active snowball rolling & growing physics!
+      if (isSnow && heldBallId !== null) {
+        const ball = snowballs.find((b) => b.id === heldBallId);
+        if (ball) {
+          pointerSamples.push({ x: nx, y: ny, t: nowMs });
+          const cutoff = nowMs - 115;
+          while (pointerSamples.length > 1 && pointerSamples[0].t < cutoff) pointerSamples.shift();
+
+          const dx = nx - ball.x;
+          const dy = ny - ball.y;
+          ball.x = Math.max(ball.r * 0.6, Math.min(width - ball.r * 0.6, nx));
+          const groundTopY = height - getGroundHeightAt(ball.x);
+
+          // If dragging along/into the bottom snowbank, ride the crest, carve a furrow, and GROW!
+          const onGroundRoll = ny >= groundTopY - ball.r - 12;
+          if (onGroundRoll) {
+            ball.y = Math.min(ny, groundTopY - ball.r * 0.58);
+            const rollDist = Math.hypot(ball.x - ball.lastRollX, ball.y - ball.lastRollY);
+            if (rollDist > 2.2) {
+              const scooped = carveGround(ball.x, Math.max(11, ball.r * 0.85), 1.4 + Math.min(3.5, rollDist * 0.14));
+              // Even on thin frost, still let players grow a satisfying snowball
+              const growth = scooped > 0.1 ? Math.sqrt(scooped) * 0.32 : rollDist * 0.015;
+              ball.r = Math.min(30, ball.r + growth);
+              ball.rot += dx / Math.max(6, ball.r);
+              ball.lastRollX = ball.x;
+              ball.lastRollY = ball.y;
+              if (Math.random() < 0.72) {
+                spawnSnowPowder(
+                  ball.x - Math.sign(dx || 1) * ball.r * 0.45,
+                  groundTopY - 2,
+                  2,
+                  0.62,
+                  1.1,
+                  -dx * 0.2,
+                  0,
+                );
+              }
+            }
+          } else {
+            ball.y = Math.max(ball.r * 0.6, ny);
+            ball.rot += dx * 0.035;
+            // Rolling along a snowy UI ledge also picks up snow!
+            ledges.forEach((ledge) => {
+              if (ball.x >= ledge.x && ball.x <= ledge.x + ledge.w && Math.abs(ball.y + ball.r - ledge.y) < 16) {
+                const idx = Math.floor((ball.x - ledge.x) / ledge.binWidth);
+                if (idx >= 0 && idx < ledge.bins.length && ledge.bins[idx] > 0.6) {
+                  const take = Math.min(ledge.bins[idx], 1.1);
+                  ledge.bins[idx] -= take;
+                  ball.r = Math.min(30, ball.r + take * 0.24);
+                  spawnSnowPowder(ball.x, ledge.y - 2, 1, 0.5, 0.9, -dx * 0.2, 0);
+                }
+              }
+            });
+            ball.lastRollX = ball.x;
+            ball.lastRollY = ball.y;
+          }
+          setGrabCursor('grabbing');
+          return;
+        }
+      }
+
+      // Quiet cursor hover cue when over snowy ground or resting snowball
+      if (isSnow) {
+        const interactive = isInteractiveElement(e.target);
+        if (!interactive && (findSnowballAt(nx, ny) || isOverSnowbank(nx, ny))) {
+          setGrabCursor('grab');
+        } else {
+          setGrabCursor('');
+        }
+      }
+
+      // Tactile cursor sweep across piled snow/petals/beads on ledges
       const speed = Math.hypot(pointer.vx, pointer.vy);
       if (speed > 2.2) {
         ledges.forEach((ledge) => {
@@ -885,7 +1392,7 @@ export function SeasonalCanvas({
               scattered = true;
             }
           }
-          if (scattered && pieces.length < 220) {
+          if (scattered && (isSnow ? snowSplats.length < 220 : pieces.length < 220)) {
             spawnBurst(nx, ledge.y - 2, event.burstStyle, 0.72, true);
           }
         });
@@ -894,22 +1401,160 @@ export function SeasonalCanvas({
 
     const onPointerLeave = () => {
       pointer.active = false;
+      if (heldBallId === null) setGrabCursor('');
     };
 
     const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target?.closest('[role="dialog"]') || target?.closest('header')) return;
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      if (isInteractiveElement(e.target)) return;
       const nx = e.clientX - canvasRect.left;
       const ny = e.clientY - canvasRect.top;
       if (nx < 0 || ny < 0 || nx > width || ny > height) return;
 
-      // Plant a soft puff on the nearest ledge top edge if clicking right on/near it, plus subtle burst!
+      if (isSnow) {
+        // 1. Grab existing resting or slow snowball first
+        const hitBall = findSnowballAt(nx, ny);
+        if (hitBall) {
+          e.preventDefault();
+          hitBall.held = true;
+          hitBall.resting = false;
+          hitBall.vx = 0;
+          hitBall.vy = 0;
+          hitBall.lastRollX = hitBall.x;
+          hitBall.lastRollY = hitBall.y;
+          heldBallId = hitBall.id;
+          pointerSamples = [{ x: nx, y: ny, t: performance.now() }];
+          setGrabCursor('grabbing');
+          spawnSnowPowder(hitBall.x, hitBall.y, 6, 0.65, 1.0);
+          return;
+        }
+
+        // 2. Scoop a brand-new snowball straight from the bottom ground snowbank!
+        if (isOverSnowbank(nx, ny)) {
+          e.preventDefault();
+          const scooped = carveGround(nx, 18, 6.2);
+          const initR = Math.max(8.5, Math.min(13, 8.2 + Math.sqrt(Math.max(0, scooped)) * 0.6));
+          const groundTopY = height - getGroundHeightAt(nx);
+          const id = nextBallId++;
+          const ball: Snowball = {
+            id,
+            x: nx,
+            y: Math.min(ny, groundTopY - initR * 0.45),
+            r: initR,
+            vx: 0,
+            vy: 0,
+            rot: 0,
+            vrot: 0,
+            held: true,
+            resting: false,
+            dusting: 0,
+            seed: id * 17 + Math.floor(nx),
+            lastRollX: nx,
+            lastRollY: ny,
+            grains: makeSnowballGrains(id * 31 + Math.floor(nx), 12),
+          };
+          if (snowballs.length >= 12) {
+            const oldestIdx = snowballs.findIndex((b) => !b.held);
+            if (oldestIdx >= 0) snowballs.splice(oldestIdx, 1);
+          }
+          snowballs.push(ball);
+          heldBallId = id;
+          pointerSamples = [{ x: nx, y: ny, t: performance.now() }];
+          setGrabCursor('grabbing');
+          spawnSnowPowder(nx, groundTopY - 2, 11, 0.88, 1.6);
+          return;
+        }
+
+        // 3. Scoop from a thick UI ledge drift (e.g. composer top edge or heading!)
+        for (const ledge of ledges.values()) {
+          if (Math.abs(ny - ledge.y) < 18 && nx >= ledge.x && nx <= ledge.x + ledge.w) {
+            const idx = Math.floor((nx - ledge.x) / ledge.binWidth);
+            if (idx >= 0 && idx < ledge.bins.length && ledge.bins[idx] >= 2.8) {
+              e.preventDefault();
+              for (let k = -2; k <= 2; k++) {
+                const j = idx + k;
+                if (j >= 0 && j < ledge.bins.length) ledge.bins[j] = Math.max(0.5, ledge.bins[j] - 2.2);
+              }
+              const id = nextBallId++;
+              const ball: Snowball = {
+                id,
+                x: nx,
+                y: ledge.y - 8,
+                r: 8.5,
+                vx: 0,
+                vy: 0,
+                rot: 0,
+                vrot: 0,
+                held: true,
+                resting: false,
+                dusting: 0,
+                seed: id * 23 + Math.floor(nx),
+                lastRollX: nx,
+                lastRollY: ledge.y - 8,
+                grains: makeSnowballGrains(id * 41 + Math.floor(nx), 12),
+              };
+              if (snowballs.length >= 12) {
+                const oldestIdx = snowballs.findIndex((b) => !b.held);
+                if (oldestIdx >= 0) snowballs.splice(oldestIdx, 1);
+              }
+              snowballs.push(ball);
+              heldBallId = id;
+              pointerSamples = [{ x: nx, y: ny, t: performance.now() }];
+              setGrabCursor('grabbing');
+              spawnSnowPowder(nx, ledge.y - 2, 9, 0.8, 1.5);
+              return;
+            }
+          }
+        }
+      }
+
+      // Default tactile click puff/burst for ambient click anywhere on background
       ledges.forEach((ledge) => {
         if (Math.abs(ny - ledge.y) < 34 && nx >= ledge.x && nx <= ledge.x + ledge.w) {
           depositOnLedge(ledge, nx, effect === 'snowfall' ? 3.8 : 2.6);
         }
       });
+      if (isSnow && ny > height - 80) {
+        depositOnGround(nx, 2.2, 16);
+      }
       spawnBurst(nx, ny, event.burstStyle, 0.65, false);
+    };
+
+    const releaseSnowball = () => {
+      if (heldBallId === null) return;
+      const ball = snowballs.find((b) => b.id === heldBallId);
+      heldBallId = null;
+      setGrabCursor('');
+      if (!ball) return;
+      ball.held = false;
+
+      let vx = 0;
+      let vy = 0;
+      if (pointerSamples.length >= 2) {
+        const first = pointerSamples[0];
+        const last = pointerSamples[pointerSamples.length - 1];
+        const dtMs = Math.max(12, last.t - first.t);
+        vx = ((last.x - first.x) / dtMs) * 16.6;
+        vy = ((last.y - first.y) / dtMs) * 16.6;
+      }
+      pointerSamples = [];
+
+      const speed = Math.hypot(vx, vy);
+      const groundTopY = height - getGroundHeightAt(ball.x);
+      if (speed < 2.6 && ball.y >= groundTopY - ball.r - 24) {
+        // Gentle release right on the snowbank → stays perched as a real snowball to play with!
+        ball.vx = 0;
+        ball.vy = 0;
+        ball.vrot = 0;
+        ball.y = groundTopY - ball.r * 0.66;
+        ball.resting = true;
+        spawnSnowPowder(ball.x, groundTopY - 2, 5, 0.55, 0.8);
+      } else {
+        ball.vx = Math.max(-26, Math.min(26, vx * 1.08));
+        ball.vy = Math.max(-26, Math.min(26, vy * 1.08));
+        ball.vrot = ball.vx * 0.045;
+        ball.resting = false;
+      }
     };
 
     const onBurstEvent = (ev: Event) => {
@@ -930,7 +1575,9 @@ export function SeasonalCanvas({
 
     window.addEventListener('pointermove', onPointerMove, { passive: true });
     window.addEventListener('pointerleave', onPointerLeave, { passive: true });
-    window.addEventListener('pointerdown', onPointerDown, { passive: true });
+    window.addEventListener('pointerdown', onPointerDown, { passive: !isSnow });
+    window.addEventListener('pointerup', releaseSnowball, { passive: true });
+    window.addEventListener('pointercancel', releaseSnowball, { passive: true });
     window.addEventListener(BURST_EVENT_NAME, onBurstEvent);
 
     let lastFireworkMs = performance.now();
@@ -958,7 +1605,6 @@ export function SeasonalCanvas({
       if (len < 3) return;
 
       if (effect === 'rain') {
-        // Shimmering translucent glass water droplets perched delicately on top edges!
         for (let i = 0; i < len; i++) {
           const h = ledge.bins[i];
           if (h < 1.1) continue;
@@ -975,7 +1621,6 @@ export function SeasonalCanvas({
           ctx.fill();
           ctx.restore();
 
-          // Occasionally detach a realistic dripping water bead!
           if (h > 3.6 && particles.length < count + 24 && Math.random() < 0.004) {
             ledge.bins[i] *= 0.28;
             particles.push({
@@ -1000,7 +1645,6 @@ export function SeasonalCanvas({
       }
 
       if (effect === 'blossoms' || effect === 'petals' || effect === 'leaves') {
-        // Soft layered micro-petal / autumn-leaf clusters resting along UI edges
         for (let i = 0; i < len; i++) {
           const h = ledge.bins[i];
           if (h < 1.0) continue;
@@ -1033,7 +1677,6 @@ export function SeasonalCanvas({
       }
 
       if (effect === 'snowfall') {
-        // Signature Claude-style smooth matte powdery snow drift!
         let hasSnow = false;
         for (let i = 0; i < len; i++) {
           if (ledge.bins[i] > 0.35) {
@@ -1045,13 +1688,13 @@ export function SeasonalCanvas({
 
         ctx.save();
         ctx.beginPath();
-        const base = ledge.y + 0.5;
+        const base = ledge.y + 0.8;
         ctx.moveTo(ledge.x, base);
         for (let i = 0; i < len; i++) {
           const px = ledge.x + (i + 0.5) * ledge.binWidth;
           const py = base - ledge.bins[i];
           if (i === 0) {
-            ctx.lineTo(ledge.x, py + ledge.bins[0] * 0.55);
+            ctx.lineTo(ledge.x, py + ledge.bins[0] * 0.6);
             ctx.quadraticCurveTo(px - ledge.binWidth * 0.2, py, px, py);
           } else {
             const prevX = ledge.x + (i - 0.5) * ledge.binWidth;
@@ -1066,29 +1709,27 @@ export function SeasonalCanvas({
         ctx.quadraticCurveTo(lastX, lastY, ledge.x + ledge.w, base);
         ctx.closePath();
 
-        // Subtle powdery gradient (crisp white crown + soft cool underside)
-        const grad = ctx.createLinearGradient(0, base - 10, 0, base + 1);
+        const grad = ctx.createLinearGradient(0, base - 12, 0, base + 1);
         if (isDark) {
-          grad.addColorStop(0, 'rgba(255,255,255,0.92)');
-          grad.addColorStop(0.65, 'rgba(241,245,249,0.82)');
-          grad.addColorStop(1, 'rgba(203,213,225,0.5)');
-        } else {
           grad.addColorStop(0, 'rgba(255,255,255,0.96)');
-          grad.addColorStop(0.62, 'rgba(241,245,249,0.9)');
-          grad.addColorStop(1, 'rgba(148,163,184,0.42)');
+          grad.addColorStop(0.55, 'rgba(226,232,240,0.9)');
+          grad.addColorStop(1, 'rgba(148,163,184,0.62)');
+        } else {
+          grad.addColorStop(0, 'rgba(255,255,255,0.98)');
+          grad.addColorStop(0.52, 'rgba(226,232,240,0.95)');
+          grad.addColorStop(1, 'rgba(148,163,184,0.56)');
         }
         ctx.fillStyle = grad;
         ctx.fill();
 
-        // Delicate rim highlight so mounds look tangible on light themes too
-        ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.42)' : 'rgba(148,163,184,0.34)';
-        ctx.lineWidth = 0.7;
+        ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.45)' : 'rgba(148,163,184,0.46)';
+        ctx.lineWidth = 0.85;
         ctx.stroke();
         ctx.restore();
         return;
       }
 
-      // Luminous festive frost / starlight / ember dust rim (Eid, Diwali, New Year, Lanterns, Fireflies, Sparkles)
+      // Luminous festive frost / starlight / ember dust rim
       let hasDust = false;
       for (let i = 0; i < len; i++) {
         if (ledge.bins[i] > 0.4) {
@@ -1122,7 +1763,6 @@ export function SeasonalCanvas({
       ctx.fillStyle = glowGrad;
       ctx.fill();
 
-      // Delicate twinkling micro-beads perched along the rim
       for (let i = 0; i < len; i += 2) {
         const h = ledge.bins[i];
         if (h < 1.2) continue;
@@ -1136,11 +1776,239 @@ export function SeasonalCanvas({
       ctx.restore();
     };
 
+    const drawGroundSnowbank = (time: number) => {
+      const len = groundBins.length;
+      if (len < 3) return;
+
+      // Subtle background snow ridge for realistic parallax depth
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(0, height + 2);
+      for (let i = 0; i < len; i++) {
+        const px = i * groundBinW;
+        const py = height - bgDriftBins[i] * 0.92;
+        if (i === 0) ctx.lineTo(px, py);
+        else {
+          const prevX = (i - 1) * groundBinW;
+          const prevY = height - bgDriftBins[i - 1] * 0.92;
+          ctx.quadraticCurveTo(prevX, prevY, (prevX + px) * 0.5, (prevY + py) * 0.5);
+        }
+      }
+      ctx.lineTo(width + 4, height + 2);
+      ctx.closePath();
+      const bgGrad = ctx.createLinearGradient(0, height - maxGroundH - 12, 0, height);
+      if (isDark) {
+        bgGrad.addColorStop(0, 'rgba(148,163,184,0.22)');
+        bgGrad.addColorStop(1, 'rgba(71,85,105,0.14)');
+      } else {
+        bgGrad.addColorStop(0, 'rgba(226,232,240,0.68)');
+        bgGrad.addColorStop(1, 'rgba(203,213,225,0.52)');
+      }
+      ctx.fillStyle = bgGrad;
+      ctx.fill();
+      ctx.restore();
+
+      // Foreground deep interactive snowbank
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(0, height + 2);
+      for (let i = 0; i < len; i++) {
+        const px = i * groundBinW;
+        const py = height - groundBins[i];
+        if (i === 0) ctx.lineTo(px, py);
+        else {
+          const prevX = (i - 1) * groundBinW;
+          const prevY = height - groundBins[i - 1];
+          ctx.quadraticCurveTo(prevX, prevY, (prevX + px) * 0.5, (prevY + py) * 0.5);
+        }
+      }
+      ctx.lineTo(width + 4, height + 2);
+      ctx.closePath();
+
+      const fgGrad = ctx.createLinearGradient(0, height - maxGroundH, 0, height);
+      if (isDark) {
+        fgGrad.addColorStop(0, 'rgba(255,255,255,0.96)');
+        fgGrad.addColorStop(0.28, 'rgba(226,232,240,0.92)');
+        fgGrad.addColorStop(0.72, 'rgba(148,163,184,0.78)');
+        fgGrad.addColorStop(1, 'rgba(71,85,105,0.56)');
+      } else {
+        fgGrad.addColorStop(0, 'rgba(255,255,255,0.98)');
+        fgGrad.addColorStop(0.32, 'rgba(241,245,249,0.96)');
+        fgGrad.addColorStop(0.74, 'rgba(203,213,225,0.88)');
+        fgGrad.addColorStop(1, 'rgba(148,163,184,0.56)');
+      }
+      ctx.fillStyle = fgGrad;
+      ctx.fill();
+
+      // Delicate contour stroke so the rolling snowbank reads crisply against white & dark backgrounds
+      ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.55)' : 'rgba(148,163,184,0.44)';
+      ctx.lineWidth = 1.05;
+      ctx.stroke();
+
+      // Quiet glistening snow crystal glints across the top surface
+      for (let i = 3; i < len - 3; i += 14) {
+        const h = groundBins[i];
+        if (h < 6) continue;
+        const sparkle = Math.sin(time * 2.4 + i * 1.73);
+        if (sparkle < 0.78) continue;
+        const sx = i * groundBinW;
+        const sy = height - h + 2.5 + ((i * 7) % 5);
+        const a = ((sparkle - 0.78) / 0.22) * (isDark ? 0.72 : 0.65);
+        ctx.fillStyle = isDark ? `rgba(255,255,255,${a})` : `rgba(255,255,255,${a})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 1.15, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    };
+
+    const traceOrganicSnowball = (ctx2d: CanvasRenderingContext2D, r: number, seed: number) => {
+      const steps = 24;
+      const p1 = (seed % 7) * 0.9;
+      const p2 = ((seed * 3) % 11) * 0.6;
+      const pts: Array<{ x: number; y: number }> = [];
+      for (let i = 0; i < steps; i++) {
+        const a = (i / steps) * Math.PI * 2;
+        const wobble =
+          1 +
+          Math.sin(a * 3 + p1) * 0.026 +
+          Math.cos(a * 5 + p2) * 0.019 +
+          Math.sin(a * 8 + seed) * 0.011;
+        pts.push({ x: Math.cos(a) * r * wobble, y: Math.sin(a) * r * wobble });
+      }
+      ctx2d.beginPath();
+      const last = pts[steps - 1];
+      const first = pts[0];
+      ctx2d.moveTo((last.x + first.x) * 0.5, (last.y + first.y) * 0.5);
+      for (let i = 0; i < steps; i++) {
+        const curr = pts[i];
+        const next = pts[(i + 1) % steps];
+        ctx2d.quadraticCurveTo(curr.x, curr.y, (curr.x + next.x) * 0.5, (curr.y + next.y) * 0.5);
+      }
+      ctx2d.closePath();
+    };
+
+    const drawSnowball = (ball: Snowball) => {
+      const groundTopY = height - getGroundHeightAt(ball.x);
+      const distAboveGround = groundTopY - (ball.y + ball.r * 0.55);
+
+      // Soft ambient contact shadow beneath snowball when near or resting on ground
+      if (distAboveGround < 68 && distAboveGround > -30) {
+        const proximity = Math.max(0, 1 - Math.max(0, distAboveGround) / 68);
+        ctx.save();
+        ctx.fillStyle = isDark
+          ? `rgba(15,23,42,${0.44 * proximity})`
+          : `rgba(100,116,139,${0.22 * proximity})`;
+        ctx.beginPath();
+        ctx.ellipse(
+          ball.x + 1.5,
+          Math.min(height - 2, groundTopY + 1.5),
+          ball.r * (0.76 + proximity * 0.28),
+          Math.max(2.2, ball.r * 0.22 * proximity),
+          0,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+        ctx.restore();
+      }
+
+      ctx.save();
+      ctx.translate(ball.x, ball.y);
+
+      // Subtle tactile hand-packed squash when resting gently on the snowbank
+      if (ball.resting) ctx.scale(1.04, 0.95);
+
+      // Soft powdery outer halo (matte snow scatters light softly — zero glossy glass rim!)
+      const haloGrad = ctx.createRadialGradient(0, 0, ball.r * 0.72, 0, 0, ball.r * 1.16);
+      if (isDark) {
+        haloGrad.addColorStop(0, 'rgba(241,245,249,0.22)');
+        haloGrad.addColorStop(1, 'rgba(241,245,249,0)');
+      } else {
+        haloGrad.addColorStop(0, 'rgba(203,213,225,0.28)');
+        haloGrad.addColorStop(1, 'rgba(203,213,225,0)');
+      }
+      ctx.fillStyle = haloGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, ball.r * 1.16, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Rotate organic hand-packed contour and snow texture together
+      ctx.save();
+      ctx.rotate(ball.rot);
+      traceOrganicSnowball(ctx, ball.r, ball.seed);
+      ctx.save();
+      ctx.clip();
+
+      // Broad, matte diffuse snow sphere shading (unrotated light direction from top-left)
+      ctx.rotate(-ball.rot);
+      const grad = ctx.createRadialGradient(
+        -ball.r * 0.28,
+        -ball.r * 0.34,
+        ball.r * 0.14,
+        0,
+        0,
+        ball.r * 1.06,
+      );
+      if (isDark) {
+        grad.addColorStop(0, '#FFFFFF');
+        grad.addColorStop(0.56, '#EDF2F7');
+        grad.addColorStop(0.84, '#CBD5E1');
+        grad.addColorStop(1, '#94A3B8');
+      } else {
+        grad.addColorStop(0, '#FFFFFF');
+        grad.addColorStop(0.54, '#F8FAFC');
+        grad.addColorStop(0.82, '#E2E8F0');
+        grad.addColorStop(1, '#CBD5E1');
+      }
+      ctx.fillStyle = grad;
+      ctx.fillRect(-ball.r * 1.25, -ball.r * 1.25, ball.r * 2.5, ball.r * 2.5);
+
+      // Subtle powdery snow clumps & soft crystalline glints (rotates with ball!)
+      ctx.rotate(ball.rot);
+      for (const g of ball.grains) {
+        const gx = Math.cos(g.a) * ball.r * g.d;
+        const gy = Math.sin(g.a) * ball.r * g.d;
+        const rx = Math.max(0.9, ball.r * g.s * 1.45);
+        const ry = Math.max(0.7, ball.r * g.s * 0.95);
+        ctx.save();
+        ctx.translate(gx, gy);
+        ctx.rotate(g.a);
+        ctx.fillStyle =
+          g.d > 0.5
+            ? isDark
+              ? `rgba(148,163,184,${g.alpha * 0.55})`
+              : `rgba(148,163,184,${g.alpha * 0.52})`
+            : `rgba(255,255,255,${Math.min(0.9, g.alpha * 1.65)})`;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+
+      // Whisper-soft outer matte contour so light-mode snowballs read crisply on white
+      traceOrganicSnowball(ctx, ball.r, ball.seed);
+      ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.34)' : 'rgba(148,163,184,0.38)';
+      ctx.lineWidth = 0.75;
+      ctx.stroke();
+
+      ctx.restore();
+      ctx.restore();
+    };
+
     let time = 0;
+    let frameNum = 0;
     const frame = (ts: number) => {
       rafId = window.requestAnimationFrame(frame);
       if (!running) return;
       time += 0.016;
+      frameNum++;
+
+      // Smooth organic global winter breeze gusts
+      const globalWind = isSnow
+        ? Math.sin(time * 0.22) * 0.56 + Math.sin(time * 0.58) * 0.26
+        : 0;
 
       // Decay pointer velocity smoothly
       pointer.vx *= 0.88;
@@ -1149,7 +2017,7 @@ export function SeasonalCanvas({
 
       ctx.clearRect(0, 0, width, height);
 
-      // Subtle minimalist crescent watermark for crescent_stars events (Eid / Ramadan)
+      // Subtle minimalist crescent watermark for crescent_stars events
       if (effect === 'crescent_stars') {
         const cx = width - (isCompact ? 48 : 96);
         const cy = isCompact ? 88 : 108;
@@ -1174,22 +2042,26 @@ export function SeasonalCanvas({
         ctx.restore();
       }
 
+      // Relax piled ground snow smoothly every other frame
+      if (isSnow && frameNum % 2 === 0) {
+        relaxGroundSnow();
+      }
+
       // Update & draw ambient atmospheric particles
       for (let i = particles.length - 1; i >= 0; i--) {
         const p = particles[i];
         p.phase += p.speed;
         p.rot += p.vrot;
 
-        // Soft cursor breeze wake (parts flakes gently around cursor just like real wind!)
         if (pointer.active && !p.isDrip) {
           const dx = p.x - pointer.x;
           const dy = p.y - pointer.y;
           const distSq = dx * dx + dy * dy;
-          const radius = 64;
+          const radius = 74;
           if (distSq < radius * radius && distSq > 1) {
             const dist = Math.sqrt(distSq);
-            const force = (1 - dist / radius) * 0.45 * (0.45 + p.depth * 0.55);
-            p.x += (dx / dist) * force + pointer.vx * 0.03 * (1 - dist / radius);
+            const force = (1 - dist / radius) * 0.56 * (0.42 + p.depth * 0.58);
+            p.x += (dx / dist) * force + pointer.vx * 0.045 * (1 - dist / radius);
             p.y += (dy / dist) * force * 0.5;
           }
         }
@@ -1214,7 +2086,8 @@ export function SeasonalCanvas({
           p.x += p.vx;
           p.y += p.vy;
         } else if (effect === 'snowfall') {
-          p.x += p.vx + Math.sin(time * 0.95 + p.phase) * (0.16 + p.depth * 0.34);
+          const sway = Math.sin(time * (0.9 + p.depth * 0.65) + p.phase) * (0.24 + p.depth * 0.44);
+          p.x += p.vx + globalWind * (0.35 + p.depth * 0.72) + sway;
           p.y += p.vy;
         } else if (effect === 'petals' || effect === 'blossoms' || effect === 'leaves') {
           p.x += p.vx + Math.sin(time * 1.25 + p.phase) * 0.46;
@@ -1230,19 +2103,19 @@ export function SeasonalCanvas({
           p.y += p.vy;
         }
 
-        // Physical collision / gentle landing onto UI ledge top edges!
+        // Physical landing onto UI ledge top edges
         let landed = false;
         if (!isRising && effect !== 'fireflies' && p.y > 54) {
           for (const ledge of ledges.values()) {
             if (p.x >= ledge.x && p.x <= ledge.x + ledge.w) {
-              if (prevY <= ledge.y + 2 && p.y >= ledge.y - 1) {
+              if (prevY <= ledge.y + 3 && p.y >= ledge.y - 1) {
                 const chance =
-                  effect === 'snowfall' ? 0.58 : effect === 'rain' ? 0.24 : 0.42;
+                  effect === 'snowfall' ? 0.42 : effect === 'rain' ? 0.24 : 0.42;
                 if (Math.random() < chance) {
                   depositOnLedge(
                     ledge,
                     p.x,
-                    effect === 'snowfall' ? 0.65 + p.depth * 0.55 : effect === 'rain' ? 0.55 : 0.75,
+                    effect === 'snowfall' ? 0.55 + p.depth * 0.62 : effect === 'rain' ? 0.55 : 0.75,
                   );
                   landed = true;
                   break;
@@ -1251,7 +2124,6 @@ export function SeasonalCanvas({
             }
           }
         } else if (isRising && Math.random() < 0.004) {
-          // Rising embers gently warm ledge tops as they pass
           for (const ledge of ledges.values()) {
             if (p.x >= ledge.x && p.x <= ledge.x + ledge.w && Math.abs(p.y - ledge.y) < 8) {
               depositOnLedge(ledge, p.x, 0.42);
@@ -1260,7 +2132,21 @@ export function SeasonalCanvas({
           }
         }
 
-        if (landed || p.y > height + 20 || p.y < -30 || p.x < -28 || p.x > width + 28) {
+        // Landing on the real full-width bottom ground snowbank!
+        if (!landed && isSnow && p.x >= 0 && p.x <= width) {
+          const groundTopY = height - getGroundHeightAt(p.x);
+          if (p.y >= groundTopY - 1) {
+            depositOnGround(p.x, 0.16 + p.depth * 0.32, 12 + p.depth * 10);
+            landed = true;
+          }
+        }
+
+        // Wrap horizontally on wind drift so flakes never bunch at the ceiling
+        if (!landed && effect !== 'fireflies' && (p.x < -48 || p.x > width + 48)) {
+          p.x = p.x < -48 ? width + 36 : -36;
+        }
+
+        if (landed || p.y > height + 24 || p.y < -34) {
           if (effect === 'fireflies') {
             if (p.x < -12) p.x = width + 12;
             if (p.x > width + 12) p.x = -12;
@@ -1272,33 +2158,26 @@ export function SeasonalCanvas({
           }
         }
 
-        // Draw crisp, calm, studio-grade micro-particles + soft starry bokeh!
-        if (effect === 'snowfall') {
-          if (p.depth > 0.91) {
-            const twinkle = 0.48 + Math.abs(Math.sin(time * 2.1 + p.phase)) * 0.52;
+        // Draw realistic sprites / particles
+        if (effect === 'snowfall' && snowSprites) {
+          ctx.globalAlpha = Math.max(0, Math.min(1, p.alpha));
+          if (p.depth > 0.88 && p.r > 3.6) {
+            // Soft out-of-focus foreground bokeh puff
+            const sz = p.r * 5.2;
+            ctx.drawImage(snowSprites.bokeh, p.x - sz * 0.5, p.y - sz * 0.5, sz, sz);
+          } else if (p.depth > 0.58 && (i % 8 === 0)) {
+            // Delicate tumbling 6-point dendritic snow crystal
+            const sz = p.r * 3.8;
             ctx.save();
             ctx.translate(p.x, p.y);
-            ctx.fillStyle = isDark
-              ? `rgba(224,242,254,${p.alpha * twinkle})`
-              : `rgba(56,189,248,${p.alpha * 0.72 * twinkle})`;
-            drawMicroStar(ctx, p.r * 1.55);
+            ctx.rotate(p.rot);
+            ctx.drawImage(snowSprites.crystal, -sz * 0.5, -sz * 0.5, sz, sz);
             ctx.restore();
-          } else if (p.depth > 0.72) {
-            const bokehR = p.r * 2.15;
-            const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, bokehR);
-            g.addColorStop(0, `rgba(${p.color},${p.alpha * 0.92})`);
-            g.addColorStop(0.45, `rgba(${p.color},${p.alpha * 0.36})`);
-            g.addColorStop(1, `rgba(${p.color},0)`);
-            ctx.fillStyle = g;
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, bokehR, 0, Math.PI * 2);
-            ctx.fill();
           } else {
-            ctx.fillStyle = `rgba(${p.color},${p.alpha})`;
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-            ctx.fill();
+            const sz = p.r * 3.4;
+            ctx.drawImage(snowSprites.soft, p.x - sz * 0.5, p.y - sz * 0.5, sz, sz);
           }
+          ctx.globalAlpha = 1;
         } else if (effect === 'rain') {
           ctx.strokeStyle = `rgba(${p.color},${p.alpha})`;
           ctx.lineWidth = 0.65 + p.depth * 0.5;
@@ -1353,8 +2232,150 @@ export function SeasonalCanvas({
         }
       }
 
-      // Render calm, refined surface drifts on top of UI ledges
+      // Render organic surface drifts on top of UI ledges
       ledges.forEach((ledge) => drawLedgeAccumulation(ledge, time));
+
+      // Render real bottom ground snowbank
+      if (isSnow) {
+        drawGroundSnowbank(time);
+      }
+
+      // Update & draw interactive snowballs (flying, bouncing, resting, colliding!)
+      if (isSnow) {
+        for (let i = snowballs.length - 1; i >= 0; i--) {
+          const b = snowballs[i];
+          if (!b.held && !b.resting) {
+            const prevY = b.y;
+            b.vx *= 0.994;
+            b.vy = b.vy * 0.994 + 0.38;
+            b.x += b.vx;
+            b.y += b.vy;
+            b.rot += b.vrot;
+
+            // Delicate air powder trail behind fast thrown snowballs
+            const spd = Math.hypot(b.vx, b.vy);
+            if (spd > 5 && snowSplats.length < 220 && Math.random() < 0.65) {
+              snowSplats.push({
+                x: b.x + (Math.random() - 0.5) * b.r * 0.7,
+                y: b.y + (Math.random() - 0.5) * b.r * 0.7,
+                r: 2.2 + Math.random() * 3.8,
+                alpha: 0.42,
+                vx: -b.vx * 0.08,
+                vy: -0.25,
+                life: 0,
+                maxLife: 18 + Math.random() * 14,
+              });
+            }
+
+            // Side viewport wall bounce
+            if (b.x - b.r < 0) {
+              b.x = b.r;
+              b.vx = Math.abs(b.vx) * 0.52;
+              spawnSnowPowder(b.r * 0.5, b.y, 7, 0.7, 0.6, Math.abs(b.vx) * 0.2, 0);
+            } else if (b.x + b.r > width) {
+              b.x = width - b.r;
+              b.vx = -Math.abs(b.vx) * 0.52;
+              spawnSnowPowder(width - b.r * 0.5, b.y, 7, 0.7, 0.6, -Math.abs(b.vx) * 0.2, 0);
+            }
+
+            // Collide with UI ledges when falling onto them
+            let destroyed = false;
+            if (b.vy > 1.5) {
+              for (const ledge of ledges.values()) {
+                if (
+                  b.x >= ledge.x &&
+                  b.x <= ledge.x + ledge.w &&
+                  prevY + b.r <= ledge.y + 8 &&
+                  b.y + b.r >= ledge.y
+                ) {
+                  splatSnowball(b, b.x, ledge.y, ledge);
+                  snowballs.splice(i, 1);
+                  destroyed = true;
+                  break;
+                }
+              }
+            }
+            if (destroyed) continue;
+
+            // Collide with another snowball!
+            for (let j = i - 1; j >= 0; j--) {
+              const other = snowballs[j];
+              if (other.held) continue;
+              const dx = b.x - other.x;
+              const dy = b.y - other.y;
+              const minD = b.r + other.r;
+              if (dx * dx + dy * dy < minD * minD) {
+                const mx = (b.x + other.x) * 0.5;
+                const my = (b.y + other.y) * 0.5;
+                splatSnowball(b, mx, my);
+                splatSnowball(other, mx, my);
+                snowballs.splice(i, 1);
+                snowballs.splice(j, 1);
+                i = Math.min(i - 1, snowballs.length);
+                destroyed = true;
+                break;
+              }
+            }
+            if (destroyed) continue;
+
+            // Bottom ground snowbank impact
+            const groundTopY = height - getGroundHeightAt(b.x);
+            if (b.y + b.r * 0.72 >= groundTopY) {
+              if (b.vy > 5.8 || spd > 8.5) {
+                splatSnowball(b, b.x, groundTopY - 2);
+                snowballs.splice(i, 1);
+                continue;
+              } else {
+                // Soft landing / gentle roll to rest on the snowbank
+                b.y = groundTopY - b.r * 0.68;
+                b.vy = -b.vy * 0.24;
+                b.vx *= 0.64;
+                b.vrot = b.vx * 0.04;
+                if (Math.hypot(b.vx, b.vy) < 1.35) {
+                  b.vx = 0;
+                  b.vy = 0;
+                  b.vrot = 0;
+                  b.resting = true;
+                }
+                spawnSnowPowder(b.x, groundTopY - 2, 6, 0.55, 0.9);
+              }
+            }
+          } else if (b.resting) {
+            // Keep resting snowball nestled cleanly atop the live snowbank heightmap
+            const groundTopY = height - getGroundHeightAt(b.x);
+            b.y += (groundTopY - b.r * 0.66 - b.y) * 0.25;
+          }
+
+          drawSnowball(b);
+        }
+
+        // Update & draw soft matte snow powder bursts & splats
+        for (let i = snowSplats.length - 1; i >= 0; i--) {
+          const sp = snowSplats[i];
+          sp.life++;
+          if (sp.life >= sp.maxLife) {
+            snowSplats.splice(i, 1);
+            continue;
+          }
+          sp.vx *= 0.94;
+          sp.vy = sp.vy * 0.94 + (sp.isCrystal ? 0.19 : 0.11);
+          sp.x += sp.vx;
+          sp.y += sp.vy;
+          const fade = 1 - sp.life / sp.maxLife;
+          const a = sp.alpha * fade * fade;
+          if (sp.isCrystal) {
+            ctx.fillStyle = isDark ? `rgba(255,255,255,${a})` : `rgba(148,163,184,${a})`;
+            ctx.beginPath();
+            ctx.arc(sp.x, sp.y, sp.r, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (snowSprites) {
+            ctx.globalAlpha = Math.max(0, Math.min(1, a));
+            const sz = sp.r * 2.6;
+            ctx.drawImage(snowSprites.puff, sp.x - sz * 0.5, sp.y - sz * 0.5, sz, sz);
+            ctx.globalAlpha = 1;
+          }
+        }
+      }
 
       // Gentle occasional distant rockets for fireworks events
       if (effect === 'fireworks') {
@@ -1399,7 +2420,7 @@ export function SeasonalCanvas({
         ctx.stroke();
       }
 
-      // Update & draw brushed/popped burst particles
+      // Update & draw brushed/popped burst particles (non-snow events)
       for (let i = pieces.length - 1; i >= 0; i--) {
         const b = pieces[i];
         b.vx *= b.drag;
@@ -1453,10 +2474,14 @@ export function SeasonalCanvas({
       window.cancelAnimationFrame(rafId);
       window.clearInterval(scanTimer);
       ro.disconnect();
+      roSnowAware.disconnect();
+      setGrabCursor('');
       parent.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerleave', onPointerLeave);
       window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointerup', releaseSnowball);
+      window.removeEventListener('pointercancel', releaseSnowball);
       window.removeEventListener(BURST_EVENT_NAME, onBurstEvent);
       document.removeEventListener('visibilitychange', onVisibility);
     };
@@ -1541,7 +2566,9 @@ export function FallingEventPhrases({
     const el = containerRef.current;
     if (!el) return;
     const update = () => {
-      setSize({ w: el.clientWidth || 1024, h: el.clientHeight || 720 });
+      const nw = el.clientWidth || 1024;
+      const nh = el.clientHeight || 720;
+      setSize((prev) => (prev.w === nw && prev.h === nh ? prev : { w: nw, h: nh }));
     };
     update();
     const ro = new ResizeObserver(update);
@@ -1592,7 +2619,7 @@ export function FallingEventPhrases({
     timersRef.current = {};
 
     if (!enabled || dimmed || phrases.length === 0) {
-      setSlots([]);
+      setSlots((prev) => (prev.length === 0 ? prev : []));
       return;
     }
 
