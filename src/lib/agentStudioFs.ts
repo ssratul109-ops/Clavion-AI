@@ -133,9 +133,13 @@ export function deleteStudioFile(files: StudioFile[], rawPath: string): StudioFi
 
 /**
  * Compiles a multi-file virtual web project into a single sandboxed HTML document
- * so CSS stylesheets and JS modules linked from index.html run live inside the preview iframe.
+ * so CSS stylesheets, JS modules, and uploaded image assets linked from index.html run live inside the preview iframe.
  */
-export function composePreviewHtml(files: StudioFile[], previewId: string): string {
+export function composePreviewHtml(
+  files: StudioFile[],
+  previewId: string,
+  assetDataUrls: Record<string, string> = {},
+): string {
   const htmlFile =
     files.find((f) => f.path === 'index.html') ||
     files.find((f) => getFileExtension(f.path) === 'html') ||
@@ -170,6 +174,31 @@ export function composePreviewHtml(files: StudioFile[], previewId: string): stri
   const resolveLocalAssetKey = (rawRef: string): string | null => {
     const cleanRef = rawRef.trim().split(/[?#]/)[0];
     return normalizeStudioPath(cleanRef);
+  };
+
+  // Build normalized lookup table for user-uploaded assets (supports assets/foo.jpg, ./assets/foo.jpg, /assets/foo.jpg, or bare foo.jpg)
+  const normalizedAssetLookup: Record<string, string> = {};
+  for (const [assetPath, dataUrl] of Object.entries(assetDataUrls)) {
+    if (!assetPath || !dataUrl) continue;
+    const clean = assetPath.replace(/^\.?\//, '');
+    normalizedAssetLookup[clean] = dataUrl;
+    normalizedAssetLookup[clean.toLowerCase()] = dataUrl;
+    const bare = clean.split('/').pop();
+    if (bare) {
+      normalizedAssetLookup[bare] = dataUrl;
+      normalizedAssetLookup[bare.toLowerCase()] = dataUrl;
+    }
+  }
+  const hasUploadedAssets = Object.keys(assetDataUrls).length > 0;
+
+  const resolveUploadedAssetUrl = (rawRef: string): string | null => {
+    if (!hasUploadedAssets) return null;
+    const cleaned = decodeURIComponent(rawRef.trim().split(/[?#]/)[0]).replace(/^\.?\//, '').replace(/^\/+/, '');
+    return (
+      normalizedAssetLookup[cleaned] ||
+      normalizedAssetLookup[cleaned.toLowerCase()] ||
+      null
+    );
   };
 
   const deferredScripts: string[] = [];
@@ -225,13 +254,30 @@ export function composePreviewHtml(files: StudioFile[], previewId: string): stri
     },
   );
 
+  // Resolve static <img src="assets/..."> references directly when present in HTML
+  if (hasUploadedAssets) {
+    html = html.replace(
+      /(<img\b[^>]*\bsrc\s*=\s*["'])([^"']+)(["'][^>]*>)/gi,
+      (full, prefix: string, src: string, suffix: string) => {
+        if (/^(?:https?:|data:|blob:|\/\/)/i.test(src)) return full;
+        const resolved = resolveUploadedAssetUrl(src);
+        return resolved ? `${prefix}${resolved}${suffix}` : full;
+      },
+    );
+  }
+
+  // Runtime uploaded-asset bridge (handles dynamic JS templates like `innerHTML = '<img src="assets/foo.jpg">'`)
+  const assetResolverScript = hasUploadedAssets
+    ? `<script>(function(){var A=${JSON.stringify(normalizedAssetLookup).replace(/</g, '\\u003c')};function resolve(u){if(!u||/^(?:https?:|data:|blob:|\\/\\/)/i.test(u))return null;var k;try{k=decodeURIComponent(String(u).trim().split(/[?#]/)[0]);}catch(_){k=String(u).trim().split(/[?#]/)[0];}k=k.replace(/^\\.?\\//,'').replace(/^\\/+/, '');return A[k]||A[k.toLowerCase()]||A[k.split('/').pop()]||A[(k.split('/').pop()||'').toLowerCase()]||null;}function patchImg(img){if(!img||img.tagName!=='IMG')return;var raw=img.getAttribute('src');var hit=resolve(raw);if(hit&&img.src!==hit)img.src=hit;}function scan(root){if(!root||!root.querySelectorAll)return;var imgs=root.querySelectorAll('img');for(var i=0;i<imgs.length;i++)patchImg(imgs[i]);}if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',function(){scan(document);});}else{scan(document);}new MutationObserver(function(muts){for(var i=0;i<muts.length;i++){var m=muts[i];if(m.type==='attributes'&&m.target&&m.target.tagName==='IMG')patchImg(m.target);for(var j=0;j<m.addedNodes.length;j++){var n=m.addedNodes[j];if(n.nodeType===1){if(n.tagName==='IMG')patchImg(n);else scan(n);}}}}).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['src']});document.addEventListener('error',function(e){if(e.target&&e.target.tagName==='IMG')patchImg(e.target);},true);})();</script>`
+    : '';
+
   // Inject console capture bridge + safe in-memory storage shim so sandboxed apps using localStorage never throw SecurityError
   const consoleBridge = `<script>(function(){try{window.localStorage.length;}catch(_){function mkStore(){var d=Object.create(null);return{getItem:function(k){return Object.prototype.hasOwnProperty.call(d,k)?d[k]:null;},setItem:function(k,v){d[String(k)]=String(v);},removeItem:function(k){delete d[String(k)];},clear:function(){d=Object.create(null);},key:function(i){return Object.keys(d)[i]||null;},get length(){return Object.keys(d).length;}};}try{Object.defineProperty(window,'localStorage',{value:mkStore(),configurable:true});}catch(__){}try{Object.defineProperty(window,'sessionStorage',{value:mkStore(),configurable:true});}catch(__){}}var pid=${JSON.stringify(
     previewId,
   ).replace(
     /</g,
     '\\u003c',
-  )};function fmt(v){if(typeof v==='string')return v;try{return JSON.stringify(v);}catch(_){return String(v);}}['log','warn','error'].forEach(function(lvl){var orig=console[lvl];console[lvl]=function(){try{var msg=Array.prototype.slice.call(arguments).map(fmt).join(' ').slice(0,800);parent.postMessage({source:'clavion-studio-console',previewId:pid,level:lvl,message:msg},'*');}catch(_){}if(orig)return orig.apply(console,arguments);};});})();</script>`;
+  )};function fmt(v){if(typeof v==='string')return v;try{return JSON.stringify(v);}catch(_){return String(v);}}['log','warn','error'].forEach(function(lvl){var orig=console[lvl];console[lvl]=function(){try{var msg=Array.prototype.slice.call(arguments).map(fmt).join(' ').slice(0,800);parent.postMessage({source:'clavion-studio-console',previewId:pid,level:lvl,message:msg},'*');}catch(_){}if(orig)return orig.apply(console,arguments);};});})();</script>${assetResolverScript}`;
 
   // Append any orphan .css files not explicitly referenced so nothing is lost
   const extraCss = files
@@ -269,10 +315,23 @@ export function composePreviewHtml(files: StudioFile[], previewId: string): stri
   return buildHtmlPreviewDoc(withConsole, false, previewId);
 }
 
-export async function exportProjectAsZip(project: StudioProject): Promise<void> {
+export async function exportProjectAsZip(
+  project: StudioProject,
+  assetDataUrls: Record<string, string> = {},
+): Promise<void> {
   const zip = new JSZip();
   for (const file of project.files) {
     zip.file(file.path, file.content);
+  }
+  for (const [assetPath, dataUrl] of Object.entries(assetDataUrls)) {
+    const cleanPath = normalizeStudioPath(assetPath);
+    if (!cleanPath) continue;
+    const commaIdx = dataUrl.indexOf(',');
+    if (commaIdx < 0) continue;
+    const base64 = dataUrl.slice(commaIdx + 1);
+    if (base64) {
+      zip.file(cleanPath, base64, { base64: true });
+    }
   }
   if (!project.files.some((f) => f.path.toLowerCase() === 'readme.md')) {
     zip.file(
@@ -294,6 +353,64 @@ export async function exportProjectAsZip(project: StudioProject): Promise<void> 
   a.click();
   a.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1200);
+}
+
+const ASSET_DB_NAME = 'clavion_studio_assets_v1';
+const ASSET_STORE_NAME = 'project_assets';
+
+function openStudioAssetDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(ASSET_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(ASSET_STORE_NAME)) {
+          db.createObjectStore(ASSET_STORE_NAME);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+export async function loadStudioProjectAssets(projectId: string): Promise<Record<string, string>> {
+  const db = await openStudioAssetDb();
+  if (!db) return {};
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(ASSET_STORE_NAME, 'readonly');
+      const req = tx.objectStore(ASSET_STORE_NAME).get(projectId);
+      req.onsuccess = () => {
+        const val = req.result;
+        resolve(val && typeof val === 'object' ? (val as Record<string, string>) : {});
+      };
+      req.onerror = () => resolve({});
+    } catch {
+      resolve({});
+    }
+  });
+}
+
+export async function saveStudioProjectAssets(
+  projectId: string,
+  assets: Record<string, string>,
+): Promise<void> {
+  const db = await openStudioAssetDb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(ASSET_STORE_NAME, 'readwrite');
+      tx.objectStore(ASSET_STORE_NAME).put(assets, projectId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
 }
 
 export function loadStudioProjects(): StudioProject[] {

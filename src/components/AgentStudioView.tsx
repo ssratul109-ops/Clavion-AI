@@ -46,6 +46,7 @@ import {
   AGENT_MAX_ATTACHMENTS,
   formatAttachmentSize,
   readAgentFiles,
+  sanitizeStudioAssetPath,
   toAttachmentMetaList,
 } from '../lib/agentAttachments';
 import type { AttachmentPayload } from '../types/clavion';
@@ -54,8 +55,10 @@ import {
   createEmptyProject,
   deleteStudioFile,
   exportProjectAsZip,
+  loadStudioProjectAssets,
   loadStudioProjects,
   normalizeStudioPath,
+  saveStudioProjectAssets,
   saveStudioProjects,
   upsertStudioFile,
   type StudioCitation,
@@ -158,6 +161,7 @@ export function AgentStudioView({
   const [promptDraft, setPromptDraft] = useState('');
   const [attachedFiles, setAttachedFiles] = useState<AttachmentPayload[]>([]);
   const [attachError, setAttachError] = useState<string | null>(null);
+  const [projectAssets, setProjectAssets] = useState<Record<string, Record<string, string>>>({});
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [running, setRunning] = useState(false);
   const [liveStatus, setLiveStatus] = useState<string>('');
@@ -181,6 +185,25 @@ export function AgentStudioView({
   useEffect(() => {
     saveStudioProjects(projects);
   }, [projects]);
+
+  // Load persisted image assets for the active project from IndexedDB
+  useEffect(() => {
+    if (!activeProjectId) return;
+    let cancelled = false;
+    void loadStudioProjectAssets(activeProjectId).then((loaded) => {
+      if (cancelled || Object.keys(loaded).length === 0) return;
+      setProjectAssets((prev) => ({
+        ...prev,
+        [activeProjectId]: {
+          ...loaded,
+          ...(prev[activeProjectId] || {}),
+        },
+      }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeProjectId]);
 
   // Keep selectedFilePath valid when files change or project switches
   useEffect(() => {
@@ -298,8 +321,8 @@ export function AgentStudioView({
 
   const previewHtml = useMemo(() => {
     if (!activeProject || activeProject.files.length === 0) return '';
-    return composePreviewHtml(activeProject.files, previewId);
-  }, [activeProject, previewId]);
+    return composePreviewHtml(activeProject.files, previewId, projectAssets[activeProject.id] || {});
+  }, [activeProject, previewId, projectAssets]);
 
   const errorCount = useMemo(
     () => consoleLogs.filter((l) => l.level === 'error').length,
@@ -406,7 +429,7 @@ export function AgentStudioView({
     if (!activeProject || activeProject.files.length === 0 || exportingZip) return;
     setExportingZip(true);
     try {
-      await exportProjectAsZip(activeProject);
+      await exportProjectAsZip(activeProject, projectAssets[activeProject.id] || {});
     } finally {
       setExportingZip(false);
     }
@@ -558,15 +581,37 @@ export function AgentStudioView({
       content: f.content,
     }));
 
+    const existingMounted = projectAssets[projectId] || {};
+    const mountedMap: Record<string, string> = { ...existingMounted };
+    const usedAssetSet = new Set(Object.keys(mountedMap).map((k) => k.toLowerCase()));
+    let mountedNewAssets = false;
+
     const attachmentsPayload = attachmentsToSend.map(
-      ({ name, mimeType, size, dataBase64, textContent }) => ({
-        name,
-        mimeType,
-        size,
-        dataBase64,
-        textContent,
-      }),
+      ({ name, mimeType, size, dataBase64, textContent }) => {
+        let assetPath: string | undefined;
+        if (dataBase64 && mimeType.startsWith('image/')) {
+          assetPath = sanitizeStudioAssetPath(name, usedAssetSet);
+          mountedMap[assetPath] = `data:${mimeType};base64,${dataBase64}`;
+          mountedNewAssets = true;
+        }
+        return {
+          name,
+          assetPath,
+          mimeType,
+          size,
+          dataBase64,
+          textContent,
+        };
+      },
     );
+
+    if (mountedNewAssets) {
+      setProjectAssets((prev) => ({
+        ...prev,
+        [projectId]: mountedMap,
+      }));
+      void saveStudioProjectAssets(projectId, mountedMap);
+    }
 
     updateProjectById(projectId, (p) => ({
       ...p,
@@ -581,8 +626,129 @@ export function AgentStudioView({
     abortRef.current = controller;
 
     let wroteAnyFile = false;
+    let gotOutputOrError = false;
+
+    const processSseChunk = (chunk: string) => {
+      const line = chunk.trim();
+      if (!line.startsWith('data:')) return;
+      const rawJson = line.slice(5).trim();
+      if (!rawJson || rawJson === '[DONE]') return;
+      let ev: Record<string, unknown>;
+      try {
+        ev = JSON.parse(rawJson) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      if (ev.type === 'plan' && Array.isArray(ev.steps)) {
+        const steps = ev.steps as StudioPlanStep[];
+        updateProjectById(projectId, (p) => ({
+          ...p,
+          messages: p.messages.map((m) =>
+            m.id === assistantId ? { ...m, plan: steps } : m,
+          ),
+        }));
+      } else if (ev.type === 'status' && typeof ev.text === 'string' && ev.text.trim()) {
+        setLiveStatus(ev.text.trim());
+      } else if (ev.type === 'tool_start') {
+        const toolName = String(ev.name || 'tool');
+        const toolSummary = String(ev.summary || '');
+        setLiveStatus(toolSummary ? `${toolName} · ${toolSummary}` : toolName);
+        const trace: StudioToolTrace = {
+          id: String(ev.id || `tc_${Date.now()}`),
+          name: toolName,
+          summary: toolSummary,
+          filePath: typeof ev.filePath === 'string' ? ev.filePath : undefined,
+          status: 'running',
+        };
+        updateProjectById(projectId, (p) => ({
+          ...p,
+          messages: p.messages.map((m) =>
+            m.id === assistantId
+              ? { ...m, toolCalls: [...(m.toolCalls || []), trace] }
+              : m,
+          ),
+        }));
+      } else if (ev.type === 'tool_end') {
+        const id = String(ev.id || '');
+        const status = ev.status === 'error' ? 'error' : 'done';
+        const summary = String(ev.summary || '');
+        updateProjectById(projectId, (p) => ({
+          ...p,
+          messages: p.messages.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  toolCalls: (m.toolCalls || []).map((tc) =>
+                    tc.id === id
+                      ? {
+                          ...tc,
+                          status,
+                          summary: summary || tc.summary,
+                          filePath:
+                            typeof ev.filePath === 'string' ? ev.filePath : tc.filePath,
+                        }
+                      : tc,
+                  ),
+                }
+              : m,
+          ),
+        }));
+      } else if (ev.type === 'file_write' && typeof ev.path === 'string' && typeof ev.content === 'string') {
+        const filePath = ev.path;
+        const content = ev.content;
+        wroteAnyFile = true;
+        gotOutputOrError = true;
+        updateProjectById(projectId, (p) => {
+          const resFile = upsertStudioFile(p.files, filePath, content);
+          if (!resFile) return p;
+          return { ...p, files: resFile.files, updatedAtMs: Date.now() };
+        });
+        setSelectedFilePath((curr) => curr || filePath);
+        setConsoleLogs([]);
+        setLastPreviewError(null);
+        setPreviewRevision((r) => r + 1);
+      } else if (ev.type === 'file_delete' && typeof ev.path === 'string') {
+        const filePath = ev.path;
+        updateProjectById(projectId, (p) => ({
+          ...p,
+          files: deleteStudioFile(p.files, filePath),
+          updatedAtMs: Date.now(),
+        }));
+        setPreviewRevision((r) => r + 1);
+      } else if (ev.type === 'token' && typeof ev.text === 'string') {
+        const textChunk = ev.text;
+        gotOutputOrError = true;
+        updateProjectById(projectId, (p) => ({
+          ...p,
+          messages: p.messages.map((m) =>
+            m.id === assistantId ? { ...m, content: m.content + textChunk } : m,
+          ),
+        }));
+      } else if (ev.type === 'citations' && Array.isArray(ev.citations)) {
+        const cites = ev.citations as StudioCitation[];
+        updateProjectById(projectId, (p) => ({
+          ...p,
+          messages: p.messages.map((m) =>
+            m.id === assistantId ? { ...m, citations: cites } : m,
+          ),
+        }));
+      } else if (ev.type === 'error') {
+        gotOutputOrError = true;
+        const errMsg = String(ev.error || 'Agent encountered an error.');
+        updateProjectById(projectId, (p) => ({
+          ...p,
+          messages: p.messages.map((m) =>
+            m.id === assistantId ? { ...m, error: errMsg } : m,
+          ),
+        }));
+      } else if (ev.type === 'done') {
+        gotOutputOrError = true;
+      }
+    };
 
     try {
+      const mountedAssetPaths = Object.keys(mountedMap);
       const res = await fetch('/api/agent-studio/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -593,13 +759,29 @@ export function AgentStudioView({
           history: historyPayload,
           attachedContext: ctxToSend?.detail || undefined,
           attachments: attachmentsPayload.length > 0 ? attachmentsPayload : undefined,
+          mountedAssetPaths: mountedAssetPaths.length > 0 ? mountedAssetPaths : undefined,
         }),
         signal: controller.signal,
       });
 
       if (!res.ok) {
-        const errData = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(errData.error || `Agent Studio error (${res.status})`);
+        const rawErrText = await res.text().catch(() => '');
+        let parsedErr = '';
+        if (rawErrText) {
+          try {
+            const errJson = JSON.parse(rawErrText) as { error?: string };
+            parsedErr = typeof errJson.error === 'string' ? errJson.error : '';
+          } catch {
+            // Non-JSON proxy error page (e.g., 413 / 502)
+          }
+        }
+        if (res.status === 413) {
+          throw new Error(
+            parsedErr ||
+              'The attached batch exceeds the request size limit. Try sending fewer images at once or smaller files.',
+          );
+        }
+        throw new Error(parsedErr || `Agent Studio error (${res.status}). Please try again.`);
       }
       if (!res.body) {
         throw new Error('No stream returned from Agent Studio.');
@@ -615,120 +797,26 @@ export function AgentStudioView({
         buffer += decoder.decode(value, { stream: true });
         const chunks = buffer.split('\n\n');
         buffer = chunks.pop() || '';
-
         for (const chunk of chunks) {
-          const line = chunk.trim();
-          if (!line.startsWith('data:')) continue;
-          const rawJson = line.slice(5).trim();
-          if (!rawJson || rawJson === '[DONE]') continue;
-          let ev: Record<string, unknown>;
-          try {
-            ev = JSON.parse(rawJson) as Record<string, unknown>;
-          } catch {
-            continue;
-          }
-
-          if (ev.type === 'plan' && Array.isArray(ev.steps)) {
-            const steps = ev.steps as StudioPlanStep[];
-            updateProjectById(projectId, (p) => ({
-              ...p,
-              messages: p.messages.map((m) =>
-                m.id === assistantId ? { ...m, plan: steps } : m,
-              ),
-            }));
-          } else if (ev.type === 'status' && typeof ev.text === 'string' && ev.text.trim()) {
-            setLiveStatus(ev.text.trim());
-          } else if (ev.type === 'tool_start') {
-            const toolName = String(ev.name || 'tool');
-            const toolSummary = String(ev.summary || '');
-            setLiveStatus(toolSummary ? `${toolName} · ${toolSummary}` : toolName);
-            const trace: StudioToolTrace = {
-              id: String(ev.id || `tc_${Date.now()}`),
-              name: toolName,
-              summary: toolSummary,
-              filePath: typeof ev.filePath === 'string' ? ev.filePath : undefined,
-              status: 'running',
-            };
-            updateProjectById(projectId, (p) => ({
-              ...p,
-              messages: p.messages.map((m) =>
-                m.id === assistantId
-                  ? { ...m, toolCalls: [...(m.toolCalls || []), trace] }
-                  : m,
-              ),
-            }));
-          } else if (ev.type === 'tool_end') {
-            const id = String(ev.id || '');
-            const status = ev.status === 'error' ? 'error' : 'done';
-            const summary = String(ev.summary || '');
-            updateProjectById(projectId, (p) => ({
-              ...p,
-              messages: p.messages.map((m) =>
-                m.id === assistantId
-                  ? {
-                      ...m,
-                      toolCalls: (m.toolCalls || []).map((tc) =>
-                        tc.id === id
-                          ? {
-                              ...tc,
-                              status,
-                              summary: summary || tc.summary,
-                              filePath:
-                                typeof ev.filePath === 'string' ? ev.filePath : tc.filePath,
-                            }
-                          : tc,
-                      ),
-                    }
-                  : m,
-              ),
-            }));
-          } else if (ev.type === 'file_write' && typeof ev.path === 'string' && typeof ev.content === 'string') {
-            const filePath = ev.path;
-            const content = ev.content;
-            wroteAnyFile = true;
-            updateProjectById(projectId, (p) => {
-              const resFile = upsertStudioFile(p.files, filePath, content);
-              if (!resFile) return p;
-              return { ...p, files: resFile.files, updatedAtMs: Date.now() };
-            });
-            setSelectedFilePath((curr) => curr || filePath);
-            setConsoleLogs([]);
-            setLastPreviewError(null);
-            setPreviewRevision((r) => r + 1);
-          } else if (ev.type === 'file_delete' && typeof ev.path === 'string') {
-            const filePath = ev.path;
-            updateProjectById(projectId, (p) => ({
-              ...p,
-              files: deleteStudioFile(p.files, filePath),
-              updatedAtMs: Date.now(),
-            }));
-            setPreviewRevision((r) => r + 1);
-          } else if (ev.type === 'token' && typeof ev.text === 'string') {
-            const textChunk = ev.text;
-            updateProjectById(projectId, (p) => ({
-              ...p,
-              messages: p.messages.map((m) =>
-                m.id === assistantId ? { ...m, content: m.content + textChunk } : m,
-              ),
-            }));
-          } else if (ev.type === 'citations' && Array.isArray(ev.citations)) {
-            const cites = ev.citations as StudioCitation[];
-            updateProjectById(projectId, (p) => ({
-              ...p,
-              messages: p.messages.map((m) =>
-                m.id === assistantId ? { ...m, citations: cites } : m,
-              ),
-            }));
-          } else if (ev.type === 'error') {
-            const errMsg = String(ev.error || 'Agent encountered an error.');
-            updateProjectById(projectId, (p) => ({
-              ...p,
-              messages: p.messages.map((m) =>
-                m.id === assistantId ? { ...m, error: errMsg } : m,
-              ),
-            }));
-          }
+          processSseChunk(chunk);
         }
+      }
+      if (buffer.trim()) {
+        processSseChunk(buffer);
+      }
+
+      if (!gotOutputOrError && !controller.signal.aborted) {
+        updateProjectById(projectId, (p) => ({
+          ...p,
+          messages: p.messages.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  error: 'The agent connection closed before responding. Please try sending your message again.',
+                }
+              : m,
+          ),
+        }));
       }
 
       if (wroteAnyFile) {
@@ -828,7 +916,7 @@ export function AgentStudioView({
                   Drop images, PDFs, audio, or code files
                 </div>
                 <div className="text-[12px] text-[var(--clavion-ink-muted)]">
-                  Up to 6 files per message
+                  Up to {AGENT_MAX_ATTACHMENTS} files per message
                 </div>
               </div>
             )}
@@ -1164,6 +1252,20 @@ export function AgentStudioView({
                             {msg.error}
                           </div>
                         )}
+
+                        {/* Safeguard so older incomplete runs never render an invisible blank bubble */}
+                        {!(
+                          running &&
+                          msg.id === activeProject.messages[activeProject.messages.length - 1]?.id
+                        ) &&
+                          !msg.content &&
+                          !msg.error &&
+                          (!msg.toolCalls || msg.toolCalls.length === 0) &&
+                          (!msg.plan || msg.plan.length === 0) && (
+                            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-[12.5px] text-amber-800 dark:text-amber-300">
+                              No response completed for this turn (for example if the request was interrupted or too large). Try sending your request again.
+                            </div>
+                          )}
 
                         {/* Verified Citations */}
                         {msg.citations && msg.citations.length > 0 && (

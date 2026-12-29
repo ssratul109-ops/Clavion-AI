@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { sanitizeStudioAssetPath } from '../src/lib/agentAttachments';
 import {
   composePreviewHtml,
   deleteStudioFile,
@@ -87,5 +88,36 @@ test('composePreviewHtml executes <head> defer scripts after body and enforces h
   const bodyIdx = html.indexOf('<main id="app">');
   const scriptIdx = html.indexOf('document.getElementById("app").textContent = "ok";');
   assert.ok(bodyIdx > 0 && scriptIdx > bodyIdx, 'Deferred head script must run after body DOM');
+});
+
+test('sanitizeStudioAssetPath deduplicates names and composePreviewHtml mounts uploaded image assets', () => {
+  const used = new Set<string>();
+  const p1 = sanitizeStudioAssetPath('../Model posing in blue.jpg', used);
+  const p2 = sanitizeStudioAssetPath('Model posing in blue.jpg', used);
+  assert.equal(p1, 'assets/Model_posing_in_blue.jpg');
+  assert.equal(p2, 'assets/Model_posing_in_blue_2.jpg');
+
+  const dataUrl = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+  const files = [
+    {
+      path: 'index.html',
+      content:
+        '<!doctype html><html><head></head><body><img class="static-pic" src="assets/Model_posing_in_blue.jpg"><div id="grid"></div><script src="app.js"></script></body></html>',
+      updatedAtMs: 1,
+    },
+    {
+      path: 'app.js',
+      content:
+        'document.getElementById("grid").innerHTML = `<img src="assets/Model_posing_in_blue_2.jpg">`;',
+      updatedAtMs: 1,
+    },
+  ];
+  const html = composePreviewHtml(files, 'asset_proj', {
+    [p1]: dataUrl,
+    [p2]: dataUrl,
+  });
+  assert.ok(html.includes(`src="${dataUrl}"`), 'Static HTML asset img should resolve directly');
+  assert.ok(html.includes('MutationObserver'), 'Runtime asset resolver bridge should be injected');
+  assert.ok(html.includes('Model_posing_in_blue_2.jpg'), 'Lookup map should carry second asset');
 });
 

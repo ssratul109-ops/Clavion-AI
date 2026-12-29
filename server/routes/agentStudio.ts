@@ -349,7 +349,9 @@ function buildStudioSystemInstruction(
 - Always create modular, complete HTML + CSS + JavaScript apps (usually index.html, styles.css, app.js) that work instantly in the browser with ZERO build step required.
 - Write COMPLETE styles.css rules for EVERY single class, layout, button, input, select, card, footer, drawer, modal, toast, and responsive breakpoint — never stop halfway or leave unstyled sections.
 - Any overlay UI (cart drawer, wishlist drawer, search overlay, checkout modal, mobile nav drawer, notification toast, or multi-step quiz screens) MUST default to hidden (e.g., display: none or off-canvas visibility: hidden + pointer-events: none unless .open / .active is present) so closed panels never dump at the bottom of the page.
-- Visuals & Photography: NEVER put bare emojis (like ✨, 🖤, ☀️, 🎀) inside empty grey product or category cards, and never invent memorized images.unsplash.com URLs! Call stock_images (2-3 descriptive words per query) and use ONLY the exact HTTPS imageUrl values returned, with crisp <img alt="..." onerror="..."> + refined editorial SVG/gradient artwork fallback. Also ensure top-level nav/header links collapse cleanly into a menu button or wrap nicely below 960px so narrow split-pane previews (~760px) never clip the logo or icons.
+- Visuals & Photography:
+  • If the prompt includes "[Uploaded Image Assets Ready in Workspace]", those user photos are ALREADY mounted cleanly in Preview & ZIP export at their exact relative paths (e.g., "assets/Model_posing_in_blue.jpg"). Always use their EXACT "assets/..." paths directly inside <img src="assets/..."> or JS product/collection arrays so buyers see the user's real uploaded photos! When the user asks to add each/every uploaded photo to a collection or gallery, include ALL listed assets without skipping any.
+  • Otherwise, NEVER put bare emojis (like ✨, 🖤, ☀️, 🎀) inside empty grey product or category cards, and never invent memorized images.unsplash.com URLs! Call stock_images (2-3 descriptive words per query) and use ONLY the exact HTTPS imageUrl values returned, with crisp <img alt="..." onerror="..."> + refined editorial SVG/gradient artwork fallback. Also ensure top-level nav/header links collapse cleanly into a menu button or wrap nicely below 960px so narrow split-pane previews (~760px) never clip the logo or icons.
 - localStorage and sessionStorage work seamlessly inside the preview sandbox.
 - Never use window.alert, window.confirm, or window.prompt — build inline UI dialogs/toasts instead.`,
     `AUTONOMOUS ENGINEERING WORKFLOW (FOLLOW STRICTLY):
@@ -829,7 +831,9 @@ router.post('/stream', async (req: Request, res: Response) => {
 
   interface SanitizedAttachment {
     name: string;
+    assetPath?: string;
     mimeType: string;
+    size: number;
     dataBase64?: string;
     textContent?: string;
   }
@@ -840,10 +844,18 @@ router.post('/stream', async (req: Request, res: Response) => {
       const obj = rawAtt as Record<string, unknown>;
       const name = String(obj.name || 'attachment').replace(/[\r\n\t]+/g, ' ').slice(0, 120);
       const mimeType = String(obj.mimeType || 'application/octet-stream').toLowerCase().slice(0, 80);
+      const size = typeof obj.size === 'number' && Number.isFinite(obj.size) ? Math.max(0, obj.size) : 0;
+      const candidateAssetPath =
+        typeof obj.assetPath === 'string' ? normalizePath(obj.assetPath) : null;
+      const safeAssetPath =
+        candidateAssetPath && candidateAssetPath.startsWith('assets/')
+          ? candidateAssetPath
+          : undefined;
       if (typeof obj.textContent === 'string' && obj.textContent.length > 0) {
         attachments.push({
           name,
           mimeType,
+          size,
           textContent: obj.textContent.slice(0, 200_000),
         });
       } else if (
@@ -856,10 +868,31 @@ router.post('/stream', async (req: Request, res: Response) => {
       ) {
         attachments.push({
           name,
+          assetPath: safeAssetPath,
           mimeType,
+          size,
           dataBase64: obj.dataBase64,
         });
       }
+    }
+  }
+
+  const mountedAssetPaths: string[] = [];
+  const seenMountedLower = new Set<string>();
+  const registerMountedAsset = (p: string) => {
+    const clean = normalizePath(p);
+    if (!clean || !clean.startsWith('assets/')) return;
+    const low = clean.toLowerCase();
+    if (seenMountedLower.has(low)) return;
+    seenMountedLower.add(low);
+    mountedAssetPaths.push(clean);
+  };
+  for (const att of attachments) {
+    if (att.assetPath) registerMountedAsset(att.assetPath);
+  }
+  if (Array.isArray(body.mountedAssetPaths)) {
+    for (const rawP of body.mountedAssetPaths.slice(0, 100)) {
+      if (typeof rawP === 'string') registerMountedAsset(rawP);
     }
   }
 
@@ -909,8 +942,39 @@ router.post('/stream', async (req: Request, res: Response) => {
     )
     .join('\n\n');
 
+  const formatAssetLabel = (nameOrPath: string) =>
+    nameOrPath
+      .replace(/^assets\//i, '')
+      .replace(/\.[a-z0-9]+$/i, '')
+      .replace(/[_-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim() || 'Uploaded photo';
+
+  const currentImageAssets = attachments.filter((a) => a.assetPath && a.mimeType.startsWith('image/'));
+  const currentAssetSet = new Set(
+    currentImageAssets.map((a) => String(a.assetPath).toLowerCase()),
+  );
+  const priorMountedAssets = mountedAssetPaths.filter((p) => !currentAssetSet.has(p.toLowerCase()));
+
+  const imageManifestLines: string[] = [];
+  for (const img of currentImageAssets) {
+    const kb = Math.max(1, Math.round((img.size || img.dataBase64?.length || 1024) / 1024));
+    imageManifestLines.push(
+      `- ${img.assetPath} (${img.mimeType}, ~${kb} KB) — original file "${img.name}", suggested title: "${formatAssetLabel(img.name)}"`,
+    );
+  }
+  for (const p of priorMountedAssets) {
+    imageManifestLines.push(`- ${p} (previously mounted in workspace) — suggested title: "${formatAssetLabel(p)}"`);
+  }
+
+  const uploadedAssetsManifest =
+    imageManifestLines.length > 0
+      ? `\n[Uploaded Image Assets Ready in Workspace (${imageManifestLines.length} total)]\nUse these EXACT relative paths in index.html / app.js (<img src="assets/...">) so buyers see the user's real uploaded photos in the live preview and ZIP export. IMPORTANT: include EVERY listed asset below when building/updating collections or galleries:\n${imageManifestLines.join('\n')}`
+      : '';
+
   const contextualPrompt = [
     prompt,
+    uploadedAssetsManifest,
     textAttachmentsBlock ? `\n[User-Attached Files]\n${textAttachmentsBlock}` : '',
     typeof body.attachedContext === 'string' && body.attachedContext.trim()
       ? `\n[Attached Context from Preview/Console]\n${body.attachedContext.trim().slice(0, 4000)}`
@@ -923,27 +987,41 @@ router.post('/stream', async (req: Request, res: Response) => {
     ? `Recent conversation:\n${historySummary}\n\nCurrent request:\n${contextualPrompt}`
     : contextualPrompt;
 
+  // Keep inline vision parts comfortably below Gemini's 20 MB payload cap; ALL 50 assets stay in the text manifest above
+  const MAX_INLINE_VISION_ITEMS = 12;
+  const MAX_INLINE_BINARY_CHARS = 7_500_000;
+  let inlineVisionCount = 0;
+  let inlineBinaryChars = 0;
+
   const userContentBlocks: Array<Record<string, unknown>> = [];
   for (const att of attachments) {
     if (!att.dataBase64) continue;
+    if (inlineVisionCount >= MAX_INLINE_VISION_ITEMS) break;
+    if (inlineBinaryChars + att.dataBase64.length > MAX_INLINE_BINARY_CHARS) continue;
     if (att.mimeType.startsWith('image/')) {
       userContentBlocks.push({
         type: 'image',
         mime_type: att.mimeType,
         data: att.dataBase64,
       });
+      inlineVisionCount += 1;
+      inlineBinaryChars += att.dataBase64.length;
     } else if (att.mimeType === 'application/pdf') {
       userContentBlocks.push({
         type: 'document',
         mime_type: att.mimeType,
         data: att.dataBase64,
       });
+      inlineVisionCount += 1;
+      inlineBinaryChars += att.dataBase64.length;
     } else if (att.mimeType.startsWith('audio/')) {
       userContentBlocks.push({
         type: 'audio',
         mime_type: att.mimeType,
         data: att.dataBase64,
       });
+      inlineVisionCount += 1;
+      inlineBinaryChars += att.dataBase64.length;
     }
   }
   userContentBlocks.push({ type: 'text', text: userMessage });
@@ -1333,6 +1411,7 @@ router.post('/stream', async (req: Request, res: Response) => {
     let round = 0;
     let verifiedAfterLastWrite = false;
     let autoRepairAttempts = 0;
+    let strippedInlineMediaOnRetry = false;
 
     while (round < MAX_TOOL_ROUNDS && !abortController.signal.aborted) {
       const activeModel = candidates[modelCursor];
@@ -1485,6 +1564,29 @@ router.post('/stream', async (req: Request, res: Response) => {
         round += 1;
       } catch (err) {
         lastModelError = err;
+        const errMsgLower = String(err instanceof Error ? err.message : err).toLowerCase();
+        const isPayloadTooLarge =
+          errMsgLower.includes('payload') ||
+          errMsgLower.includes('request size') ||
+          errMsgLower.includes('too large') ||
+          errMsgLower.includes('too many image') ||
+          errMsgLower.includes('exceeds');
+
+        // If an attached image/document batch still tripped model inline payload limits, retry using the mounted-asset text manifest
+        if (
+          isPayloadTooLarge &&
+          !strippedInlineMediaOnRetry &&
+          userContentBlocks.length > 1 &&
+          !abortController.signal.aborted
+        ) {
+          strippedInlineMediaOnRetry = true;
+          emit({ type: 'status', text: 'Compressing attachment context and retrying…' });
+          conversationSteps = wroteAnyFileThisRun
+            ? [{ type: 'user_input', content: [{ type: 'text', text: buildContinuationPrompt() }] }]
+            : [{ type: 'user_input', content: [{ type: 'text', text: userMessage }] }];
+          continue;
+        }
+
         markModelCooldown(activeModel, err);
 
         // Seamlessly fail over to the next healthy model (even mid-build!) with full virtual file context
@@ -1500,7 +1602,9 @@ router.post('/stream', async (req: Request, res: Response) => {
           // Strip foreign model thought signatures by starting a clean continuation with current VFS files
           conversationSteps = wroteAnyFileThisRun
             ? [{ type: 'user_input', content: [{ type: 'text', text: buildContinuationPrompt() }] }]
-            : [{ type: 'user_input', content: userContentBlocks }];
+            : strippedInlineMediaOnRetry
+              ? [{ type: 'user_input', content: [{ type: 'text', text: userMessage }] }]
+              : [{ type: 'user_input', content: userContentBlocks }];
           continue;
         }
         throw err;
