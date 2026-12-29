@@ -166,6 +166,83 @@ export async function fetchWebpageContent(rawUrl: string): Promise<{
   }
 }
 
+async function searchWikimediaImagesFallback(
+  query: string,
+  limit: number,
+): Promise<
+  Array<{
+    title: string;
+    imageUrl: string;
+    thumbnailUrl: string;
+    sourcePage: string;
+    creator: string;
+    license: string;
+    dimensions?: string;
+  }>
+> {
+  const endpoint = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+    `${query} filetype:bitmap`,
+  )}&gsrnamespace=6&gsrlimit=${limit}&prop=imageinfo&iiprop=url|extmetadata|dimensions&iiurlwidth=1200&format=json&origin=*`;
+  const res = await fetch(endpoint, {
+    signal: AbortSignal.timeout(5500),
+    headers: { 'User-Agent': 'ClavionAI-ImageSearch/1.0' },
+  });
+  if (!res.ok) return [];
+  const data = (await res.json()) as {
+    query?: {
+      pages?: Record<
+        string,
+        {
+          title?: string;
+          imageinfo?: Array<{
+            thumburl?: string;
+            url?: string;
+            descriptionurl?: string;
+            width?: number;
+            height?: number;
+            extmetadata?: {
+              Artist?: { value?: string };
+              LicenseShortName?: { value?: string };
+            };
+          }>;
+        }
+      >;
+    };
+  };
+  const pages = Object.values(data.query?.pages || {});
+  const items: Array<{
+    title: string;
+    imageUrl: string;
+    thumbnailUrl: string;
+    sourcePage: string;
+    creator: string;
+    license: string;
+    dimensions?: string;
+  }> = [];
+
+  for (const page of pages) {
+    const info = page.imageinfo?.[0];
+    const url = info?.thumburl || info?.url;
+    if (!url || !url.startsWith('https://')) continue;
+    const rawArtist = (info?.extmetadata?.Artist?.value || 'Wikimedia contributor')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const license = info?.extmetadata?.LicenseShortName?.value || 'CC';
+    items.push({
+      title: (page.title || query).replace(/^File:/i, '').slice(0, 120),
+      imageUrl: url,
+      thumbnailUrl: url,
+      sourcePage: info?.descriptionurl || url,
+      creator: rawArtist.slice(0, 80) || 'Wikimedia contributor',
+      license: license.slice(0, 40),
+      dimensions: info?.width && info?.height ? `${info.width}x${info.height}` : undefined,
+    });
+    if (items.length >= limit) break;
+  }
+  return items;
+}
+
 export async function searchStockImages(
   rawQuery: string,
   count = 4,
@@ -192,38 +269,63 @@ export async function searchStockImages(
   }
   const limit = Math.min(6, Math.max(1, count));
   try {
-    const endpoint = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&page_size=${limit}`;
-    const res = await fetch(endpoint, {
-      signal: AbortSignal.timeout(5500),
-      headers: { 'User-Agent': 'ClavionAI-ImageSearch/1.0' },
-    });
-    if (!res.ok) {
-      throw new Error(`Openverse returned HTTP ${res.status}`);
+    let items: Array<{
+      title: string;
+      imageUrl: string;
+      thumbnailUrl: string;
+      sourcePage: string;
+      creator: string;
+      license: string;
+      dimensions?: string;
+    }> = [];
+    let sourceName = 'openverse.org';
+
+    try {
+      const endpoint = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&page_size=${limit}`;
+      const res = await fetch(endpoint, {
+        signal: AbortSignal.timeout(5000),
+        headers: { 'User-Agent': 'ClavionAI-ImageSearch/1.0' },
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          results?: Array<{
+            title?: string;
+            url?: string;
+            thumbnail?: string;
+            foreign_landing_url?: string;
+            creator?: string;
+            license?: string;
+            width?: number;
+            height?: number;
+          }>;
+        };
+        items = (data.results || [])
+          .filter((r) => typeof r.url === 'string' && r.url.startsWith('https://'))
+          .slice(0, limit)
+          .map((r) => ({
+            title: (r.title || query).slice(0, 120),
+            imageUrl: r.url!,
+            thumbnailUrl: r.thumbnail || r.url!,
+            sourcePage: r.foreign_landing_url || r.url!,
+            creator: r.creator || 'Openverse contributor',
+            license: r.license || 'CC',
+            dimensions: r.width && r.height ? `${r.width}x${r.height}` : undefined,
+          }));
+      }
+    } catch {
+      // Fall through to Wikimedia Commons fallback
     }
-    const data = (await res.json()) as {
-      results?: Array<{
-        title?: string;
-        url?: string;
-        thumbnail?: string;
-        foreign_landing_url?: string;
-        creator?: string;
-        license?: string;
-        width?: number;
-        height?: number;
-      }>;
-    };
-    const items = (data.results || [])
-      .filter((r) => typeof r.url === 'string' && r.url.startsWith('https://'))
-      .slice(0, limit)
-      .map((r) => ({
-        title: (r.title || query).slice(0, 120),
-        imageUrl: r.url!,
-        thumbnailUrl: r.thumbnail || r.url!,
-        sourcePage: r.foreign_landing_url || r.url!,
-        creator: r.creator || 'Openverse contributor',
-        license: r.license || 'CC',
-        dimensions: r.width && r.height ? `${r.width}x${r.height}` : undefined,
-      }));
+
+    if (items.length === 0) {
+      sourceName = 'commons.wikimedia.org';
+      items = await searchWikimediaImagesFallback(query, limit);
+    }
+
+    if (items.length === 0 && query.split(/\s+/).length > 2) {
+      const shorterQuery = query.split(/\s+/).slice(0, 2).join(' ');
+      items = await searchWikimediaImagesFallback(shorterQuery, limit);
+    }
+
     if (items.length === 0) {
       return { ok: false, summary: `No free stock images found for "${query}"`, payload: { query, images: [] }, citations: [] };
     }
@@ -234,8 +336,8 @@ export async function searchStockImages(
       citations: items.map((item) => ({
         title: `${item.title} (${item.license})`,
         url: item.sourcePage,
-        snippet: `Openverse ${item.license.toUpperCase()} image by ${item.creator}${item.dimensions ? ` (${item.dimensions})` : ''}.`,
-        source: 'openverse.org',
+        snippet: `${sourceName} ${item.license.toUpperCase()} image by ${item.creator}${item.dimensions ? ` (${item.dimensions})` : ''}.`,
+        source: sourceName,
         imageUrl: item.imageUrl,
       })),
     };

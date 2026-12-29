@@ -8,6 +8,7 @@ import { fileURLToPath } from 'url';
 import { attachLiveWebSocketServer } from './server/ai/live.ts';
 import adminRouter from './server/routes/admin.ts';
 import agentRouter from './server/routes/agent.ts';
+import agentStudioRouter from './server/routes/agentStudio.ts';
 import apiRouter, { handleApkDownloadRequest } from './server/routes/api.ts';
 import paymentsRouter from './server/routes/payments.ts';
 import { startAgentWorker, stopAgentWorker } from './server/agent/worker.ts';
@@ -150,6 +151,7 @@ export async function createClavionApp(options?: { enableViteDev?: boolean }) {
   app.use('/api/admin', adminRouter);
   app.use('/api/payments', paymentsRouter);
   app.use('/api/agent-tasks', agentRouter);
+  app.use('/api/agent-studio', agentStudioRouter);
   app.use('/api', apiRouter);
 
   // Clean JSON errors for malformed JSON or oversized payloads on API routes

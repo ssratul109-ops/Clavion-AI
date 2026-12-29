@@ -20,6 +20,7 @@ import {
   LogOut,
   MessageCircle,
   MoreHorizontal,
+  Orbit,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
@@ -80,6 +81,7 @@ interface SidebarProps {
   onOpenLiveStudio: () => void;
   onOpenWorkbench: (tab?: LabTab) => void;
   onOpenAgentWorkspace?: () => void;
+  onOpenCosmicCanvas?: () => void;
   onOpenCommandPalette?: () => void;
   user: User | null;
   signingIn: boolean;
@@ -121,6 +123,7 @@ export function Sidebar({
   onOpenLiveStudio,
   onOpenWorkbench,
   onOpenAgentWorkspace,
+  onOpenCosmicCanvas,
   onOpenCommandPalette,
   user,
   signingIn,
@@ -638,6 +641,18 @@ export function Sidebar({
                 <Bot className="w-[18px] h-[18px] stroke-[1.75]" />
               </button>
             )}
+
+            {onOpenCosmicCanvas && (
+              <button
+                type="button"
+                onClick={onOpenCosmicCanvas}
+                aria-label="Cosmic Canvas"
+                title="Cosmic Canvas (Alt+C)"
+                className="w-10 h-10 rounded-xl flex items-center justify-center text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+              >
+                <Orbit className="w-[18px] h-[18px] stroke-[1.75]" />
+              </button>
+            )}
           </div>
 
           <div className="flex flex-col items-center gap-1.5">
@@ -836,6 +851,21 @@ export function Sidebar({
               >
                 <Bot className="w-[17px] h-[17px] text-[var(--clavion-ink-muted)] shrink-0 stroke-[1.75]" />
                 <span className="truncate">Clavion Agent</span>
+              </button>
+            )}
+
+            {onOpenCosmicCanvas && (
+              <button
+                type="button"
+                data-testid="sidebar-cosmic-canvas-btn"
+                onClick={() => {
+                  onOpenCosmicCanvas();
+                  closeAllOverlays();
+                }}
+                className="w-full flex items-center gap-3 px-3 min-h-[40px] rounded-[10px] text-[14px] font-normal text-[var(--clavion-ink)]/85 hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/70 transition-colors cursor-pointer text-left whitespace-nowrap"
+              >
+                <Orbit className="w-[17px] h-[17px] text-[var(--clavion-ink-muted)] shrink-0 stroke-[1.75]" />
+                <span className="truncate">Cosmic Canvas</span>
               </button>
             )}
 

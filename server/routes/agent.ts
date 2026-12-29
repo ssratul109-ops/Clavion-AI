@@ -151,13 +151,35 @@ router.post('/chat', async (req: AuthenticatedAdminRequest, res: Response) => {
   res.flushHeaders?.();
 
   const abortController = new AbortController();
-  const onClose = () => abortController.abort();
-  req.on('close', onClose);
+  const onClose = () => {
+    if (!res.writableEnded) abortController.abort();
+  };
+  res.on('close', onClose);
 
   const emit = (event: StreamEvent) => {
     if (res.writableEnded || res.destroyed) return;
     res.write(`data: ${JSON.stringify(event)}\n\n`);
   };
+
+  const safeAttachments = Array.isArray(body.attachments)
+    ? body.attachments
+        .slice(0, 6)
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+        .map((item) => {
+          const name = String(item.name || 'attachment').replace(/[\r\n\t]+/g, ' ').slice(0, 120);
+          const mimeType = String(item.mimeType || 'application/octet-stream').toLowerCase().slice(0, 80);
+          const size = typeof item.size === 'number' && Number.isFinite(item.size) ? Math.max(0, item.size) : 0;
+          const textContent = typeof item.textContent === 'string' ? item.textContent.slice(0, 200_000) : undefined;
+          const dataBase64 =
+            typeof item.dataBase64 === 'string' &&
+            item.dataBase64.length <= 8_500_000 &&
+            (mimeType.startsWith('image/') || mimeType === 'application/pdf' || mimeType.startsWith('audio/'))
+              ? item.dataBase64
+              : undefined;
+          return { name, mimeType, size, textContent, dataBase64 };
+        })
+        .filter((a) => Boolean(a.textContent || a.dataBase64))
+    : [];
 
   try {
     await runClavionStream(
@@ -166,7 +188,7 @@ router.post('/chat', async (req: AuthenticatedAdminRequest, res: Response) => {
         mode: 'auto',
         preferredModel: typeof body.preferredModel === 'string' ? body.preferredModel : 'auto',
         history,
-        attachments: [],
+        attachments: safeAttachments,
         memories: agentMemories,
         customInstructions,
         memoryEnabled: true,
@@ -183,7 +205,7 @@ router.post('/chat', async (req: AuthenticatedAdminRequest, res: Response) => {
       });
     }
   } finally {
-    req.off('close', onClose);
+    res.off('close', onClose);
     if (!res.writableEnded) res.end();
   }
 });

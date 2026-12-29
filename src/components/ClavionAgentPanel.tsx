@@ -6,8 +6,10 @@ import {
   Check,
   Clock,
   Copy,
+  FileText,
   Loader2,
   LogIn,
+  Paperclip,
   Pause,
   Play,
   Plus,
@@ -21,13 +23,27 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent as ReactClipboardEvent,
+  type DragEvent as ReactDragEvent,
+} from 'react';
 import {
   MASTER_SKILL_DOMAINS,
   MASTER_SKILL_STATS,
   searchMasterSkills,
 } from '../../shared/masterSkills';
 import { authFetch } from '../lib/adminApi';
+import {
+  AGENT_FILE_ACCEPT,
+  formatAttachmentSize,
+  readAgentFiles,
+  toAttachmentMetaList,
+} from '../lib/agentAttachments';
 import type {
   AgentActivityLogRecord,
   AgentApprovalLevel,
@@ -39,10 +55,11 @@ import type {
   AgentTaskRecord,
   AgentTaskStatus,
 } from '../types/agent';
-import type { CitationItem, StreamEvent } from '../types/clavion';
+import type { AttachmentMeta, AttachmentPayload, CitationItem, StreamEvent } from '../types/clavion';
+import { AgentStudioView } from './AgentStudioView';
 import { MarkdownRenderer } from './MarkdownRenderer';
 
-type AgentTab = 'chat' | 'tasks' | 'approvals' | 'tools' | 'memory' | 'settings' | 'alerts';
+type AgentTab = 'studio' | 'chat' | 'tasks' | 'approvals' | 'tools' | 'memory' | 'settings' | 'alerts';
 type TaskFilter = 'all' | 'active' | 'scheduled' | 'awaiting_approval' | 'paused' | 'completed' | 'failed';
 
 interface ToolTraceItem {
@@ -54,6 +71,7 @@ interface AgentChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  attachments?: AttachmentMeta[];
   stage?: string;
   toolCalls?: ToolTraceItem[];
   citations?: CitationItem[];
@@ -174,7 +192,7 @@ export function ClavionAgentPanel({
   signingIn,
   onSignIn,
 }: ClavionAgentPanelProps) {
-  const [tab, setTab] = useState<AgentTab>('chat');
+  const [tab, setTab] = useState<AgentTab>('studio');
   const [dashboard, setDashboard] = useState<AgentDashboardPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -184,6 +202,9 @@ export function ClavionAgentPanel({
   // Agent Chat state
   const [messages, setMessages] = useState<AgentChatMessage[]>([]);
   const [chatInput, setChatInput] = useState('');
+  const [chatAttachments, setChatAttachments] = useState<AttachmentPayload[]>([]);
+  const [chatAttachError, setChatAttachError] = useState<string | null>(null);
+  const [isDraggingChatFile, setIsDraggingChatFile] = useState(false);
   const [streaming, setStreaming] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [skillQuery, setSkillQuery] = useState('');
@@ -191,6 +212,8 @@ export function ClavionAgentPanel({
   const abortRef = useRef<AbortController | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const chatFileInputRef = useRef<HTMLInputElement | null>(null);
+  const chatDragDepthRef = useRef(0);
 
   const filteredSkills = useMemo(
     () => searchMasterSkills(skillQuery, skillDomain),
@@ -315,17 +338,86 @@ export function ClavionAgentPanel({
     }
   }, [messages, tab]);
 
+  const handleAddChatFiles = useCallback(
+    async (fileList: File[] | FileList | null) => {
+      if (!fileList || fileList.length === 0) return;
+      const { added, errors } = await readAgentFiles(fileList, chatAttachments.length);
+      if (added.length > 0) {
+        setChatAttachments((prev) => [...prev, ...added]);
+      }
+      setChatAttachError(errors.length > 0 ? errors.join(' ') : null);
+    },
+    [chatAttachments.length],
+  );
+
+  const handleRemoveChatAttachment = useCallback((idx: number) => {
+    setChatAttachments((prev) => prev.filter((_, i) => i !== idx));
+    setChatAttachError(null);
+  }, []);
+
+  const handleChatPaste = useCallback(
+    (e: ReactClipboardEvent<HTMLTextAreaElement>) => {
+      const files = Array.from(e.clipboardData?.files || []);
+      if (files.length > 0) {
+        e.preventDefault();
+        void handleAddChatFiles(files);
+      }
+    },
+    [handleAddChatFiles],
+  );
+
+  const handleChatDragEnter = useCallback((e: ReactDragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+    chatDragDepthRef.current += 1;
+    setIsDraggingChatFile(true);
+  }, []);
+
+  const handleChatDragOver = useCallback((e: ReactDragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  }, []);
+
+  const handleChatDragLeave = useCallback((e: ReactDragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+    chatDragDepthRef.current = Math.max(0, chatDragDepthRef.current - 1);
+    if (chatDragDepthRef.current === 0) setIsDraggingChatFile(false);
+  }, []);
+
+  const handleChatDrop = useCallback(
+    (e: ReactDragEvent<HTMLDivElement>) => {
+      if (!e.dataTransfer?.files || e.dataTransfer.files.length === 0) return;
+      e.preventDefault();
+      chatDragDepthRef.current = 0;
+      setIsDraggingChatFile(false);
+      void handleAddChatFiles(e.dataTransfer.files);
+    },
+    [handleAddChatFiles],
+  );
+
   const sendAgentChat = async (rawPrompt?: string) => {
-    const prompt = (rawPrompt ?? chatInput).trim();
-    if (!prompt || streaming) return;
+    const cleanText = (rawPrompt ?? chatInput).trim();
+    const attachmentsToSend = rawPrompt !== undefined ? [] : chatAttachments;
+    if ((!cleanText && attachmentsToSend.length === 0) || streaming) return;
+
+    const prompt = cleanText || 'Analyze the attached file(s) and help me with them.';
     setChatInput('');
+    if (rawPrompt === undefined) {
+      setChatAttachments([]);
+      setChatAttachError(null);
+    }
     setTab('chat');
     setError(null);
+    if (textareaRef.current) textareaRef.current.style.height = 'auto';
 
     const userMsg: AgentChatMessage = {
       id: `u_${Date.now()}`,
       role: 'user',
-      content: prompt,
+      content: cleanText,
+      attachments:
+        attachmentsToSend.length > 0 ? toAttachmentMetaList(attachmentsToSend) : undefined,
       createdAtMs: Date.now(),
     };
     const assistantId = `a_${Date.now() + 1}`;
@@ -336,7 +428,7 @@ export function ClavionAgentPanel({
       stage: 'Working…',
       toolCalls: [],
       citations: [],
-      promptRef: prompt,
+      promptRef: cleanText || prompt,
       createdAtMs: Date.now(),
     };
 
@@ -344,6 +436,16 @@ export function ClavionAgentPanel({
       .filter((m) => m.content.trim().length > 0)
       .slice(-14)
       .map((m) => ({ role: m.role, content: m.content }));
+
+    const serializedAttachments = attachmentsToSend.map(
+      ({ name, mimeType, size, dataBase64, textContent }) => ({
+        name,
+        mimeType,
+        size,
+        dataBase64,
+        textContent,
+      }),
+    );
 
     setMessages((prev) => [...prev, userMsg, assistantMsg]);
     setStreaming(true);
@@ -354,13 +456,18 @@ export function ClavionAgentPanel({
     try {
       const endpoint = user ? '/api/agent-tasks/chat' : '/api/chat/stream';
       const bodyPayload = user
-        ? { prompt, history: historyPayload, preferredModel: 'auto' }
+        ? {
+            prompt,
+            history: historyPayload,
+            preferredModel: 'auto',
+            attachments: serializedAttachments,
+          }
         : {
             prompt,
             mode: 'auto',
             preferredModel: 'auto',
             history: historyPayload,
-            attachments: [],
+            attachments: serializedAttachments,
             memories: [],
             customInstructions: `You are Clavion Agent with all ${MASTER_SKILL_STATS.totalSkills} master skills across ${MASTER_SKILL_STATS.totalDomains} domains and all live built-in tools.`,
             memoryEnabled: false,
@@ -727,6 +834,7 @@ export function ClavionAgentPanel({
 
   const summary = dashboard?.summary;
   const navItems: Array<{ id: AgentTab; label: string; count?: number }> = [
+    { id: 'studio', label: 'Studio' },
     { id: 'chat', label: 'Chat' },
     { id: 'tasks', label: 'Tasks', count: summary?.activeCount || undefined },
     { id: 'approvals', label: 'Approvals', count: summary?.awaitingApprovalCount || undefined },
@@ -736,7 +844,7 @@ export function ClavionAgentPanel({
     { id: 'alerts', label: 'Alerts', count: summary?.unreadNotifications || undefined },
   ];
 
-  const needsSignInForTab = !user && tab !== 'chat' && tab !== 'tools';
+  const needsSignInForTab = !user && tab !== 'studio' && tab !== 'chat' && tab !== 'tools';
 
   return (
     <section
@@ -768,7 +876,7 @@ export function ClavionAgentPanel({
               <span className="hidden sm:inline">New</span>
             </button>
           )}
-          {user && tab !== 'chat' && (
+          {user && tab !== 'studio' && tab !== 'chat' && (
             <button
               type="button"
               onClick={() => void loadDashboard(false)}
@@ -845,9 +953,39 @@ export function ClavionAgentPanel({
         </div>
       )}
 
+      {/* STUDIO TAB — Full split-pane AI Build Workspace with live project preview, code editor & console */}
+      {tab === 'studio' && (
+        <AgentStudioView
+          canQueueTask={Boolean(user)}
+          onQueueBackgroundTask={(objective) => {
+            setTaskObjective(objective);
+            setTaskTitle(objective.slice(0, 60));
+            setTab('tasks');
+            setShowNewTask(true);
+          }}
+        />
+      )}
+
       {/* CHAT TAB — spacious chat-first experience with ALL Clavion skills */}
       {tab === 'chat' && (
-        <div className="flex-1 min-h-0 flex flex-col">
+        <div
+          onDragEnter={handleChatDragEnter}
+          onDragOver={handleChatDragOver}
+          onDragLeave={handleChatDragLeave}
+          onDrop={handleChatDrop}
+          className="relative flex-1 min-h-0 flex flex-col"
+        >
+          {isDraggingChatFile && (
+            <div className="pointer-events-none absolute inset-3 z-30 rounded-2xl border-2 border-dashed border-[var(--clavion-accent-ink)]/65 bg-[var(--clavion-bg)]/90 backdrop-blur-[2px] flex flex-col items-center justify-center gap-2 text-center px-4">
+              <Paperclip className="w-5 h-5 text-[var(--clavion-accent-ink)]" />
+              <div className="text-[14px] font-medium text-[var(--clavion-ink)]">
+                Drop images, PDFs, audio, or code files
+              </div>
+              <div className="text-[12px] text-[var(--clavion-ink-muted)]">
+                Up to 6 files per message
+              </div>
+            </div>
+          )}
           <div className="flex-1 overflow-y-auto px-5 sm:px-10 py-8 sm:py-12">
             {messages.length === 0 ? (
               <div className="min-h-full flex flex-col items-start sm:items-center justify-start sm:justify-center max-w-2xl mx-auto gap-8 py-2 sm:py-6">
@@ -889,8 +1027,36 @@ export function ClavionAgentPanel({
                     className={msg.role === 'user' ? 'flex justify-end' : 'flex justify-start'}
                   >
                     {msg.role === 'user' ? (
-                      <div className="max-w-[82%] rounded-2xl px-4 py-2.5 bg-[var(--clavion-user-bubble)] text-[var(--clavion-user-bubble-ink)] text-[14.5px] leading-relaxed whitespace-pre-wrap">
-                        {msg.content}
+                      <div className="max-w-[82%] flex flex-col items-end gap-1.5">
+                        {msg.attachments && msg.attachments.length > 0 && (
+                          <div className="flex flex-wrap justify-end gap-1.5">
+                            {msg.attachments.map((att, idx) => (
+                              <div
+                                key={`${msg.id}-att-${idx}`}
+                                className="inline-flex items-center gap-2 max-w-[240px] rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface)] px-2.5 py-1 text-[12px] text-[var(--clavion-ink)]"
+                              >
+                                {att.previewUrl && att.mimeType.startsWith('image/') ? (
+                                  <img
+                                    src={att.previewUrl}
+                                    alt={att.name}
+                                    className="w-6 h-6 rounded object-cover shrink-0 border border-[var(--clavion-border)]"
+                                  />
+                                ) : (
+                                  <FileText className="w-3.5 h-3.5 text-[var(--clavion-ink-muted)] shrink-0" />
+                                )}
+                                <span className="truncate font-medium">{att.name}</span>
+                                <span className="text-[11px] text-[var(--clavion-ink-subtle)] tabular-nums shrink-0">
+                                  {formatAttachmentSize(att.size)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {msg.content && (
+                          <div className="rounded-2xl px-4 py-2.5 bg-[var(--clavion-user-bubble)] text-[var(--clavion-user-bubble-ink)] text-[14.5px] leading-relaxed whitespace-pre-wrap">
+                            {msg.content}
+                          </div>
+                        )}
                       </div>
                     ) : (
                       <div className="w-full space-y-3 text-[15px] leading-relaxed">
@@ -981,11 +1147,92 @@ export function ClavionAgentPanel({
           {/* Refined architectural composer */}
           <div className="px-4 sm:px-8 pb-5 pt-2 shrink-0">
             <div className="max-w-3xl mx-auto space-y-2">
-              <div className="rounded-2xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-bg)] px-4 py-2.5 flex items-end gap-2 focus-within:border-[var(--clavion-ink)]/45 transition-colors">
+              <input
+                ref={chatFileInputRef}
+                type="file"
+                multiple
+                accept={AGENT_FILE_ACCEPT}
+                aria-label="Attach files to Agent Chat"
+                data-testid="agent-chat-file-input"
+                className="hidden"
+                onChange={(e) => {
+                  void handleAddChatFiles(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+
+              {chatAttachError && (
+                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-red-500/30 bg-red-500/10 text-[12.5px] text-red-700 dark:text-red-300">
+                  <span className="min-w-0">{chatAttachError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setChatAttachError(null)}
+                    aria-label="Dismiss attachment warning"
+                    className="shrink-0 opacity-80 hover:opacity-100 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {chatAttachments.length > 0 && (
+                <div
+                  data-testid="agent-chat-attachment-list"
+                  className="flex flex-wrap gap-1.5"
+                >
+                  {chatAttachments.map((file, idx) => (
+                    <div
+                      key={`${file.name}-${idx}`}
+                      className="inline-flex items-center gap-2 max-w-full rounded-lg border border-[var(--clavion-border-strong)] bg-[var(--clavion-rail)]/70 pl-2 pr-1 py-1 text-[12px]"
+                    >
+                      {file.previewUrl && file.mimeType.startsWith('image/') ? (
+                        <img
+                          src={file.previewUrl}
+                          alt={file.name}
+                          className="w-7 h-7 rounded object-cover shrink-0 border border-[var(--clavion-border)]"
+                        />
+                      ) : (
+                        <FileText className="w-3.5 h-3.5 text-[var(--clavion-ink-muted)] shrink-0" />
+                      )}
+                      <div className="min-w-0 max-w-[180px]">
+                        <div className="truncate font-medium text-[var(--clavion-ink)] leading-tight">
+                          {file.name}
+                        </div>
+                        <div className="text-[10.5px] text-[var(--clavion-ink-subtle)] tabular-nums leading-tight">
+                          {formatAttachmentSize(file.size)}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveChatAttachment(idx)}
+                        aria-label={`Remove ${file.name}`}
+                        className="p-1 rounded text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] cursor-pointer shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="rounded-2xl border border-[var(--clavion-border-strong)] bg-[var(--clavion-bg)] px-2.5 sm:px-3 py-2.5 flex items-end gap-2 focus-within:border-[var(--clavion-ink)]/45 transition-colors">
+                <button
+                  type="button"
+                  onClick={() => chatFileInputRef.current?.click()}
+                  disabled={streaming}
+                  aria-label="Attach files"
+                  title="Attach images, PDFs, audio, or code files"
+                  data-testid="agent-chat-attach-btn"
+                  className="w-9 h-9 rounded-xl flex items-center justify-center text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors shrink-0 cursor-pointer disabled:opacity-35"
+                >
+                  <Paperclip className="w-4 h-4" />
+                </button>
+
                 <textarea
                   ref={textareaRef}
                   rows={1}
                   value={chatInput}
+                  onPaste={handleChatPaste}
                   onChange={(e) => {
                     setChatInput(e.target.value);
                     e.target.style.height = 'auto';
@@ -997,7 +1244,11 @@ export function ClavionAgentPanel({
                       void sendAgentChat();
                     }
                   }}
-                  placeholder="Describe the objective, code, research brief, or task…"
+                  placeholder={
+                    chatAttachments.length > 0
+                      ? 'Ask what to do with the attached file(s)…'
+                      : 'Describe the objective, code, research brief, or task…'
+                  }
                   className="flex-1 bg-transparent resize-none text-[14.5px] leading-relaxed focus:outline-none max-h-[180px] py-1.5 placeholder:text-[var(--clavion-ink-subtle)]"
                 />
 
@@ -1031,8 +1282,9 @@ export function ClavionAgentPanel({
                   <button
                     type="button"
                     onClick={() => void sendAgentChat()}
-                    disabled={!chatInput.trim()}
+                    disabled={!chatInput.trim() && chatAttachments.length === 0}
                     aria-label="Send to Clavion Agent"
+                    data-testid="agent-chat-send-btn"
                     className="w-9 h-9 rounded-xl bg-[var(--clavion-ink)] text-[var(--clavion-bg)] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-25 hover:opacity-90 transition-opacity"
                   >
                     <ArrowUp className="w-4 h-4" />
@@ -1085,7 +1337,7 @@ export function ClavionAgentPanel({
       )}
 
       {/* SECONDARY TABS — spacious centered reading columns */}
-      {tab !== 'chat' && !needsSignInForTab && (
+      {tab !== 'studio' && tab !== 'chat' && !needsSignInForTab && (
         <div className="flex-1 overflow-y-auto px-6 sm:px-10 py-8 min-h-0">
           <div className="max-w-4xl mx-auto space-y-7">
             {loading && !dashboard && tab !== 'tools' ? (

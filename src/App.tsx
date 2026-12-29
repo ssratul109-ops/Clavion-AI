@@ -5,6 +5,7 @@ import {
   ChevronDown,
   EyeOff,
   Menu,
+  Orbit,
   Pin,
   RotateCcw,
   Search,
@@ -203,6 +204,9 @@ const LazyAdminDashboard = lazy(() =>
 const LazyClavionAgentPanel = lazy(() =>
   import('./components/ClavionAgentPanel').then((mod) => ({ default: mod.ClavionAgentPanel })),
 );
+const LazyCosmicCanvas = lazy(() =>
+  import('./components/CosmicCanvas').then((mod) => ({ default: mod.CosmicCanvas })),
+);
 
 
 
@@ -320,6 +324,7 @@ export default function App() {
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
   const [workbenchInitialTab, setWorkbenchInitialTab] = useState<LabTab>('deep_research');
   const [agentPanelOpen, setAgentPanelOpen] = useState(false);
+  const [cosmicCanvasOpen, setCosmicCanvasOpen] = useState(false);
   const [projectModalOpen, setProjectModalOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [promptLibraryOpen, setPromptLibraryOpen] = useState(false);
@@ -771,7 +776,10 @@ export default function App() {
             }).catch(() => undefined);
           }
         }
-      } else if (e.key === 'Escape' && abortControllerRef.current && !commandPaletteOpen && !workbenchOpen && !settingsModalOpen && !memoryModalOpen && !projectModalOpen && !shareModalOpen && !liveStudioOpen && !promptLibraryOpen) {
+      } else if (e.altKey && !mod && !e.shiftKey && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        setCosmicCanvasOpen((prev) => !prev);
+      } else if (e.key === 'Escape' && abortControllerRef.current && !cosmicCanvasOpen && !commandPaletteOpen && !workbenchOpen && !settingsModalOpen && !memoryModalOpen && !projectModalOpen && !shareModalOpen && !liveStudioOpen && !promptLibraryOpen) {
         abortControllerRef.current.abort();
         showToast('Stopped generating');
       }
@@ -786,6 +794,7 @@ export default function App() {
     cloudMessages,
     localMessagesByConv,
     activeConversationId,
+    cosmicCanvasOpen,
     commandPaletteOpen,
     workbenchOpen,
     settingsModalOpen,
@@ -3277,6 +3286,7 @@ export default function App() {
           openWorkspaceView('workbench', { workbenchTab: requestedTab || 'deep_research' })
         }
         onOpenAgentWorkspace={() => openWorkspaceView('agent')}
+        onOpenCosmicCanvas={() => setCosmicCanvasOpen(true)}
         user={user}
         signingIn={signingIn}
         isSuperAdmin={isSuperAdmin}
@@ -3627,6 +3637,17 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setCosmicCanvasOpen(true)}
+              data-testid="header-cosmic-btn"
+              className="inline-flex items-center justify-center w-9 h-9 rounded-lg text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+              aria-label="Open Cosmic Canvas"
+              title="Cosmic Canvas (Alt+C)"
+            >
+              <Orbit className="w-4 h-4 shrink-0" />
+            </button>
+
             <button
               type="button"
               onClick={() => setCommandPaletteOpen(true)}
@@ -4386,6 +4407,24 @@ export default function App() {
 
       <PWAInstallButton variant="banner" />
       <OfflineIndicator />
+
+      {cosmicCanvasOpen && (
+        <Suspense fallback={null}>
+          <LazyCosmicCanvas
+            open={cosmicCanvasOpen}
+            onClose={() => setCosmicCanvasOpen(false)}
+            user={user}
+            preferredModel={preferredModel}
+            mode={mode}
+            memories={memories}
+            customInstructions={customInstructions}
+            onOpenAgentWorkspace={() => {
+              setCosmicCanvasOpen(false);
+              openWorkspaceView('agent');
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
