@@ -288,6 +288,7 @@ export function buildTaskPlan(objective: string, config: AgentConfigRecord): Age
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
   if (timeoutMs <= 0) return promise;
+  promise.catch(() => {});
   let timer: NodeJS.Timeout | undefined;
   try {
     return await Promise.race([

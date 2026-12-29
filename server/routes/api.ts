@@ -1183,50 +1183,57 @@ router.post('/memory/check-conflict', async (req: Request, res: Response) => {
     return;
   }
 
-  const exec = await prepareAiExecution(req, 'gemini-helium', 'memory_conflict_check');
+  const exec = await prepareAiExecution(req, CLAVION_MODELS.lite, 'memory_conflict_check');
   if (!exec.allowed) {
     res.status(exec.statusCode).json({ error: exec.error });
     return;
   }
 
   const startedAtMs = Date.now();
+  let modelUsed: string = CLAVION_MODELS.lite;
   try {
     const ai = getAiClient();
     const memoryListText = sanitizedMemories
       .map((m) => `- [${m.id}] (${m.category}) ${m.content}`)
       .join('\n');
 
-    const interaction = await ai.interactions.create({
-      model: 'gemini-helium',
-      store: false,
-      generation_config: { thinking_level: 'low' },
-      system_instruction:
-        'You are a strict multilingual memory conflict detector. You understand EVERY human language (English, Bengali, Banglish/romanized Bengali, Hindi, Urdu, Arabic, Persian, Spanish, French, German, Portuguese, Russian, Chinese, Japanese, Korean, Turkish, Indonesian, etc.) and cross-language meanings. Compare the candidate new memory against the existing memories list. Treat two memories as duplicates ONLY if they mean essentially the same fact/preference (even in different languages, e.g. "Lives in Dhaka" and "আমি ঢাকায় থাকি" or "मैं ढाका में रहता हूँ"). Treat a candidate as a CONFLICT/UPDATE if it updates, replaces, or contradicts an existing memory about the same person/attribute (location, name, job, language, theme, age, channel, favorite, timezone, goal, tool, preference, etc.) — even across different languages. Do NOT flag unrelated memories. Respond strictly in JSON matching the schema.',
-      input: [
-        `Existing memories:\n${memoryListText}`,
-        `Candidate new memory (${cleanCategory}):\n${cleanCandidate}`,
-        'Identify whether the candidate duplicates or conflicts with any single existing memory id. Use "" for conflictId if neither. Write a very short English reason (max 8 words, e.g. "Location / city update" or "Preferred language update").',
-      ].join('\n\n'),
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            isDuplicate: { type: 'boolean', description: 'True if semantically identical to an existing memory.' },
-            conflictId: { type: 'string', description: 'Exact id of the contradicted/updated existing memory, or empty string if none.' },
-            slot: {
-              type: 'string',
-              description: 'One of: location, name, profession, language, channel, age, theme, semantic',
+    const response = await generateContentWithModelFallback(
+      CLAVION_FALLBACK_MODELS.liteChain,
+      (model, attemptSignal) =>
+        ai.models.generateContent({
+          model,
+          contents: [
+            `Existing memories:\n${memoryListText}`,
+            `Candidate new memory (${cleanCategory}):\n${cleanCandidate}`,
+            'Identify whether the candidate duplicates or conflicts with any single existing memory id. Use "" for conflictId if neither. Write a very short English reason (max 8 words, e.g. "Location / city update" or "Preferred language update").',
+          ].join('\n\n'),
+          config: {
+            ...(attemptSignal ? { abortSignal: attemptSignal } : {}),
+            systemInstruction:
+              'You are a strict multilingual memory conflict detector. You understand EVERY human language (English, Bengali, Banglish/romanized Bengali, Hindi, Urdu, Arabic, Persian, Spanish, French, German, Portuguese, Russian, Chinese, Japanese, Korean, Turkish, Indonesian, etc.) and cross-language meanings. Compare the candidate new memory against the existing memories list. Treat two memories as duplicates ONLY if they mean essentially the same fact/preference (even in different languages, e.g. "Lives in Dhaka" and "আমি ঢাকায় থাকি" or "मैं ढाका में रहता हूँ"). Treat a candidate as a CONFLICT/UPDATE if it updates, replaces, or contradicts an existing memory about the same person/attribute (location, name, job, language, theme, age, channel, favorite, timezone, goal, tool, preference, etc.) — even across different languages. Do NOT flag unrelated memories. Respond strictly in JSON matching the schema.',
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: 'object',
+              properties: {
+                isDuplicate: { type: 'boolean', description: 'True if semantically identical to an existing memory.' },
+                conflictId: { type: 'string', description: 'Exact id of the contradicted/updated existing memory, or empty string if none.' },
+                slot: {
+                  type: 'string',
+                  description: 'One of: location, name, profession, language, channel, age, theme, semantic',
+                },
+                reason: { type: 'string', description: 'Short reason (max 8 words) describing what changed.' },
+              },
+              required: ['isDuplicate', 'conflictId', 'slot', 'reason'],
             },
-            reason: { type: 'string', description: 'Short reason (max 8 words) describing what changed.' },
           },
-          required: ['isDuplicate', 'conflictId', 'slot', 'reason'],
-        },
+        }),
+      (used) => {
+        modelUsed = used;
       },
-    });
+      10_000,
+    );
 
-    const rawText = (interaction.output_text ?? '').trim();
+    const rawText = (response.text ?? '').trim();
     let parsed: {
       isDuplicate?: boolean;
       conflictId?: string;
@@ -1268,7 +1275,7 @@ router.post('/memory/check-conflict', async (req: Request, res: Response) => {
       userId: exec.userId,
       isGuest: exec.isGuest,
       endpoint: '/api/memory/check-conflict',
-      model: 'gemini-helium',
+      model: modelUsed,
       mode: 'memory_conflict_check',
       status: 'success',
       inputTokens: null,
@@ -1289,7 +1296,7 @@ router.post('/memory/check-conflict', async (req: Request, res: Response) => {
       userId: exec.userId,
       isGuest: exec.isGuest,
       endpoint: '/api/memory/check-conflict',
-      model: 'gemini-helium',
+      model: modelUsed,
       mode: 'memory_conflict_check',
       status: 'failed',
       inputTokens: null,

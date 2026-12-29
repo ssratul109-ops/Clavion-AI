@@ -43,6 +43,7 @@ import {
 } from 'react';
 import {
   AGENT_FILE_ACCEPT,
+  AGENT_MAX_ATTACHMENTS,
   formatAttachmentSize,
   readAgentFiles,
   toAttachmentMetaList,
@@ -444,13 +445,14 @@ export function AgentStudioView({
   const handleAddFiles = useCallback(
     async (fileList: File[] | FileList | null) => {
       if (!fileList || fileList.length === 0) return;
-      const { added, errors } = await readAgentFiles(fileList, attachedFiles.length);
+      const currentBytes = attachedFiles.reduce((sum, f) => sum + (f.size || 0), 0);
+      const { added, errors } = await readAgentFiles(fileList, attachedFiles.length, currentBytes);
       if (added.length > 0) {
         setAttachedFiles((prev) => [...prev, ...added]);
       }
       setAttachError(errors.length > 0 ? errors.join(' ') : null);
     },
-    [attachedFiles.length],
+    [attachedFiles],
   );
 
   const handleRemoveAttachment = useCallback((idx: number) => {
@@ -1013,7 +1015,7 @@ export function AgentStudioView({
                     {msg.role === 'user' ? (
                       <div className="max-w-[88%] flex flex-col items-end gap-1.5">
                         {msg.attachments && msg.attachments.length > 0 && (
-                          <div className="flex flex-wrap justify-end gap-1.5">
+                          <div className="flex flex-wrap justify-end gap-1.5 max-h-[120px] overflow-y-auto pr-0.5">
                             {msg.attachments.map((att, idx) => (
                               <div
                                 key={`${msg.id}-att-${idx}`}
@@ -1260,42 +1262,61 @@ export function AgentStudioView({
               )}
 
               {attachedFiles.length > 0 && (
-                <div
-                  data-testid="studio-attachment-list"
-                  className="mb-2 flex flex-wrap gap-1.5"
-                >
-                  {attachedFiles.map((file, idx) => (
-                    <div
-                      key={`${file.name}-${idx}`}
-                      className="inline-flex items-center gap-2 max-w-full rounded-lg border border-[var(--clavion-border-strong)] bg-[var(--clavion-rail)]/70 pl-2 pr-1 py-1 text-[12px]"
-                    >
-                      {file.previewUrl && file.mimeType.startsWith('image/') ? (
-                        <img
-                          src={file.previewUrl}
-                          alt={file.name}
-                          className="w-7 h-7 rounded object-cover shrink-0 border border-[var(--clavion-border)]"
-                        />
-                      ) : (
-                        <FileText className="w-3.5 h-3.5 text-[var(--clavion-ink-muted)] shrink-0" />
-                      )}
-                      <div className="min-w-0 max-w-[160px]">
-                        <div className="truncate font-medium text-[var(--clavion-ink)] leading-tight">
-                          {file.name}
-                        </div>
-                        <div className="text-[10.5px] text-[var(--clavion-ink-subtle)] tabular-nums leading-tight">
-                          {formatAttachmentSize(file.size)}
-                        </div>
-                      </div>
+                <div className="mb-2 space-y-1.5">
+                  {attachedFiles.length > 1 && (
+                    <div className="flex items-center justify-between text-[11px] text-[var(--clavion-ink-muted)] px-0.5">
+                      <span className="tabular-nums font-medium">
+                        {attachedFiles.length} / {AGENT_MAX_ATTACHMENTS} files attached
+                      </span>
                       <button
                         type="button"
-                        onClick={() => handleRemoveAttachment(idx)}
-                        aria-label={`Remove ${file.name}`}
-                        className="p-1 rounded text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] cursor-pointer shrink-0"
+                        onClick={() => {
+                          setAttachedFiles([]);
+                          setAttachError(null);
+                        }}
+                        className="text-[11px] hover:text-[var(--clavion-ink)] underline cursor-pointer"
                       >
-                        <X className="w-3.5 h-3.5" />
+                        Clear all
                       </button>
                     </div>
-                  ))}
+                  )}
+                  <div
+                    data-testid="studio-attachment-list"
+                    className="flex flex-wrap gap-1.5 max-h-[124px] overflow-y-auto pr-0.5"
+                  >
+                    {attachedFiles.map((file, idx) => (
+                      <div
+                        key={`${file.name}-${idx}`}
+                        className="inline-flex items-center gap-2 max-w-full rounded-lg border border-[var(--clavion-border-strong)] bg-[var(--clavion-rail)]/70 pl-2 pr-1 py-1 text-[12px]"
+                      >
+                        {file.previewUrl && file.mimeType.startsWith('image/') ? (
+                          <img
+                            src={file.previewUrl}
+                            alt={file.name}
+                            className="w-7 h-7 rounded object-cover shrink-0 border border-[var(--clavion-border)]"
+                          />
+                        ) : (
+                          <FileText className="w-3.5 h-3.5 text-[var(--clavion-ink-muted)] shrink-0" />
+                        )}
+                        <div className="min-w-0 max-w-[160px]">
+                          <div className="truncate font-medium text-[var(--clavion-ink)] leading-tight">
+                            {file.name}
+                          </div>
+                          <div className="text-[10.5px] text-[var(--clavion-ink-subtle)] tabular-nums leading-tight">
+                            {formatAttachmentSize(file.size)}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveAttachment(idx)}
+                          aria-label={`Remove ${file.name}`}
+                          className="p-1 rounded text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] cursor-pointer shrink-0"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
 
@@ -1305,7 +1326,7 @@ export function AgentStudioView({
                   onClick={() => fileInputRef.current?.click()}
                   disabled={running}
                   aria-label="Attach files"
-                  title="Attach images, PDFs, audio, or code files"
+                  title={`Attach up to ${AGENT_MAX_ATTACHMENTS} files (images, PDFs, audio, or code)`}
                   data-testid="studio-attach-btn"
                   className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors shrink-0 cursor-pointer disabled:opacity-35"
                 >

@@ -1,8 +1,9 @@
 import type { AttachmentMeta, AttachmentPayload } from '../types/clavion';
 
-export const AGENT_MAX_ATTACHMENTS = 6;
+export const AGENT_MAX_ATTACHMENTS = 50;
 export const AGENT_MAX_BINARY_BYTES = 6 * 1024 * 1024; // 6 MB per image / PDF / audio
 export const AGENT_MAX_TEXT_BYTES = 250 * 1024; // 250 KB per code / text file
+export const AGENT_MAX_TOTAL_BYTES = 200 * 1024 * 1024; // 200 MB total batch guard
 
 export const AGENT_FILE_ACCEPT =
   'image/*,.pdf,.txt,.md,.csv,.json,.html,.htm,.css,.js,.mjs,.cjs,.ts,.tsx,.jsx,.py,.sql,.xml,.svg,.yaml,.yml,.env,.sh,.java,.c,.cpp,.go,.rs,.php,audio/*';
@@ -99,23 +100,26 @@ export function formatAttachmentSize(bytes: number): string {
 }
 
 export function toAttachmentMetaList(items: AttachmentPayload[]): AttachmentMeta[] {
+  const keepThumbnails = items.length <= 12;
   return items.map(({ name, mimeType, size, previewUrl }) => ({
     name,
     mimeType,
     size,
-    // Keep only tiny inline thumbnails out of localStorage; flag image type safely
-    previewUrl: previewUrl && previewUrl.length < 24_000 ? previewUrl : undefined,
+    // Keep only tiny inline thumbnails out of localStorage; skip thumbnails on large batches to protect storage quota
+    previewUrl: keepThumbnails && previewUrl && previewUrl.length < 16_000 ? previewUrl : undefined,
   }));
 }
 
 export async function readAgentFiles(
   fileList: File[] | FileList,
   currentCount: number,
+  currentTotalBytes = 0,
 ): Promise<{ added: AttachmentPayload[]; errors: string[] }> {
   const files = Array.from(fileList);
   const remaining = Math.max(0, AGENT_MAX_ATTACHMENTS - currentCount);
   const added: AttachmentPayload[] = [];
   const errors: string[] = [];
+  let runningBytes = Math.max(0, currentTotalBytes);
 
   if (remaining === 0) {
     return {
@@ -128,6 +132,11 @@ export async function readAgentFiles(
     const safeName = (file.name || 'attachment').replace(/[\r\n\t]+/g, ' ').slice(0, 120);
     const mime = (file.type || 'application/octet-stream').toLowerCase();
 
+    if (runningBytes + file.size > AGENT_MAX_TOTAL_BYTES) {
+      errors.push(`Total attachment batch size exceeds 200 MB limit (stopped at ${safeName}).`);
+      break;
+    }
+
     try {
       if (isTextFile(file)) {
         if (file.size > AGENT_MAX_TEXT_BYTES) {
@@ -135,6 +144,7 @@ export async function readAgentFiles(
           continue;
         }
         const textContent = await readAsText(file);
+        runningBytes += file.size;
         added.push({
           name: safeName,
           mimeType: mime === 'application/octet-stream' ? 'text/plain' : mime,
@@ -153,6 +163,7 @@ export async function readAgentFiles(
           errors.push(`Could not encode ${safeName}.`);
           continue;
         }
+        runningBytes += file.size;
         added.push({
           name: safeName,
           mimeType: mime,

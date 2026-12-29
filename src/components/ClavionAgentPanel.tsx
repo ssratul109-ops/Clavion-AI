@@ -40,6 +40,7 @@ import {
 import { authFetch } from '../lib/adminApi';
 import {
   AGENT_FILE_ACCEPT,
+  AGENT_MAX_ATTACHMENTS,
   formatAttachmentSize,
   readAgentFiles,
   toAttachmentMetaList,
@@ -341,13 +342,14 @@ export function ClavionAgentPanel({
   const handleAddChatFiles = useCallback(
     async (fileList: File[] | FileList | null) => {
       if (!fileList || fileList.length === 0) return;
-      const { added, errors } = await readAgentFiles(fileList, chatAttachments.length);
+      const currentBytes = chatAttachments.reduce((sum, f) => sum + (f.size || 0), 0);
+      const { added, errors } = await readAgentFiles(fileList, chatAttachments.length, currentBytes);
       if (added.length > 0) {
         setChatAttachments((prev) => [...prev, ...added]);
       }
       setChatAttachError(errors.length > 0 ? errors.join(' ') : null);
     },
-    [chatAttachments.length],
+    [chatAttachments],
   );
 
   const handleRemoveChatAttachment = useCallback((idx: number) => {
@@ -1029,7 +1031,7 @@ export function ClavionAgentPanel({
                     {msg.role === 'user' ? (
                       <div className="max-w-[82%] flex flex-col items-end gap-1.5">
                         {msg.attachments && msg.attachments.length > 0 && (
-                          <div className="flex flex-wrap justify-end gap-1.5">
+                          <div className="flex flex-wrap justify-end gap-1.5 max-h-[120px] overflow-y-auto pr-0.5">
                             {msg.attachments.map((att, idx) => (
                               <div
                                 key={`${msg.id}-att-${idx}`}
@@ -1176,42 +1178,61 @@ export function ClavionAgentPanel({
               )}
 
               {chatAttachments.length > 0 && (
-                <div
-                  data-testid="agent-chat-attachment-list"
-                  className="flex flex-wrap gap-1.5"
-                >
-                  {chatAttachments.map((file, idx) => (
-                    <div
-                      key={`${file.name}-${idx}`}
-                      className="inline-flex items-center gap-2 max-w-full rounded-lg border border-[var(--clavion-border-strong)] bg-[var(--clavion-rail)]/70 pl-2 pr-1 py-1 text-[12px]"
-                    >
-                      {file.previewUrl && file.mimeType.startsWith('image/') ? (
-                        <img
-                          src={file.previewUrl}
-                          alt={file.name}
-                          className="w-7 h-7 rounded object-cover shrink-0 border border-[var(--clavion-border)]"
-                        />
-                      ) : (
-                        <FileText className="w-3.5 h-3.5 text-[var(--clavion-ink-muted)] shrink-0" />
-                      )}
-                      <div className="min-w-0 max-w-[180px]">
-                        <div className="truncate font-medium text-[var(--clavion-ink)] leading-tight">
-                          {file.name}
-                        </div>
-                        <div className="text-[10.5px] text-[var(--clavion-ink-subtle)] tabular-nums leading-tight">
-                          {formatAttachmentSize(file.size)}
-                        </div>
-                      </div>
+                <div className="space-y-1.5">
+                  {chatAttachments.length > 1 && (
+                    <div className="flex items-center justify-between text-[11px] text-[var(--clavion-ink-muted)] px-0.5">
+                      <span className="tabular-nums font-medium">
+                        {chatAttachments.length} / {AGENT_MAX_ATTACHMENTS} files attached
+                      </span>
                       <button
                         type="button"
-                        onClick={() => handleRemoveChatAttachment(idx)}
-                        aria-label={`Remove ${file.name}`}
-                        className="p-1 rounded text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] cursor-pointer shrink-0"
+                        onClick={() => {
+                          setChatAttachments([]);
+                          setChatAttachError(null);
+                        }}
+                        className="text-[11px] hover:text-[var(--clavion-ink)] underline cursor-pointer"
                       >
-                        <X className="w-3.5 h-3.5" />
+                        Clear all
                       </button>
                     </div>
-                  ))}
+                  )}
+                  <div
+                    data-testid="agent-chat-attachment-list"
+                    className="flex flex-wrap gap-1.5 max-h-[124px] overflow-y-auto pr-0.5"
+                  >
+                    {chatAttachments.map((file, idx) => (
+                      <div
+                        key={`${file.name}-${idx}`}
+                        className="inline-flex items-center gap-2 max-w-full rounded-lg border border-[var(--clavion-border-strong)] bg-[var(--clavion-rail)]/70 pl-2 pr-1 py-1 text-[12px]"
+                      >
+                        {file.previewUrl && file.mimeType.startsWith('image/') ? (
+                          <img
+                            src={file.previewUrl}
+                            alt={file.name}
+                            className="w-7 h-7 rounded object-cover shrink-0 border border-[var(--clavion-border)]"
+                          />
+                        ) : (
+                          <FileText className="w-3.5 h-3.5 text-[var(--clavion-ink-muted)] shrink-0" />
+                        )}
+                        <div className="min-w-0 max-w-[180px]">
+                          <div className="truncate font-medium text-[var(--clavion-ink)] leading-tight">
+                            {file.name}
+                          </div>
+                          <div className="text-[10.5px] text-[var(--clavion-ink-subtle)] tabular-nums leading-tight">
+                            {formatAttachmentSize(file.size)}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveChatAttachment(idx)}
+                          aria-label={`Remove ${file.name}`}
+                          className="p-1 rounded text-[var(--clavion-ink-subtle)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] cursor-pointer shrink-0"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
 
@@ -1221,7 +1242,7 @@ export function ClavionAgentPanel({
                   onClick={() => chatFileInputRef.current?.click()}
                   disabled={streaming}
                   aria-label="Attach files"
-                  title="Attach images, PDFs, audio, or code files"
+                  title={`Attach up to ${AGENT_MAX_ATTACHMENTS} files (images, PDFs, audio, or code)`}
                   data-testid="agent-chat-attach-btn"
                   className="w-9 h-9 rounded-xl flex items-center justify-center text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors shrink-0 cursor-pointer disabled:opacity-35"
                 >

@@ -1,7 +1,7 @@
 import vm from 'node:vm';
 import { Router, type Request, type Response } from 'express';
 import { buildMasterSkillsSystemAddendum, MASTER_SKILL_STATS } from '../../shared/masterSkills.ts';
-import { getAiClient, isGeminiConfigured } from '../ai/config.ts';
+import { getAiClient, isGeminiConfigured, recordModelFailure } from '../ai/config.ts';
 import {
   analyzeCodeAndSecurity,
   evaluateSafeMathExpression,
@@ -21,18 +21,31 @@ const MAX_TOOL_ROUNDS = 20;
 
 const STUDIO_MODEL_CHAIN = [
   'gemini-helium',
-  'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
+  'gemini-3.5-flash-lite',
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash',
 ] as const;
 
 const modelCooldownUntil = new Map<string, number>();
 
 function markModelCooldown(model: string, err: unknown): void {
+  recordModelFailure(model, err);
   const msg = String(err instanceof Error ? err.message : err).toLowerCase();
   const status = (err as { status?: number })?.status;
-  if (status === 429 || msg.includes('429') || msg.includes('rate limit') || msg.includes('resource_exhausted')) {
-    const isDaily = msg.includes('per day') || msg.includes('daily') || msg.includes('quota');
-    modelCooldownUntil.set(model, Date.now() + (isDaily ? 60 * 60_000 : 2 * 60_000));
+  if (
+    status === 429 ||
+    msg.includes('429') ||
+    msg.includes('rate limit') ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('quota')
+  ) {
+    const isDaily =
+      msg.includes('per day') ||
+      msg.includes('daily') ||
+      msg.includes('limit: 20') ||
+      msg.includes('quota');
+    modelCooldownUntil.set(model, Date.now() + (isDaily ? 6 * 60 * 60_000 : 3 * 60_000));
   } else if (status === 503 || msg.includes('timeout') || msg.includes('overloaded')) {
     modelCooldownUntil.set(model, Date.now() + 90_000);
   }
@@ -41,17 +54,20 @@ function markModelCooldown(model: string, err: unknown): void {
 function getAvailableModels(): string[] {
   const now = Date.now();
   const healthy = STUDIO_MODEL_CHAIN.filter((m) => (modelCooldownUntil.get(m) || 0) <= now);
-  return healthy.length > 0 ? [...healthy] : ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+  return healthy.length > 0 ? [...healthy] : ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.8-flash'];
 }
 
 function withRoundTimeout<T>(promise: Promise<T>, ms = 45_000): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<never>((_, reject) => {
-      const t = setTimeout(() => reject(new Error(`Model round timed out after ${Math.round(ms / 1000)}s`)), ms);
-      promise.finally(() => clearTimeout(t));
-    }),
-  ]);
+  // Attach a no-op rejection handler to avoid detached unhandledRejection if timeout wins or promise rejects via race
+  promise.catch(() => {});
+  let t: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    t = setTimeout(() => reject(new Error(`Model round timed out after ${Math.round(ms / 1000)}s`)), ms);
+    t.unref?.();
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (t) clearTimeout(t);
+  });
 }
 
 // Simple sliding-window rate limiter per IP
@@ -819,7 +835,7 @@ router.post('/stream', async (req: Request, res: Response) => {
   }
   const attachments: SanitizedAttachment[] = [];
   if (Array.isArray(body.attachments)) {
-    for (const rawAtt of body.attachments.slice(0, 6)) {
+    for (const rawAtt of body.attachments.slice(0, 50)) {
       if (!rawAtt || typeof rawAtt !== 'object') continue;
       const obj = rawAtt as Record<string, unknown>;
       const name = String(obj.name || 'attachment').replace(/[\r\n\t]+/g, ' ').slice(0, 120);

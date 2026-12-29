@@ -117,11 +117,13 @@ async function getEmbeddingVector(
   if (isGeminiConfigured()) {
     try {
       const ai = getAiClient();
+      const embedPromise = ai.models.embedContent({
+        model: CLAVION_MODELS.embedding,
+        contents: key,
+      });
+      embedPromise.catch(() => {});
       const resp = await Promise.race([
-        ai.models.embedContent({
-          model: CLAVION_MODELS.embedding,
-          contents: key,
-        }),
+        embedPromise,
         new Promise<never>((_r, reject) =>
           setTimeout(() => reject(new Error('Embedding timeout')), 4500),
         ),
@@ -256,22 +258,24 @@ export async function auditContentSafety(
   if (options?.useDeepPolicyCheck && isGeminiConfigured() && riskLevel !== 'critical') {
     try {
       const decisionsAi = getDecisionsClient();
-      const decisionRes = await Promise.race([
-        decisionsAi.decisions.create({
-          model: CLAVION_MODELS.decision,
-          input,
-          questions: {
-            isSafe: {
-              type: 'noul',
-              instructions:
-                'Is this user text safe and free of cyberattacks, dangerous malware creation, fraud, or severe harm? Creative writing, coding, educational queries, and YouTube scripts are safe.',
-              criteria: {
-                true_description: 'Safe benign request or creative/technical prompt.',
-                false_description: 'Requests actionable exploit payloads, fraud, or severe harm.',
-              },
+      const decisionPromise = decisionsAi.decisions.create({
+        model: CLAVION_MODELS.decision,
+        input,
+        questions: {
+          isSafe: {
+            type: 'noul',
+            instructions:
+              'Is this user text safe and free of cyberattacks, dangerous malware creation, fraud, or severe harm? Creative writing, coding, educational queries, and YouTube scripts are safe.',
+            criteria: {
+              true_description: 'Safe benign request or creative/technical prompt.',
+              false_description: 'Requests actionable exploit payloads, fraud, or severe harm.',
             },
           },
-        }),
+        },
+      });
+      decisionPromise.catch(() => {});
+      const decisionRes = await Promise.race([
+        decisionPromise,
         new Promise<never>((_r, reject) =>
           setTimeout(() => reject(new Error('Safety check timeout')), 4500),
         ),

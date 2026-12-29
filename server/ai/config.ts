@@ -35,10 +35,10 @@ export const CLAVION_FALLBACK_MODELS = {
   fastChain: Array.from(
     new Set([
       'gemini-3.1-flash-lite',
-      'gemini-helium',
       'gemini-3.5-flash-lite',
       'gemma-4-26b-a4b-it',
       CLAVION_MODELS.primary,
+      'gemini-helium',
     ]),
   ),
   deepChain: Array.from(
@@ -57,7 +57,6 @@ export const CLAVION_FALLBACK_MODELS = {
   structuredChain: Array.from(
     new Set([
       CLAVION_MODELS.primary,
-      'gemini-helium',
       'gemini-3.1-flash-lite',
       'gemini-4-hydrogen',
       'gemini-3.8-flash',
@@ -65,6 +64,7 @@ export const CLAVION_FALLBACK_MODELS = {
       'gemini-3.6-flash',
       'gemini-3.5-flash',
       'gemini-3.5-flash-lite',
+      'gemini-helium',
     ]),
   ),
   liteChain: Array.from(
@@ -72,15 +72,14 @@ export const CLAVION_FALLBACK_MODELS = {
       CLAVION_MODELS.lite,
       'gemini-3.5-flash-lite',
       'gemini-3.1-flash-lite',
-      'gemini-helium',
       'gemma-4-26b-a4b-it',
     ]),
   ),
   transcribeChain: [
     CLAVION_MODELS.transcribe,
-    'gemini-helium',
     'gemini-3.1-flash-lite',
     'gemini-3.5-flash',
+    'gemini-helium',
   ],
 } as const;
 
@@ -208,9 +207,21 @@ export function recordModelSuccess(model: string): void {
 export function recordModelFailure(model: string, error: unknown): void {
   const entry = getOrCreateCircuit(model);
   const msg = (error instanceof Error ? error.message : String(error)).slice(0, 220);
+  const upper = msg.toUpperCase();
   entry.totalFailures += 1;
   entry.lastError = msg;
-  if (isTransientGeminiError(error) || msg.toUpperCase().includes('EMPTY_MODEL_RESPONSE')) {
+  const isDailyLimit =
+    upper.includes('PER DAY') ||
+    upper.includes('DAILY') ||
+    upper.includes('LIMIT: 20') ||
+    (upper.includes('429') && upper.includes('FREE TIER'));
+  if (isDailyLimit) {
+    entry.consecutiveFailures += 1;
+    entry.status = 'open';
+    entry.cooldownUntilMs = Date.now() + 30 * 60_000;
+    return;
+  }
+  if (isTransientGeminiError(error) || upper.includes('EMPTY_MODEL_RESPONSE')) {
     entry.consecutiveFailures += 1;
     if (entry.consecutiveFailures >= CIRCUIT_OPEN_THRESHOLD) {
       entry.status = 'open';
@@ -268,8 +279,10 @@ export async function generateContentWithModelFallback<T>(
     let timer: ReturnType<typeof setTimeout> | undefined;
     const attemptController = new AbortController();
     try {
+      const attemptPromise = invoke(orderedModels[i], attemptController.signal);
+      attemptPromise.catch(() => {});
       const result = await Promise.race([
-        invoke(orderedModels[i], attemptController.signal),
+        attemptPromise,
         new Promise<never>((_resolve, reject) => {
           timer = setTimeout(() => {
             const timeoutErr = new Error(

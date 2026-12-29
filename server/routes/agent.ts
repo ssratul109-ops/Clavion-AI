@@ -163,7 +163,7 @@ router.post('/chat', async (req: AuthenticatedAdminRequest, res: Response) => {
 
   const safeAttachments = Array.isArray(body.attachments)
     ? body.attachments
-        .slice(0, 6)
+        .slice(0, 50)
         .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
         .map((item) => {
           const name = String(item.name || 'attachment').replace(/[\r\n\t]+/g, ' ').slice(0, 120);
