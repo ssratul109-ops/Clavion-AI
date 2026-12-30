@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { parseVerifierReportJson } from '../shared/factoryVerifier';
 import { sanitizeStudioAssetPath } from '../src/lib/agentAttachments';
 import {
   composePreviewHtml,
@@ -119,5 +120,32 @@ test('sanitizeStudioAssetPath deduplicates names and composePreviewHtml mounts u
   assert.ok(html.includes(`src="${dataUrl}"`), 'Static HTML asset img should resolve directly');
   assert.ok(html.includes('MutationObserver'), 'Runtime asset resolver bridge should be injected');
   assert.ok(html.includes('Model_posing_in_blue_2.jpg'), 'Lookup map should carry second asset');
+});
+
+test('parseVerifierReportJson validates fenced reports, enforces issue blocking, and handles invalid output safely', () => {
+  const valid = parseVerifierReportJson(
+    '```json\n{"approved": true, "summary": "Clean build", "checks": [{"area": "DOM", "status": "pass", "detail": "All IDs match"}]}\n```',
+  );
+  assert.equal(valid.approved, true);
+  assert.equal(valid.summary, 'Clean build');
+  assert.equal(valid.checks.length, 1);
+  assert.equal(valid.checks[0].status, 'pass');
+
+  // If any check is marked as an issue, approved must normalize to false
+  const blocked = parseVerifierReportJson(
+    JSON.stringify({
+      approved: true,
+      summary: 'Button handler missing',
+      checks: [
+        { area: 'JS Wiring', status: 'issue', detail: '#submitBtn lacks click listener' },
+      ],
+    }),
+  );
+  assert.equal(blocked.approved, false);
+  assert.equal(blocked.checks[0].status, 'issue');
+
+  const fallback = parseVerifierReportJson('not json output');
+  assert.equal(fallback.approved, true);
+  assert.equal(fallback.checks.length, 0);
 });
 

@@ -1,17 +1,17 @@
 import {
+  ArrowUpRight,
   AudioLines,
-  BookOpen,
   Code2,
   Compass,
   FileSearch,
   Image as ImageIcon,
-  Lightbulb,
-  PenLine,
+  Layers,
+  ShieldCheck,
+  Sparkles,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { ClavionEngineId, ConversationRecord, IntelligenceMode, ToolPreset } from '../types/clavion';
 import { ClavionLogo } from './ClavionLogo';
-import { getEngineCatalogItem } from './ModelSelectorDropdown';
 import type { LabTab } from './WorkbenchModal';
 
 export type ClavionPillarId = 'video' | 'youtube' | 'tts' | 'canvas';
@@ -29,95 +29,101 @@ interface EmptyStateProps {
   onFocusDraft?: (draft: string, mode?: IntelligenceMode, tool?: ToolPreset) => void;
   onSelectPillar?: (pillar: ClavionPillarId) => void;
   onOpenWorkbench?: (tab?: LabTab) => void;
+  onOpenAgentWorkspace?: () => void;
   onOpenLiveStudio?: () => void;
   onOpenCommandPalette?: () => void;
   onOpenPrompts?: () => void;
   composerSlot?: ReactNode;
 }
 
-const SUGGESTED_STARTERS: Array<{
-  id: string;
-  label: string;
-  draft: string;
-  mode: IntelligenceMode;
-  tool: ToolPreset;
-  icon: typeof BookOpen;
-}> = [
-  {
-    id: 'explain',
-    label: 'Explain a complex topic',
-    draft: 'Explain clearly with first principles and a real example: ',
-    mode: 'deep_think',
-    tool: 'auto',
-    icon: BookOpen,
-  },
-  {
-    id: 'write',
-    label: 'Help me write',
-    draft: 'Help me write a clear, natural ',
-    mode: 'creative',
-    tool: 'auto',
-    icon: PenLine,
-  },
-  {
-    id: 'analyze',
-    label: 'Analyze a document',
-    draft: 'Analyze the attached file and summarize key findings, risks, and next steps.',
-    mode: 'auto',
-    tool: 'auto',
-    icon: FileSearch,
-  },
-  {
-    id: 'idea',
-    label: 'Generate an idea',
-    draft: 'Brainstorm 5 distinct, practical ideas for ',
-    mode: 'creative',
-    tool: 'auto',
-    icon: Lightbulb,
-  },
-  {
-    id: 'code',
-    label: 'Help me write code',
-    draft: 'Help me design and write clean code for: ',
-    mode: 'expert',
-    tool: 'auto',
-    icon: Code2,
-  },
-];
+function getTimeGreeting(firstName: string): string {
+  const hour = new Date().getHours();
+  const base =
+    hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  return firstName ? `${base}, ${firstName}` : 'What are we building?';
+}
 
 export function EmptyState({
   userName,
-  preferredModel = 'auto',
-  activeMemoryCount,
   activeProjectName,
   isTemporaryChat = false,
   onFocusDraft,
   onOpenWorkbench,
+  onOpenAgentWorkspace,
   onOpenLiveStudio,
+  onOpenPrompts,
   composerSlot,
 }: EmptyStateProps) {
   const firstName = userName ? userName.trim().split(/\s+/)[0] : '';
-  const engineItem = getEngineCatalogItem(preferredModel);
 
   const subtitle = isTemporaryChat
-    ? 'Messages here are private and will not be saved to your history or memory.'
+    ? 'Messages here are private and will not be saved to history or memory.'
     : activeProjectName
       ? `Working inside ${activeProjectName}`
-      : 'Ask anything, analyze files, search the live web, or build with code.';
+      : 'Dual-agent Software Factory, cited live research, and multimodal analysis in one calm workspace.';
+
+  const actions = [
+    {
+      id: 'factory',
+      title: 'Software Factory',
+      description: 'Builder writes multi-file apps while Verifier audits and repairs defects live.',
+      icon: ShieldCheck,
+      testId: 'empty-action-factory',
+      onClick: () => {
+        if (onOpenAgentWorkspace) {
+          onOpenAgentWorkspace();
+        } else {
+          onFocusDraft?.('Build a responsive interactive web application for ', 'expert', 'auto');
+        }
+      },
+    },
+    {
+      id: 'research',
+      title: 'Deep Research',
+      description: 'Synthesize complex questions across live web sources with verified citations.',
+      icon: Compass,
+      testId: 'empty-action-research',
+      onClick: () => {
+        if (onOpenWorkbench) {
+          onOpenWorkbench('deep_research');
+        } else {
+          onFocusDraft?.('Research with primary citations: ', 'deep_think', 'auto');
+        }
+      },
+    },
+    {
+      id: 'code',
+      title: 'Architecture & Code',
+      description: 'Design schemas, API contracts, algorithms, and debug tricky failure modes.',
+      icon: Code2,
+      testId: 'empty-starter-code',
+      onClick: () =>
+        onFocusDraft?.('Help me design and write clean production code for: ', 'expert', 'auto'),
+    },
+    {
+      id: 'analyze',
+      title: 'Analyze Files',
+      description: 'Inspect PDFs, screenshots, spreadsheets, and multi-file codebases cleanly.',
+      icon: FileSearch,
+      testId: 'empty-starter-analyze',
+      onClick: () =>
+        onFocusDraft?.(
+          'Analyze the attached file(s) and summarize key findings, risks, and next steps.',
+          'auto',
+          'auto',
+        ),
+    },
+  ];
 
   return (
-    <div className="min-h-full w-full flex flex-col items-center justify-center py-10 sm:py-16 px-4 sm:px-8">
+    <div className="min-h-full w-full flex flex-col items-center justify-center py-8 sm:py-14 px-4 sm:px-8">
       <div className="w-full max-w-[740px] mx-auto flex flex-col items-center">
-        <div className="mb-4 text-[var(--clavion-ink)] opacity-90">
-          <ClavionLogo size={34} />
+        <div className="mb-3.5 text-[var(--clavion-ink)] opacity-90">
+          <ClavionLogo size={32} />
         </div>
 
-        <h1 className="clavion-hero-title clavion-editorial-greeting text-[30px] sm:text-[40px] leading-[1.16] text-center mb-2 text-balance">
-          {isTemporaryChat
-            ? 'Temporary Chat'
-            : firstName
-              ? `Ready when you are, ${firstName}`
-              : 'Where should we begin?'}
+        <h1 className="clavion-hero-title clavion-editorial-greeting text-[30px] sm:text-[38px] leading-[1.14] text-center mb-2 text-balance">
+          {isTemporaryChat ? 'Temporary Chat' : getTimeGreeting(firstName)}
         </h1>
 
         <p className="text-[13.5px] text-[var(--clavion-ink-muted)] mb-6 text-center max-w-[520px] leading-relaxed">
@@ -129,35 +135,52 @@ export function EmptyState({
         )}
 
         {!isTemporaryChat && (
-          <div className="w-full mt-5 space-y-3">
-            <nav
-              aria-label="Suggested starting prompts"
-              className="flex flex-wrap items-center justify-center gap-2"
-            >
-              {SUGGESTED_STARTERS.map((starter) => {
-                const Icon = starter.icon;
+          <div className="w-full mt-6 space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 rounded-2xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] overflow-hidden shadow-[var(--clavion-shadow)] divide-y sm:divide-y-0">
+              {actions.map((item, idx) => {
+                const Icon = item.icon;
+                const borderFix =
+                  idx === 0
+                    ? 'sm:border-b sm:border-r border-[var(--clavion-border)]'
+                    : idx === 1
+                      ? 'sm:border-b border-[var(--clavion-border)]'
+                      : idx === 2
+                        ? 'sm:border-r border-[var(--clavion-border)]'
+                        : '';
                 return (
                   <button
-                    key={starter.id}
+                    key={item.id}
                     type="button"
-                    data-testid={`empty-starter-${starter.id}`}
-                    onClick={() => onFocusDraft?.(starter.draft, starter.mode, starter.tool)}
-                    className="group inline-flex items-center gap-2 px-3.5 min-h-[38px] rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] hover:border-[var(--clavion-border-strong)] hover:bg-[var(--clavion-surface-hover)]/80 text-[13px] text-[var(--clavion-ink)] transition-colors cursor-pointer whitespace-nowrap"
+                    data-testid={item.testId}
+                    onClick={item.onClick}
+                    className={`group flex items-start justify-between gap-3 p-4 text-left hover:bg-[var(--clavion-surface-hover)]/45 transition-colors cursor-pointer ${borderFix}`}
                   >
-                    <Icon className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] group-hover:text-[var(--clavion-accent-ink)] transition-colors shrink-0" />
-                    <span>{starter.label}</span>
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="w-8 h-8 rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-rail)]/70 flex items-center justify-center shrink-0 text-[var(--clavion-ink-muted)] group-hover:text-[var(--clavion-accent-ink)] group-hover:border-[var(--clavion-accent)]/30 transition-colors mt-0.5">
+                        <Icon className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="text-[13.5px] font-medium text-[var(--clavion-ink)] leading-snug">
+                          {item.title}
+                        </div>
+                        <div className="text-[12px] text-[var(--clavion-ink-muted)] leading-relaxed line-clamp-2">
+                          {item.description}
+                        </div>
+                      </div>
+                    </div>
+                    <ArrowUpRight className="w-4 h-4 text-[var(--clavion-ink-subtle)] opacity-0 group-hover:opacity-100 group-hover:text-[var(--clavion-ink)] transition-opacity shrink-0 mt-0.5" />
                   </button>
                 );
               })}
-            </nav>
+            </div>
 
-            {(onOpenLiveStudio || onOpenWorkbench) && (
-              <div className="flex flex-wrap items-center justify-center gap-1 sm:gap-2 pt-0.5 text-[12.5px] text-[var(--clavion-ink-subtle)]">
+            {(onOpenLiveStudio || onOpenWorkbench || onOpenPrompts) && (
+              <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[12px] text-[var(--clavion-ink-subtle)]">
                 {onOpenLiveStudio && (
                   <button
                     type="button"
                     onClick={onOpenLiveStudio}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/65 transition-colors cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 py-1 hover:text-[var(--clavion-ink)] transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <AudioLines className="w-3.5 h-3.5 shrink-0" />
                     <span>Voice mode</span>
@@ -167,7 +190,7 @@ export function EmptyState({
                   <button
                     type="button"
                     onClick={() => onOpenWorkbench('visual_studio')}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/65 transition-colors cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 py-1 hover:text-[var(--clavion-ink)] transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <ImageIcon className="w-3.5 h-3.5 shrink-0" />
                     <span>Create images</span>
@@ -176,24 +199,27 @@ export function EmptyState({
                 {onOpenWorkbench && (
                   <button
                     type="button"
-                    onClick={() => onOpenWorkbench('deep_research')}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/65 transition-colors cursor-pointer whitespace-nowrap"
+                    onClick={() => onOpenWorkbench('clavion_space')}
+                    className="inline-flex items-center gap-1.5 py-1 hover:text-[var(--clavion-ink)] transition-colors cursor-pointer whitespace-nowrap"
                   >
-                    <Compass className="w-3.5 h-3.5 shrink-0" />
-                    <span>Deep research</span>
+                    <Layers className="w-3.5 h-3.5 shrink-0" />
+                    <span>Clavion Space</span>
+                  </button>
+                )}
+                {onOpenPrompts && (
+                  <button
+                    type="button"
+                    onClick={onOpenPrompts}
+                    className="inline-flex items-center gap-1.5 py-1 hover:text-[var(--clavion-ink)] transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                    <span>Prompt library</span>
                   </button>
                 )}
               </div>
             )}
           </div>
         )}
-
-        <div className="mt-4 text-[11.5px] text-[var(--clavion-ink-subtle)] text-center">
-          Using <span className="font-medium text-[var(--clavion-ink-muted)]">{engineItem.label}</span>
-          {activeMemoryCount > 0 && !isTemporaryChat && (
-            <span> · {activeMemoryCount} saved memories active</span>
-          )}
-        </div>
       </div>
     </div>
   );

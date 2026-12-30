@@ -1,7 +1,5 @@
 import {
   AtSign,
-  Bot,
-  Brain,
   Check,
   ChevronRight,
   ChevronUp,
@@ -30,9 +28,9 @@ import {
   Search,
   Settings,
   Shield,
+  ShieldCheck,
   SlidersHorizontal,
   Trash2,
-  Volume2,
   X,
   Youtube,
 } from 'lucide-react';
@@ -285,6 +283,22 @@ export function Sidebar({
       },
     },
     {
+      label: 'Images',
+      icon: Images,
+      onClick: () => {
+        onOpenWorkbench('visual_studio');
+        closeAllOverlays();
+      },
+    },
+    {
+      label: 'Skills & Plugins',
+      icon: AtSign,
+      onClick: () => {
+        onOpenWorkbench('plugins');
+        closeAllOverlays();
+      },
+    },
+    {
       label: 'Clavion Space',
       icon: Kanban,
       onClick: () => {
@@ -293,7 +307,7 @@ export function Sidebar({
       },
     },
     {
-      label: 'Multi-AI & Factory',
+      label: 'Multi-AI Council',
       icon: FlaskConical,
       onClick: () => {
         onOpenWorkbench('autopilot');
@@ -316,34 +330,6 @@ export function Sidebar({
         closeAllOverlays();
       },
     },
-    {
-      label: 'Smart Assistant',
-      icon: Brain,
-      onClick: () => {
-        onOpenWorkbench('frontier');
-        closeAllOverlays();
-      },
-    },
-    {
-      label: 'Voice Studio',
-      icon: Volume2,
-      onClick: () => {
-        onOpenWorkbench('tts');
-        closeAllOverlays();
-      },
-    },
-    ...(onOpenCommandPalette
-      ? [
-          {
-            label: 'Search chats',
-            icon: Search,
-            onClick: () => {
-              onOpenCommandPalette();
-              closeAllOverlays();
-            },
-          },
-        ]
-      : []),
   ];
 
   const renderConversationRow = (conv: ConversationRecord) => {
@@ -634,11 +620,11 @@ export function Sidebar({
               <button
                 type="button"
                 onClick={onOpenAgentWorkspace}
-                aria-label="Clavion Agent"
-                title="Clavion Agent"
-                className="w-10 h-10 rounded-xl flex items-center justify-center text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+                aria-label="Software Factory"
+                title="Software Factory"
+                className="w-10 h-10 rounded-xl flex items-center justify-center text-[var(--clavion-accent-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
               >
-                <Bot className="w-[18px] h-[18px] stroke-[1.75]" />
+                <ShieldCheck className="w-[18px] h-[18px] stroke-[1.75]" />
               </button>
             )}
 
@@ -797,60 +783,18 @@ export function Sidebar({
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                onOpenWorkbench('visual_studio');
-                closeAllOverlays();
-              }}
-              className="w-full flex items-center gap-3 px-3 min-h-[40px] rounded-[10px] text-[14px] font-normal text-[var(--clavion-ink)]/85 hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/70 transition-colors cursor-pointer text-left whitespace-nowrap"
-            >
-              <Images className="w-[17px] h-[17px] text-[var(--clavion-ink-muted)] shrink-0 stroke-[1.75]" />
-              <span className="truncate">Images</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                onOpenMemory();
-                closeAllOverlays();
-              }}
-              className="w-full flex items-center justify-between gap-2 px-3 min-h-[40px] rounded-[10px] text-[14px] font-normal text-[var(--clavion-ink)]/85 hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/70 transition-colors cursor-pointer text-left whitespace-nowrap"
-            >
-              <span className="inline-flex items-center gap-3 min-w-0">
-                <Library className="w-[17px] h-[17px] text-[var(--clavion-ink-muted)] shrink-0 stroke-[1.75]" />
-                <span className="truncate">Library</span>
-              </span>
-              {memoryCount > 0 && (
-                <span className="text-[12px] text-[var(--clavion-ink-subtle)] tabular-nums shrink-0">
-                  {memoryCount}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                onOpenWorkbench('plugins');
-                closeAllOverlays();
-              }}
-              className="w-full flex items-center gap-3 px-3 min-h-[40px] rounded-[10px] text-[14px] font-normal text-[var(--clavion-ink)]/85 hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/70 transition-colors cursor-pointer text-left whitespace-nowrap"
-            >
-              <AtSign className="w-[17px] h-[17px] text-[var(--clavion-ink-muted)] shrink-0 stroke-[1.75]" />
-              <span className="truncate">Skills &amp; Plugins</span>
-            </button>
-
             {onOpenAgentWorkspace && (
               <button
                 type="button"
+                data-testid="sidebar-software-factory-btn"
                 onClick={() => {
                   onOpenAgentWorkspace();
                   closeAllOverlays();
                 }}
-                className="w-full flex items-center gap-3 px-3 min-h-[40px] rounded-[10px] text-[14px] font-normal text-[var(--clavion-ink)]/85 hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/70 transition-colors cursor-pointer text-left whitespace-nowrap"
+                className="w-full flex items-center gap-3 px-3 min-h-[38px] rounded-[10px] text-[13.5px] font-medium text-[var(--clavion-ink)]/90 hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/70 transition-colors cursor-pointer text-left whitespace-nowrap"
               >
-                <Bot className="w-[17px] h-[17px] text-[var(--clavion-ink-muted)] shrink-0 stroke-[1.75]" />
-                <span className="truncate">Clavion Agent</span>
+                <ShieldCheck className="w-[17px] h-[17px] text-[var(--clavion-accent-ink)] shrink-0 stroke-[1.75]" />
+                <span className="truncate">Software Factory</span>
               </button>
             )}
 
@@ -862,19 +806,38 @@ export function Sidebar({
                   onOpenCosmicCanvas();
                   closeAllOverlays();
                 }}
-                className="w-full flex items-center gap-3 px-3 min-h-[40px] rounded-[10px] text-[14px] font-normal text-[var(--clavion-ink)]/85 hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/70 transition-colors cursor-pointer text-left whitespace-nowrap"
+                className="w-full flex items-center gap-3 px-3 min-h-[38px] rounded-[10px] text-[13.5px] font-normal text-[var(--clavion-ink)]/85 hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/70 transition-colors cursor-pointer text-left whitespace-nowrap"
               >
                 <Orbit className="w-[17px] h-[17px] text-[var(--clavion-ink-muted)] shrink-0 stroke-[1.75]" />
                 <span className="truncate">Cosmic Canvas</span>
               </button>
             )}
 
+            <button
+              type="button"
+              onClick={() => {
+                onOpenMemory();
+                closeAllOverlays();
+              }}
+              className="w-full flex items-center justify-between gap-2 px-3 min-h-[38px] rounded-[10px] text-[13.5px] font-normal text-[var(--clavion-ink)]/85 hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/70 transition-colors cursor-pointer text-left whitespace-nowrap"
+            >
+              <span className="inline-flex items-center gap-3 min-w-0">
+                <Library className="w-[17px] h-[17px] text-[var(--clavion-ink-muted)] shrink-0 stroke-[1.75]" />
+                <span className="truncate">Library &amp; Memory</span>
+              </span>
+              {memoryCount > 0 && (
+                <span className="text-[12px] text-[var(--clavion-ink-subtle)] tabular-nums shrink-0">
+                  {memoryCount}
+                </span>
+              )}
+            </button>
+
             <div ref={moreRef} className="relative">
               <button
                 type="button"
                 onClick={() => setMoreOpen((prev) => !prev)}
                 aria-expanded={moreOpen}
-                className={`w-full flex items-center justify-between px-3 min-h-[40px] rounded-[10px] text-[14px] font-normal transition-colors cursor-pointer text-left whitespace-nowrap ${
+                className={`w-full flex items-center justify-between px-3 min-h-[38px] rounded-[10px] text-[13.5px] font-normal transition-colors cursor-pointer text-left whitespace-nowrap ${
                   moreOpen
                     ? 'bg-[var(--clavion-surface-hover)]/80 text-[var(--clavion-ink)]'
                     : 'text-[var(--clavion-ink)]/85 hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]/70'
@@ -882,7 +845,7 @@ export function Sidebar({
               >
                 <span className="inline-flex items-center gap-3 min-w-0">
                   <LayoutGrid className="w-[17px] h-[17px] text-[var(--clavion-ink-muted)] shrink-0 stroke-[1.75]" />
-                  <span className="truncate">Tools &amp; Studio</span>
+                  <span className="truncate">Studio Tools</span>
                 </span>
                 <ChevronRight
                   className={`w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] transition-transform duration-150 shrink-0 ${
@@ -900,7 +863,7 @@ export function Sidebar({
                         key={item.label}
                         type="button"
                         onClick={item.onClick}
-                        className="w-full flex items-center gap-2.5 px-2.5 min-h-[34px] rounded-lg text-[13px] text-[var(--clavion-ink)]/85 hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer text-left whitespace-nowrap"
+                        className="w-full flex items-center gap-2.5 px-2.5 min-h-[33px] rounded-lg text-[13px] text-[var(--clavion-ink)]/85 hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer text-left whitespace-nowrap"
                       >
                         <Icon className="w-4 h-4 text-[var(--clavion-ink-subtle)] shrink-0" />
                         <span className="truncate">{item.label}</span>

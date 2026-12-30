@@ -5,11 +5,11 @@ import {
   ChevronDown,
   EyeOff,
   Menu,
-  Orbit,
   Pin,
   RotateCcw,
   Search,
   Share2,
+  ShieldCheck,
   SquarePen,
   Trash2,
   Upload,
@@ -3636,23 +3636,23 @@ export default function App() {
             )}
           </div>
 
-          <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
-              onClick={() => setCosmicCanvasOpen(true)}
-              data-testid="header-cosmic-btn"
-              className="inline-flex items-center justify-center w-9 h-9 rounded-lg text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
-              aria-label="Open Cosmic Canvas"
-              title="Cosmic Canvas (Alt+C)"
+              onClick={() => setAgentPanelOpen(true)}
+              data-testid="header-factory-btn"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-[12px] font-medium text-[var(--clavion-ink)] hover:border-[var(--clavion-border-strong)] hover:bg-[var(--clavion-surface-hover)] transition-colors shrink-0 cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+              title="Open Software Factory"
             >
-              <Orbit className="w-4 h-4 shrink-0" />
+              <ShieldCheck className="w-3.5 h-3.5 text-[var(--clavion-accent-ink)] shrink-0" />
+              <span>Software Factory</span>
             </button>
 
             <button
               type="button"
               onClick={() => setCommandPaletteOpen(true)}
               data-testid="header-command-btn"
-              className="hidden sm:inline-flex items-center justify-center w-9 h-9 rounded-lg text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
+              className="hidden sm:inline-flex items-center justify-center w-8 h-8 rounded-lg text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--clavion-accent)]"
               aria-label="Open Command Center and quick search"
               title="Search & jump (⌘K)"
             >
@@ -3870,6 +3870,7 @@ export default function App() {
                     setWorkbenchInitialTab(tab || 'deep_research');
                     setWorkbenchOpen(true);
                   }}
+                  onOpenAgentWorkspace={() => setAgentPanelOpen(true)}
                   onOpenLiveStudio={() => setLiveStudioOpen(true)}
                   onOpenCommandPalette={() => setCommandPaletteOpen(true)}
                   onOpenPrompts={() => setPromptLibraryOpen(true)}

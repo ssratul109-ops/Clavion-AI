@@ -3,6 +3,7 @@ import {
   ArrowRight,
   ArrowUp,
   ArrowUpRight,
+  Bell,
   Check,
   Clock,
   Copy,
@@ -16,6 +17,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Settings,
   ShieldCheck,
   Square,
   SquarePen,
@@ -835,15 +837,16 @@ export function ClavionAgentPanel({
   if (!open) return null;
 
   const summary = dashboard?.summary;
+  const totalTaskCount = (summary?.activeCount || 0) + (summary?.awaitingApprovalCount || 0);
   const navItems: Array<{ id: AgentTab; label: string; count?: number }> = [
-    { id: 'studio', label: 'Studio' },
+    { id: 'studio', label: 'Software Factory' },
     { id: 'chat', label: 'Chat' },
-    { id: 'tasks', label: 'Tasks', count: summary?.activeCount || undefined },
-    { id: 'approvals', label: 'Approvals', count: summary?.awaitingApprovalCount || undefined },
-    { id: 'tools', label: 'Tools & Skills' },
+    { id: 'tasks', label: 'Tasks', count: totalTaskCount || undefined },
+    ...(summary?.awaitingApprovalCount
+      ? [{ id: 'approvals' as AgentTab, label: 'Approvals', count: summary.awaitingApprovalCount }]
+      : []),
+    { id: 'tools', label: 'Skills' },
     { id: 'memory', label: 'Memory' },
-    { id: 'settings', label: 'Settings' },
-    { id: 'alerts', label: 'Alerts', count: summary?.unreadNotifications || undefined },
   ];
 
   const needsSignInForTab = !user && tab !== 'studio' && tab !== 'chat' && tab !== 'tools';
@@ -853,12 +856,43 @@ export function ClavionAgentPanel({
       className="flex-1 min-h-0 min-w-0 w-full flex flex-col bg-[var(--clavion-bg)] text-[var(--clavion-ink)] overflow-hidden"
       aria-label="Clavion Agent Workspace"
     >
-      {/* Quiet, authoritative 52px header */}
-      <div className="flex items-center justify-between gap-3 px-4 sm:px-6 h-[52px] border-b border-[var(--clavion-border)] shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <h2 className="text-[15px] font-semibold tracking-tight truncate">
+      {/* Unified 50px architectural workspace bar */}
+      <div className="flex items-center justify-between gap-3 px-3.5 sm:px-5 h-[50px] border-b border-[var(--clavion-border)] shrink-0">
+        <div className="flex items-center gap-4 min-w-0 flex-1">
+          <h2 className="hidden md:block text-[14.5px] font-semibold tracking-tight text-[var(--clavion-ink)] whitespace-nowrap shrink-0">
             {dashboard?.config.agentName || 'Clavion Agent'}
           </h2>
+
+          <div
+            role="tablist"
+            aria-label="Agent workspace sections"
+            className="flex items-center gap-0.5 overflow-x-auto no-scrollbar min-w-0"
+          >
+            {navItems.map(({ id, label, count }) => {
+              const active = tab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setTab(id)}
+                  className={`relative flex items-center gap-1.5 px-2.5 sm:px-3 h-[50px] text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0 border-b-[1.5px] ${
+                    active
+                      ? 'border-[var(--clavion-ink)] text-[var(--clavion-ink)]'
+                      : 'border-transparent text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)]'
+                  }`}
+                >
+                  <span>{label}</span>
+                  {count !== undefined && count > 0 && (
+                    <span className="text-[11px] font-semibold tabular-nums text-[var(--clavion-accent-ink)]">
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
@@ -872,64 +906,66 @@ export function ClavionAgentPanel({
               }}
               title="New thread"
               aria-label="New agent chat"
-              className="inline-flex items-center gap-1.5 px-2.5 min-h-[36px] rounded-lg text-[13px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg text-[12.5px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer whitespace-nowrap"
             >
               <SquarePen className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">New</span>
             </button>
           )}
+
           {user && tab !== 'studio' && tab !== 'chat' && (
             <button
               type="button"
               onClick={() => void loadDashboard(false)}
               aria-label="Refresh agent workspace"
-              className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
+              title="Refresh"
+              className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer"
             >
-              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setTab('alerts')}
+            aria-label="Agent alerts"
+            title="Alerts"
+            className={`relative w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+              tab === 'alerts'
+                ? 'bg-[var(--clavion-surface-hover)] text-[var(--clavion-ink)]'
+                : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]'
+            }`}
+          >
+            <Bell className="w-3.5 h-3.5" />
+            {(summary?.unreadNotifications || 0) > 0 && (
+              <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[var(--clavion-accent)]" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTab('settings')}
+            aria-label="Agent settings"
+            title="Settings"
+            className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+              tab === 'settings'
+                ? 'bg-[var(--clavion-surface-hover)] text-[var(--clavion-ink)]'
+                : 'text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)]'
+            }`}
+          >
+            <Settings className="w-3.5 h-3.5" />
+          </button>
+
           <button
             type="button"
             onClick={onClose}
             aria-label="Back to chat"
-            className="inline-flex items-center gap-1.5 px-2.5 min-h-[36px] rounded-lg text-[13px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg text-[12.5px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer whitespace-nowrap"
           >
             <X className="w-4 h-4" />
             <span className="hidden sm:inline">Close</span>
           </button>
         </div>
-      </div>
-
-      {/* Pure typographic hairline tab bar */}
-      <div
-        role="tablist"
-        aria-label="Agent workspace sections"
-        className="flex items-center gap-1 px-4 sm:px-6 border-b border-[var(--clavion-border)] overflow-x-auto no-scrollbar shrink-0"
-      >
-        {navItems.map(({ id, label, count }) => {
-          const active = tab === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setTab(id)}
-              className={`relative flex items-center gap-1.5 px-3 min-h-[42px] text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0 border-b-[1.5px] ${
-                active
-                  ? 'border-[var(--clavion-ink)] text-[var(--clavion-ink)]'
-                  : 'border-transparent text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)]'
-              }`}
-            >
-              <span>{label}</span>
-              {count !== undefined && count > 0 && (
-                <span className="text-[11px] font-semibold tabular-nums text-[var(--clavion-accent-ink)]">
-                  {count}
-                </span>
-              )}
-            </button>
-          );
-        })}
       </div>
 
       {/* Inline status notice */}

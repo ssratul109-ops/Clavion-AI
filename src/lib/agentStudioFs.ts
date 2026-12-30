@@ -1,6 +1,9 @@
 import JSZip from 'jszip';
+import type { StudioFactoryCheck, StudioFactoryReview } from '../../shared/factoryVerifier';
 import { buildHtmlPreviewDoc } from '../components/CodeSandbox';
 import type { AttachmentMeta } from '../types/clavion';
+
+export type { StudioFactoryCheck, StudioFactoryReview };
 
 export interface StudioFile {
   path: string;
@@ -36,6 +39,8 @@ export interface StudioMessage {
   plan?: StudioPlanStep[];
   toolCalls?: StudioToolTrace[];
   citations?: StudioCitation[];
+  factoryReviews?: StudioFactoryReview[];
+  activeFactoryRole?: 'builder' | 'verifier';
   error?: string;
   createdAtMs: number;
 }

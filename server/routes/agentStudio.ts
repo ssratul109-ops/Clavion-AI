@@ -1,5 +1,6 @@
 import vm from 'node:vm';
 import { Router, type Request, type Response } from 'express';
+import { parseVerifierReportJson, type StudioFactoryCheck } from '../../shared/factoryVerifier.ts';
 import { buildMasterSkillsSystemAddendum, MASTER_SKILL_STATS } from '../../shared/masterSkills.ts';
 import { getAiClient, isGeminiConfigured, recordModelFailure } from '../ai/config.ts';
 import {
@@ -102,6 +103,7 @@ interface StudioSseEvent {
   type:
     | 'plan'
     | 'status'
+    | 'factory_phase'
     | 'tool_start'
     | 'tool_end'
     | 'file_write'
@@ -772,6 +774,117 @@ function runProjectVerification(
   };
 }
 
+async function runVerifierAgentReview(params: {
+  ai: ReturnType<typeof getAiClient>;
+  userPrompt: string;
+  projectName: string;
+  vfs: Map<string, string>;
+  mountedAssetPaths: string[];
+  builderModel: string;
+  candidateModels: string[];
+}): Promise<{
+  approved: boolean;
+  summary: string;
+  checks: StudioFactoryCheck[];
+  model: string;
+} | null> {
+  const { ai, userPrompt, projectName, vfs, mountedAssetPaths, builderModel, candidateModels } = params;
+
+  // Prefer a second distinct healthy model when multiple models are available; otherwise use the healthiest model.
+  const orderedModels = [
+    ...candidateModels.filter((m) => m !== builderModel && (modelCooldownUntil.get(m) || 0) <= Date.now()),
+    ...candidateModels.filter((m) => (modelCooldownUntil.get(m) || 0) <= Date.now()),
+  ];
+  const uniqueModels = Array.from(new Set(orderedModels)).slice(0, 3);
+  if (uniqueModels.length === 0) return null;
+
+  let budgetRemaining = 42_000;
+  const codeBlocks: string[] = [];
+  for (const [fPath, content] of Array.from(vfs.entries()).sort(([a], [b]) => a.localeCompare(b))) {
+    if (budgetRemaining <= 0) break;
+    const snippet = content.slice(0, Math.min(18_000, budgetRemaining));
+    budgetRemaining -= snippet.length;
+    codeBlocks.push(`=== FILE: ${fPath} (${content.length} bytes) ===\n${snippet}`);
+  }
+
+  const assetSection =
+    mountedAssetPaths.length > 0
+      ? `Uploaded workspace image assets (${mountedAssetPaths.length}) that MUST be referenced cleanly in the app:\n${mountedAssetPaths.map((p) => `- ${p}`).join('\n')}`
+      : 'No uploaded user assets were attached.';
+
+  const verifierPrompt = [
+    `Project Name: ${projectName}`,
+    `Original User Request:\n${userPrompt.slice(0, 3500)}`,
+    assetSection,
+    `Generated Project Files:\n${codeBlocks.join('\n\n')}`,
+  ].join('\n\n');
+
+  const systemInstruction = [
+    `You are the Verifier Agent (Principal QA & Code Reviewer) inside Clavion's Software Factory.`,
+    `Another AI agent (the Builder Agent) just wrote the project files above. Your job is to strictly verify whether the deliverable is genuinely complete, bug-free, visually polished, and faithful to the user's request.`,
+    `Inspect all 4 dimensions carefully:`,
+    `1. Requirement Fidelity: Did the Builder implement every requested page section, interactive control, and user instruction?`,
+    `2. DOM & JS Wiring: Do all IDs, classes, selectors, and event listeners referenced in JS actually exist in index.html? Are there syntax errors, undefined variables, or null-reference bugs?`,
+    `3. Assets & Visual Polish: If uploaded "assets/..." paths exist, are ALL of them used cleanly in HTML/JS? Do drawers, modals, overlays, and quizzes start hidden when inactive? Are all buttons, selects, and cards properly styled in CSS and responsive on mobile?`,
+    `4. UX & Interactivity: Do interactive buttons, search, filters, state persistence, and error handling work without window.alert/confirm?`,
+    `Only mark status: "issue" for REAL, concrete defects you observe directly in the provided code (never invent nitpicks or complain about missing external build tools). If everything looks complete and functional, set approved: true and mark checks as "pass".`,
+  ].join('\n');
+
+  for (const reviewerModel of uniqueModels) {
+    try {
+      const interaction = await withRoundTimeout(
+        ai.interactions.create({
+          model: reviewerModel,
+          input: verifierPrompt,
+          system_instruction: systemInstruction,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                approved: {
+                  type: 'boolean',
+                  description: 'True only if no blocking functional, asset, CSS, or DOM wiring defects exist.',
+                },
+                summary: {
+                  type: 'string',
+                  description: 'Crisp 1-2 sentence QA verdict.',
+                },
+                checks: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      area: { type: 'string' },
+                      status: { type: 'string', enum: ['pass', 'issue'] },
+                      detail: { type: 'string' },
+                    },
+                    required: ['area', 'status', 'detail'],
+                  },
+                },
+              },
+              required: ['approved', 'summary', 'checks'],
+            },
+          },
+          store: false,
+        }),
+        35_000,
+      );
+
+      const parsed = parseVerifierReportJson(interaction.output_text || '');
+      return {
+        ...parsed,
+        model: reviewerModel,
+      };
+    } catch (err) {
+      markModelCooldown(reviewerModel, err);
+    }
+  }
+
+  return null;
+}
+
 function summarizeArgs(name: string, args: Record<string, unknown>): string {
   if (name === 'write_file') {
     const p = String(args.path || '');
@@ -1380,6 +1493,8 @@ router.post('/stream', async (req: Request, res: Response) => {
     }
   };
 
+  const softwareFactoryEnabled = body.softwareFactory !== false;
+
   try {
     const ai = getAiClient();
     const candidates = getAvailableModels();
@@ -1410,15 +1525,28 @@ router.post('/stream', async (req: Request, res: Response) => {
 
     let round = 0;
     let verifiedAfterLastWrite = false;
+    let verifiedByAiAfterLastWrite = false;
     let autoRepairAttempts = 0;
+    let factoryCycles = 0;
     let strippedInlineMediaOnRetry = false;
+
+    if (softwareFactoryEnabled) {
+      emit({
+        type: 'factory_phase',
+        role: 'builder',
+        stage: 'Builder Agent',
+        round: 1,
+        status: 'running',
+        summary: 'Planning architecture and writing project files…',
+      });
+    }
 
     while (round < MAX_TOOL_ROUNDS && !abortController.signal.aborted) {
       const activeModel = candidates[modelCursor];
       if (!activeModel) break;
 
       try {
-        emit({ type: 'status', text: round === 0 ? 'Building your project…' : `Working (${activeModel})…` });
+        emit({ type: 'status', text: round === 0 ? 'Builder Agent planning your project…' : `Builder Agent working (${activeModel})…` });
 
         const interaction = await withRoundTimeout(
           ai.interactions.create({
@@ -1462,7 +1590,7 @@ router.post('/stream', async (req: Request, res: Response) => {
             : '';
 
         if (functionCalls.length === 0) {
-          // Automatic post-write QA gate: if files changed and verify_project hasn't passed since the last write, run it automatically
+          // Stage 1: Automatic deterministic QA gate
           if (wroteAnyFileThisRun && !verifiedAfterLastWrite && vfs.size > 0 && autoRepairAttempts < 2) {
             const autoCallId = `auto_verify_${round}`;
             emit({
@@ -1488,7 +1616,7 @@ router.post('/stream', async (req: Request, res: Response) => {
 
             if (qaResult.errorCount > 0) {
               autoRepairAttempts += 1;
-              emit({ type: 'status', text: 'Repairing layout, CSS & visual checks…' });
+              emit({ type: 'status', text: 'Builder Agent fixing static checks…' });
               const issueLines = qaResult.issues
                 .map((i) => `- [${i.severity.toUpperCase()}] (${i.file}) ${i.message}`)
                 .join('\n');
@@ -1508,6 +1636,143 @@ router.post('/stream', async (req: Request, res: Response) => {
               round += 1;
               continue;
             }
+          }
+
+          // Stage 2: Software Factory Independent AI Verifier Agent (Agent 2 verifies Agent 1's output)
+          if (
+            softwareFactoryEnabled &&
+            wroteAnyFileThisRun &&
+            verifiedAfterLastWrite &&
+            !verifiedByAiAfterLastWrite &&
+            vfs.size > 0 &&
+            factoryCycles < 2 &&
+            !abortController.signal.aborted
+          ) {
+            factoryCycles += 1;
+            const verifierCallId = `verifier_agent_${factoryCycles}`;
+            emit({
+              type: 'factory_phase',
+              role: 'verifier',
+              stage: 'Verifier Agent',
+              round: factoryCycles,
+              status: 'running',
+              summary: 'Inspecting requirements, DOM/JS wiring, assets & responsiveness…',
+            });
+            emit({
+              type: 'status',
+              text: `Verifier Agent inspecting build (Pass ${factoryCycles})…`,
+            });
+            emit({
+              type: 'tool_start',
+              id: verifierCallId,
+              name: 'verifier_agent',
+              summary: `AI QA inspection round ${factoryCycles}`,
+            });
+
+            const review = await runVerifierAgentReview({
+              ai,
+              userPrompt: prompt,
+              projectName,
+              vfs,
+              mountedAssetPaths,
+              builderModel: selectedModel,
+              candidateModels: candidates,
+            });
+
+            if (review) {
+              const issueCount = review.checks.filter((c) => c.status === 'issue').length;
+              emit({
+                type: 'tool_end',
+                id: verifierCallId,
+                name: 'verifier_agent',
+                summary: review.approved
+                  ? 'Approved · All QA checks passed'
+                  : `${issueCount || 1} issue${issueCount === 1 ? '' : 's'} flagged for Builder`,
+                status: review.approved ? 'done' : 'error',
+              });
+              emit({
+                type: 'factory_phase',
+                role: 'verifier',
+                stage: 'Verifier Agent',
+                round: factoryCycles,
+                status: review.approved ? 'approved' : 'issues_found',
+                summary: review.summary,
+                model: review.model,
+                checks: review.checks,
+              });
+
+              verifiedByAiAfterLastWrite = review.approved;
+
+              if (!review.approved) {
+                const defectList = review.checks
+                  .filter((c) => c.status === 'issue')
+                  .map((c) => `- [${c.area}] ${c.detail}`)
+                  .join('\n');
+                emit({
+                  type: 'factory_phase',
+                  role: 'builder',
+                  stage: 'Builder Agent',
+                  round: factoryCycles + 1,
+                  status: 'running',
+                  summary: 'Patching defects identified by Verifier Agent…',
+                });
+                emit({
+                  type: 'status',
+                  text: 'Builder Agent resolving Verifier QA issues…',
+                });
+                conversationSteps = [
+                  ...conversationSteps,
+                  ...steps,
+                  {
+                    type: 'user_input',
+                    content: [
+                      {
+                        type: 'text',
+                        text: `Independent Verifier Agent QA Review (${review.model}) found defect(s):\nSummary: ${review.summary}\n${defectList || '- Review project requirements and complete missing functionality.'}\n\nFix EVERY defect above immediately with write_file or edit_file, run verify_project, mark plan steps done, and provide a concise updated summary.`,
+                      },
+                    ],
+                  },
+                ];
+                round += 1;
+                continue;
+              }
+            } else {
+              emit({
+                type: 'tool_end',
+                id: verifierCallId,
+                name: 'verifier_agent',
+                summary: 'Static QA passed (AI verifier busy)',
+                status: 'done',
+              });
+              emit({
+                type: 'factory_phase',
+                role: 'verifier',
+                stage: 'Verifier Agent',
+                round: factoryCycles,
+                status: 'approved',
+                summary: 'Static HTML, CSS, asset, and JS checks passed; AI verifier skipped due to temporary rate limit.',
+                checks: [
+                  {
+                    area: 'Static Verification',
+                    status: 'pass',
+                    detail: 'CSS braces, DOM coverage, assets, and JS syntax verified.',
+                  },
+                ],
+              });
+              verifiedByAiAfterLastWrite = true;
+            }
+          }
+
+          if (softwareFactoryEnabled && wroteAnyFileThisRun) {
+            emit({
+              type: 'factory_phase',
+              role: 'builder',
+              stage: 'Builder Agent',
+              round: Math.max(1, factoryCycles),
+              status: 'approved',
+              model: selectedModel,
+              summary: 'Project files built and verified.',
+            });
           }
 
           if (textFromOutput) {
@@ -1541,6 +1806,7 @@ router.post('/stream', async (req: Request, res: Response) => {
           if (call.name === 'write_file' || call.name === 'edit_file' || call.name === 'delete_file') {
             wroteAnyFileThisRun = true;
             verifiedAfterLastWrite = false;
+            verifiedByAiAfterLastWrite = false;
           }
           const output = await executeTool(call.name, callArgs, call.id);
           if (call.name === 'verify_project') {

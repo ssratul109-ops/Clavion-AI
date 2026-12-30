@@ -1,7 +1,9 @@
 import {
   AlertTriangle,
+  ArrowRight,
   ArrowUp,
   ArrowUpRight,
+  Bot,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -22,6 +24,7 @@ import {
   Plus,
   RefreshCw,
   Save,
+  ShieldCheck,
   Smartphone,
   Square,
   Tablet,
@@ -63,6 +66,8 @@ import {
   upsertStudioFile,
   type StudioCitation,
   type StudioConsoleEntry,
+  type StudioFactoryCheck,
+  type StudioFactoryReview,
   type StudioMessage,
   type StudioPlanStep,
   type StudioProject,
@@ -165,7 +170,9 @@ export function AgentStudioView({
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [running, setRunning] = useState(false);
   const [liveStatus, setLiveStatus] = useState<string>('');
+  const [softwareFactoryEnabled, setSoftwareFactoryEnabled] = useState(true);
   const [collapsedPlans, setCollapsedPlans] = useState<Record<string, boolean>>({});
+  const [collapsedReviews, setCollapsedReviews] = useState<Record<string, boolean>>({});
   const abortRef = useRef<AbortController | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
@@ -568,6 +575,8 @@ export function AgentStudioView({
       plan: [],
       toolCalls: [],
       citations: [],
+      factoryReviews: [],
+      activeFactoryRole: softwareFactoryEnabled ? 'builder' : undefined,
       createdAtMs: Date.now(),
     };
 
@@ -650,6 +659,50 @@ export function AgentStudioView({
         }));
       } else if (ev.type === 'status' && typeof ev.text === 'string' && ev.text.trim()) {
         setLiveStatus(ev.text.trim());
+      } else if (ev.type === 'factory_phase') {
+        const role = ev.role === 'verifier' ? 'verifier' : 'builder';
+        const status =
+          ev.status === 'approved'
+            ? 'approved'
+            : ev.status === 'issues_found'
+              ? 'issues_found'
+              : 'running';
+        const roundNum = typeof ev.round === 'number' ? ev.round : 1;
+        const summary = typeof ev.summary === 'string' ? ev.summary : '';
+        const model = typeof ev.model === 'string' ? ev.model : undefined;
+        const checks = Array.isArray(ev.checks) ? (ev.checks as StudioFactoryCheck[]) : [];
+
+        if (summary) setLiveStatus(summary);
+        gotOutputOrError = true;
+
+        updateProjectById(projectId, (p) => ({
+          ...p,
+          messages: p.messages.map((m) => {
+            if (m.id !== assistantId) return m;
+            if (role !== 'verifier') {
+              return { ...m, activeFactoryRole: role };
+            }
+            const nextReview: StudioFactoryReview = {
+              round: roundNum,
+              role,
+              status,
+              summary,
+              model,
+              checks,
+            };
+            const existing = m.factoryReviews || [];
+            const idx = existing.findIndex((r) => r.round === roundNum && r.role === 'verifier');
+            const updatedReviews =
+              idx >= 0
+                ? existing.map((r, i) => (i === idx ? nextReview : r))
+                : [...existing, nextReview];
+            return {
+              ...m,
+              activeFactoryRole: role,
+              factoryReviews: updatedReviews,
+            };
+          }),
+        }));
       } else if (ev.type === 'tool_start') {
         const toolName = String(ev.name || 'tool');
         const toolSummary = String(ev.summary || '');
@@ -760,6 +813,7 @@ export function AgentStudioView({
           attachedContext: ctxToSend?.detail || undefined,
           attachments: attachmentsPayload.length > 0 ? attachmentsPayload : undefined,
           mountedAssetPaths: mountedAssetPaths.length > 0 ? mountedAssetPaths : undefined,
+          softwareFactory: softwareFactoryEnabled,
         }),
         signal: controller.signal,
       });
@@ -963,14 +1017,37 @@ export function AgentStudioView({
                 </span>
               </div>
 
-              <button
-                type="button"
-                onClick={handleNewProject}
-                className="inline-flex items-center gap-1 px-2.5 h-7 rounded-md text-[12px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer shrink-0 whitespace-nowrap"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>New project</span>
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={softwareFactoryEnabled}
+                  data-testid="software-factory-toggle"
+                  onClick={() => setSoftwareFactoryEnabled((v) => !v)}
+                  title={
+                    softwareFactoryEnabled
+                      ? 'Software Factory active: Builder Agent writes code and Verifier Agent audits it automatically'
+                      : 'Enable Verifier Agent to review every build automatically'
+                  }
+                  className={`inline-flex items-center gap-1.5 px-2 h-7 rounded-md border text-[11.5px] font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
+                    softwareFactoryEnabled
+                      ? 'border-[var(--clavion-accent)]/35 bg-[var(--clavion-accent-soft)] text-[var(--clavion-accent-ink)]'
+                      : 'border-[var(--clavion-border)] text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)]'
+                  }`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">Factory QA</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleNewProject}
+                  className="inline-flex items-center gap-1 px-2.5 h-7 rounded-md text-[12px] font-medium text-[var(--clavion-ink-muted)] hover:text-[var(--clavion-ink)] hover:bg-[var(--clavion-surface-hover)] transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>New</span>
+                </button>
+              </div>
 
               {projectMenuOpen && (
                 <>
@@ -1064,12 +1141,16 @@ export function AgentStudioView({
             <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-5 py-5 space-y-6">
               {activeProject.messages.length === 0 ? (
                 <div className="min-h-full flex flex-col justify-center gap-6 py-4 max-w-lg mx-auto">
-                  <div className="space-y-1.5">
-                    <h3 className="text-[22px] sm:text-[26px] font-semibold tracking-tight text-[var(--clavion-ink)] leading-tight text-balance">
-                      Build live with Clavion Agent
+                  <div className="space-y-2">
+                    <div className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--clavion-accent-ink)] tracking-wide uppercase">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <span>Software Factory</span>
+                    </div>
+                    <h3 className="clavion-editorial-greeting text-[24px] sm:text-[30px] text-[var(--clavion-ink)] leading-[1.16] text-balance">
+                      Build &amp; verify live with two AI agents
                     </h3>
                     <p className="text-[13.5px] text-[var(--clavion-ink-muted)] leading-relaxed">
-                      Describe an app, tool, website, or research task. Agent plans steps, writes multi-file code, checks errors, searches the web, and renders the live project on the right.
+                      Builder Agent architects and writes your app while an independent Verifier Agent audits requirements, assets, DOM wiring, and fixes defects before preview.
                     </p>
                   </div>
 
@@ -1134,7 +1215,71 @@ export function AgentStudioView({
                       </div>
                     ) : (
                       <div className="w-full space-y-3 text-[14px] leading-relaxed">
-                        {/* Live Step Checklist (just like my progress tracker!) */}
+                        {/* Software Factory Dual-Agent Pipeline Header */}
+                        {(msg.activeFactoryRole || (msg.factoryReviews && msg.factoryReviews.length > 0)) && (() => {
+                          const latestReview =
+                            msg.factoryReviews && msg.factoryReviews.length > 0
+                              ? msg.factoryReviews[msg.factoryReviews.length - 1]
+                              : null;
+                          const isCurrentRun =
+                            running &&
+                            msg.id === activeProject.messages[activeProject.messages.length - 1]?.id;
+                          const verifierActive =
+                            (isCurrentRun && msg.activeFactoryRole === 'verifier') ||
+                            latestReview?.status === 'running';
+                          const verifierApproved = latestReview?.status === 'approved';
+                          const verifierHasIssues = latestReview?.status === 'issues_found';
+
+                          return (
+                            <div
+                              data-testid="factory-pipeline-bar"
+                              className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-surface)] text-[12px]"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="inline-flex items-center gap-1.5 font-medium text-[var(--clavion-ink)] whitespace-nowrap">
+                                  {isCurrentRun && msg.activeFactoryRole === 'builder' ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--clavion-accent-ink)] shrink-0" />
+                                  ) : (
+                                    <Bot className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                  )}
+                                  <span>Builder</span>
+                                </span>
+                                <ArrowRight className="w-3 h-3 text-[var(--clavion-ink-subtle)] shrink-0" />
+                                <span
+                                  className={`inline-flex items-center gap-1.5 font-medium whitespace-nowrap ${
+                                    verifierActive || verifierApproved || verifierHasIssues
+                                      ? 'text-[var(--clavion-ink)]'
+                                      : 'text-[var(--clavion-ink-subtle)]'
+                                  }`}
+                                >
+                                  {verifierActive ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--clavion-accent-ink)] shrink-0" />
+                                  ) : verifierApproved ? (
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                  ) : verifierHasIssues ? (
+                                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                                  ) : (
+                                    <ShieldCheck className="w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] shrink-0" />
+                                  )}
+                                  <span>Verifier</span>
+                                </span>
+                              </div>
+                              <span className="text-[11.5px] text-[var(--clavion-ink-muted)] truncate">
+                                {verifierActive
+                                  ? 'Auditing build…'
+                                  : verifierApproved
+                                    ? 'QA verified'
+                                    : verifierHasIssues
+                                      ? 'Repairing issues'
+                                      : isCurrentRun
+                                        ? 'Writing code'
+                                        : 'Completed'}
+                              </span>
+                            </div>
+                          );
+                        })()}
+
+                        {/* Live Step Checklist */}
                         {msg.plan && msg.plan.length > 0 && (
                           <div className="rounded-xl border border-[var(--clavion-border)] bg-[var(--clavion-rail)]/45 overflow-hidden">
                             <button
@@ -1228,6 +1373,96 @@ export function AgentStudioView({
                           </div>
                         )}
 
+                        {/* Independent Verifier Agent QA Review Cards */}
+                        {msg.factoryReviews && msg.factoryReviews.length > 0 && (
+                          <div className="space-y-2">
+                            {msg.factoryReviews.map((review) => {
+                              const rKey = `${msg.id}-rev-${review.round}`;
+                              const isCollapsed = Boolean(collapsedReviews[rKey]);
+                              return (
+                                <div
+                                  key={rKey}
+                                  data-testid="verifier-review-card"
+                                  className={`rounded-xl border overflow-hidden ${
+                                    review.status === 'approved'
+                                      ? 'border-emerald-500/25 bg-emerald-500/[0.04]'
+                                      : review.status === 'issues_found'
+                                        ? 'border-amber-500/30 bg-amber-500/[0.05]'
+                                        : 'border-[var(--clavion-border)] bg-[var(--clavion-rail)]/45'
+                                  }`}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setCollapsedReviews((prev) => ({
+                                        ...prev,
+                                        [rKey]: !prev[rKey],
+                                      }))
+                                    }
+                                    className="w-full flex items-center justify-between gap-2 px-3 py-2 text-[12px] font-medium cursor-pointer text-left"
+                                  >
+                                    <span className="inline-flex items-center gap-2 min-w-0">
+                                      {review.status === 'running' ? (
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--clavion-accent-ink)] shrink-0" />
+                                      ) : review.status === 'approved' ? (
+                                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                      ) : (
+                                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                                      )}
+                                      <span className="truncate text-[var(--clavion-ink)]">
+                                        Verifier QA · Pass {review.round}
+                                      </span>
+                                      {review.model && (
+                                        <span className="hidden sm:inline text-[11px] font-normal text-[var(--clavion-ink-subtle)] truncate">
+                                          {review.model}
+                                        </span>
+                                      )}
+                                    </span>
+                                    <ChevronDown
+                                      className={`w-3.5 h-3.5 text-[var(--clavion-ink-subtle)] shrink-0 transition-transform ${
+                                        isCollapsed ? '-rotate-90' : ''
+                                      }`}
+                                    />
+                                  </button>
+                                  {!isCollapsed && (
+                                    <div className="px-3 pb-2.5 pt-1.5 border-t border-[var(--clavion-border)]/60 space-y-2">
+                                      {review.summary && (
+                                        <p className="text-[12.5px] text-[var(--clavion-ink-muted)] leading-snug">
+                                          {review.summary}
+                                        </p>
+                                      )}
+                                      {review.checks.length > 0 && (
+                                        <ul className="space-y-1.5">
+                                          {review.checks.map((chk, ci) => (
+                                            <li
+                                              key={`${rKey}-chk-${ci}`}
+                                              className="flex items-start gap-2 text-[12px] leading-snug"
+                                            >
+                                              {chk.status === 'pass' ? (
+                                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                                              ) : (
+                                                <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                                              )}
+                                              <div className="min-w-0">
+                                                <span className="font-medium text-[var(--clavion-ink)]">
+                                                  {chk.area}:{' '}
+                                                </span>
+                                                <span className="text-[var(--clavion-ink-muted)]">
+                                                  {chk.detail}
+                                                </span>
+                                              </div>
+                                            </li>
+                                          ))}
+                                        </ul>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
                         {/* Working indicator before first text */}
                         {running &&
                           msg.id === activeProject.messages[activeProject.messages.length - 1]?.id &&
@@ -1261,6 +1496,7 @@ export function AgentStudioView({
                           !msg.content &&
                           !msg.error &&
                           (!msg.toolCalls || msg.toolCalls.length === 0) &&
+                          (!msg.factoryReviews || msg.factoryReviews.length === 0) &&
                           (!msg.plan || msg.plan.length === 0) && (
                             <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-[12.5px] text-amber-800 dark:text-amber-300">
                               No response completed for this turn (for example if the request was interrupted or too large). Try sending your request again.

@@ -35,20 +35,20 @@ export interface SeasonalPrefs {
 }
 
 export function loadSeasonalPrefs(): SeasonalPrefs {
-  if (typeof window === 'undefined') return { enabled: true, selectedThemeId: null };
+  if (typeof window === 'undefined') return { enabled: false, selectedThemeId: null };
   try {
     const raw = window.localStorage.getItem(SEASONAL_PREFS_KEY);
-    if (!raw) return { enabled: true, selectedThemeId: null };
+    if (!raw) return { enabled: false, selectedThemeId: null };
     const parsed = JSON.parse(raw) as Partial<SeasonalPrefs> & { disabled?: boolean };
     const enabled =
-      typeof parsed.enabled === 'boolean' ? parsed.enabled : parsed.disabled !== true;
+      typeof parsed.enabled === 'boolean' ? parsed.enabled : false;
     const selectedThemeId =
       typeof parsed.selectedThemeId === 'string' && parsed.selectedThemeId.trim()
         ? parsed.selectedThemeId
         : null;
     return { enabled, selectedThemeId };
   } catch {
-    return { enabled: true, selectedThemeId: null };
+    return { enabled: false, selectedThemeId: null };
   }
 }
 
